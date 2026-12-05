@@ -360,6 +360,15 @@ The check fails on:
 - any host other than the local machine (127.0.0.1 or localhost) in Chromium's own network log,
   which also records DNS lookups and preconnects that the page never sees
 
+One entry in that log is allowed, in exactly one form. Every Chromium host-resolver request,
+including the one for `127.0.0.1` when the page is served in runs A and B, first checks whether
+IPv6 is reachable. It does that by connecting a UDP socket to Google Public DNS,
+`[2001:4860:4860::8888]:443`, and never sends anything on it (`kIPv6ProbeAddress` in Chromium's
+`net/dns/host_resolver_manager.cc`). It only appears on machines with an IPv6 stack, such as
+GitHub's runners, and does not depend on the page. The check accepts it only when the log also
+holds the resolver's own reachability-check event, every mention is exactly that address and
+port, and no socket that mentions it sent or received a byte. Anything else still fails.
+
 The runs with the CSP removed matter most. Nothing is blocked there, so zero requests means the
 app never even tries.
 

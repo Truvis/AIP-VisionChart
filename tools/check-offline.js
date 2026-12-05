@@ -198,19 +198,52 @@ async function sweep(yaml) {
   // Chromium's network log: the only host touched may be the local server
   let log = fs.readFileSync(netlog, 'utf8');
   try { log = JSON.parse(log); } catch (_) { log = JSON.parse(log.trim().replace(/,?\s*$/, '') + ']}'); }
-  const hosts = new Map();
-  const visit = x => {
-    if (Array.isArray(x)) return x.forEach(visit);
+  // numeric event and source types -> names, from the constants block at the top of the log
+  const evName = {}, srcName = {};
+  for (const [k, v] of Object.entries((log.constants && log.constants.logEventTypes) || {})) evName[v] = k;
+  for (const [k, v] of Object.entries((log.constants && log.constants.logSourceType) || {})) srcName[v] = k;
+  const hosts = new Map();   // host -> every event that named it: { type, source type, source id, raw value }
+  const visit = (x, e) => {
+    if (Array.isArray(x)) return x.forEach(y => visit(y, e));
     if (!x || typeof x !== 'object') return;
     for (const [k, v] of Object.entries(x)) {
       if (typeof v === 'string' && (/^(https?|wss?|ftp):\/\//.test(v) || ['host', 'hostname', 'address'].includes(k))) {
         const h = v.replace(/^[a-z]+:\/\//, '').split(/[\/\s]/)[0].replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
-        hosts.set(h, (hosts.get(h) || 0) + 1);
-      } else visit(v);
+        if (!hosts.has(h)) hosts.set(h, []);
+        hosts.get(h).push({ type: evName[e.type] || String(e.type), src: srcName[e.source && e.source.type] || '?', id: e.source && e.source.id, raw: v });
+      } else visit(v, e);
     }
   };
-  for (const e of log.events) visit(e.params);
-  for (const h of hosts.keys()) if (!['127.0.0.1', 'localhost'].includes(h)) problems.push(`Chromium's network log shows contact with ${h}`);
+  for (const e of log.events) visit(e.params, e);
+
+  // One exception, allowed only in exactly this form: Chromium's IPv6 reachability probe.
+  // Every host resolver request starts by checking whether IPv6 is globally reachable
+  // (STATE_IPV6_REACHABILITY in net/dns/host_resolver_manager_request_impl.cc), and it does so
+  // before IP literals are short-circuited, so loading the page from http://127.0.0.1 in runs A
+  // and B is enough to trigger it. The check opens a UDP socket and ConnectAsync()s it to
+  // kIPv6ProbeAddress, Google Public DNS 2001:4860:4860::8888, on kGloballyReachableCheckPort 443,
+  // then reads the socket's local address; it never sends (net/dns/host_resolver_manager.cc).
+  // connect() on a UDP socket only chooses a route. It appears only on machines with an IPv6
+  // stack (GitHub's runners have one) and does not depend on the page. The address is allowed
+  // only if the log also has the resolver's own reachability-check event, every mention of it is
+  // exactly [2001:4860:4860::8888]:443, and no socket that mentions it sent or received anything.
+  // Any other form, port or traffic still fails the check.
+  const PROBE = '2001:4860:4860::8888', PROBE_EP = '[2001:4860:4860::8888]:443';
+  const isProbe = list => {
+    if (!log.events.some(e => evName[e.type] === 'HOST_RESOLVER_MANAGER_IPV6_REACHABILITY_CHECK')) return false;
+    if (!list.every(x => x.raw === PROBE_EP)) return false;
+    const ids = new Set(list.map(x => x.id));
+    return !log.events.some(e => e.source && ids.has(e.source.id) && /BYTES_SENT|BYTES_RECEIVED|SEND_ERROR|RECEIVE_ERROR|_SEND_TO|_WRITE/.test(evName[e.type] || ''));
+  };
+  const describe = list => [...new Set(list.map(x => `${x.src}/${x.type} ${x.raw}`))].slice(0, 8).join('; ');
+  for (const [h, list] of hosts) {
+    if (['127.0.0.1', 'localhost'].includes(h)) continue;
+    if (h === PROBE && isProbe(list)) {
+      console.log(`network log: allowed Chromium's IPv6 reachability probe: ${list.length} mention(s) of ${PROBE_EP} on ${new Set(list.map(x => x.id)).size} socket(s), no data sent or received`);
+      continue;
+    }
+    problems.push(`Chromium's network log shows contact with ${h} (${describe(list)})`);
+  }
   console.log(`network log: ${log.events.length} events, hosts: ${[...hosts.keys()].join(', ') || 'none'}`);
 
   fs.rmSync(work, { recursive: true, force: true });
