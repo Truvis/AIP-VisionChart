@@ -1,0 +1,94 @@
+<!--
+  Shown only when JavaScript is off: hides the app and explains what VisionChart is, so the file is
+  still useful (and indexable) without scripts.
+-->
+<noscript><style>#app{display:none}.nojs{max-width:68ch;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px));font:16px/1.6 "IBM Plex Sans",system-ui,sans-serif;color:var(--ink);background:var(--chrome)}.nojs h1{font:600 32px/1.15 "IBM Plex Sans Condensed",system-ui,sans-serif;margin:0 0 8px}.nojs li{margin:4px 0}</style>
+<main class="nojs"><h1>VisionChart</h1><p><b>VisionChart needs JavaScript turned on.</b> It is a free diagram editor that runs entirely in this one file: nothing is uploaded and it works offline.</p>
+<h2>What you can draw</h2><ul><li>Network and homelab diagrams with VLANs, interfaces, trunks and zones, plus addressing and subnet reports.</li><li>Rack elevations with 1U to 12U devices, patch panels and switches with port-level connections, cable tracing and a cable &amp; port map.</li><li>Circuits, logic gates, UML, ERD, BPMN, charts and cloud architecture.</li><li>Threat models with STRIDE and MITRE ATT&amp;CK annotations, attack paths and SOC pipelines.</li></ul>
+<h2>Works with your files</h2><p>Opens draw.io, CSV and Mermaid files. Exports PNG, SVG, draw.io, CSV inventories, Mermaid and Markdown reports. Pages can be grouped, themes and keyboard shortcuts can be customised, and everything is saved in your browser.</p></main></noscript>
+
+<!-- The editor. All panels are filled in by the scripts; this markup is only the fixed frame. -->
+<div id="app">
+  <!--
+    Top bar: library toggle, brand, compact menu button (narrow screens), document title, menubar,
+    undo / redo / delete, find box, theme and inspector toggle.
+  -->
+  <header id="topbar"><h1 class="sr-only">VisionChart diagram editor</h1>
+    <button class="ibtn" id="btnLib" title="Shape library" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><circle cx="17.5" cy="17.5" r="3.5"/></svg></button>
+    <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 12c3-5.2 6.5-7.8 10.2-7.8S19.2 6.8 22.2 12c-3 5.2-6.5 7.8-10.2 7.8S4.8 17.2 1.8 12z" stroke="var(--accent)" stroke-width="1.8"/><path d="M12 8.6 8.9 14.2h6.2z" stroke="var(--ink)" stroke-width="1.3"/><circle cx="12" cy="8.6" r="1.9" fill="var(--accent)"/><circle cx="8.9" cy="14.2" r="1.6" fill="var(--ink)"/><circle cx="15.1" cy="14.2" r="1.6" fill="var(--ink)"/></svg><span class="bname">VisionChart</span> <small>v1.0</small></div>
+    <button class="ibtn" id="btnMenu" title="Menu" aria-haspopup="menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <input id="docTitle" type="text" aria-label="Document title" value="Untitled diagram">
+    <nav id="menubar" aria-label="Main menu"></nav>
+    <div class="tb-group">
+      <button class="ibtn" id="btnUndo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      <button class="ibtn" id="btnRedo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+      <span class="sep wide-only"></span>
+      <button class="ibtn wide-only" id="btnDel" title="Delete selection"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+    </div>
+    <div id="findBox"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="find" type="text" placeholder="Find host, IP, label" aria-label="Find in diagram"></div>
+    <div class="tb-group">
+      <button class="ibtn" id="btnTheme" title="Theme: system"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor"/></svg></button>
+      <button class="ibtn" id="btnProps" title="Inspector" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+    </div>
+  </header>
+
+  <!--
+    Main area: shape library | canvas | inspector (columns defined in app.css; the legend can dock
+    between them).
+  -->
+  <div id="main">
+    <aside id="lib" aria-label="Shape library"><h2 class="sr-only">Shape library</h2>
+      <div class="pane-head"><input id="libSearch" type="text" placeholder="Search 230+ shapes" aria-label="Search shapes"><button class="ibtn drawer-close" data-close="lib" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="lib-scroll" id="libList"></div>
+    </aside>
+
+    <!--
+      The canvas. One SVG: #vp carries the pan / zoom transform, and its layers are drawn back to front:
+      containers (zones, racks), connectors, shapes, and the editor overlay (selection, handles,
+      guides). HTML overlays sit above the SVG: the hint, the floating tools and the zoom box with the
+      overview map.
+    -->
+    <section id="stage" role="main" aria-label="Diagram"><h2 class="sr-only">Diagram</h2>
+      <svg id="svg" xmlns="http://www.w3.org/2000/svg">
+        <defs id="defs"></defs>
+        <rect id="bgRect" x="0" y="0" width="100%" height="100%" style="fill:var(--canvas)"/>
+        <rect id="gridRect" x="0" y="0" width="100%" height="100%" fill="url(#gridPat)"/>
+        <g id="vp">
+          <g id="gContainers"></g>
+          <g id="gEdges"></g>
+          <g id="gNodes"></g>
+          <g id="gOverlay"></g>
+        </g>
+      </svg>
+      <div id="hint"></div>
+      <div id="tools" role="toolbar" aria-label="Tools"></div>
+      <div id="zoombox">
+        <div id="minimap" title="Overview"><svg id="mm"></svg></div>
+        <div class="zoomrow">
+          <button class="ibtn" id="btnLegend" title="Legend (L)" aria-label="Show or hide the legend" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.4"/><circle cx="4.5" cy="12" r="1.4"/><circle cx="4.5" cy="18" r="1.4"/></svg><i class="lgdot" hidden></i></button><button class="ibtn" id="zOut" title="Zoom out (-)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+          <button id="zoomPct" title="Reset to 100%">100%</button>
+          <button class="ibtn" id="zIn" title="Zoom in (+)"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+          <button class="ibtn" id="zFit" title="Fit diagram (Shift+1)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Inspector: tabs and body are rendered by renderProps() for the current selection. -->
+    <aside id="props" aria-label="Inspector"><h2 class="sr-only">Inspector</h2>
+      <div class="pane-head"><h3 class="ttl" id="propTitle">Page</h3><button class="ibtn drawer-close" data-close="props" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="tabs" id="propTabs" role="tablist"></div>
+      <div id="propBody"></div>
+    </aside>
+    <div id="drawerScrim"></div>
+  </div>
+
+  <!-- Page bar: add page, page tabs, and the status line (pointer position, selection, save state). -->
+  <footer id="pagebar">
+    <button class="ibtn" id="btnAddPage" title="Add page"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <div id="pageTabs" role="group" aria-label="Pages"></div>
+    <div id="status"><span class="opt" id="stPos">x 0 · y 0</span><span id="stSel">0 selected</span><span class="opt" id="stSave">Not saved yet</span></div>
+  </footer>
+</div>
+<!-- Hidden file pickers for File > Open and Insert > Image. -->
+<input type="file" id="fileJson" accept=".json,application/json" hidden>
+<input type="file" id="fileImg" accept="image/*" hidden>

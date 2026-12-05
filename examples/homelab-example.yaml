@@ -1,0 +1,137 @@
+# VisionChart homelab YAML — a small, complete example.
+# Import it with File → Import homelab YAML, then try Reports → Visual report (poster).
+# Ids are only used by links; names are what the diagram shows. Ports are numbers on switches, names on interfaces.
+visionchart: homelab/1
+title: Basement Lab
+author: u/example
+date: November 2026
+domain: example.com            # hidden as redacted.com on the poster by default
+internet: {down: 1 Gbit/s, up: 100 Mbit/s, note: fibre, ONT in bridge mode}
+
+vlans:
+  - {id: 10, name: LAN, subnet: 10.0.10.0/24, note: trusted}
+  - {id: 20, name: DMZ, subnet: 10.0.20.0/24, note: services · no access to LAN}
+  - {id: 30, name: IoT, subnet: 10.0.30.0/24, note: internet only}
+  - {id: 99, name: MGMT, subnet: 10.0.99.0/24, note: admin interfaces}
+networks:
+  - {name: VPN, tag: WireGuard, subnet: 10.0.50.0/24, note: split tunnel}
+
+devices:
+  - {id: inet, name: Internet, role: internet}
+  - {id: backup, name: Backblaze B2, role: cloud, notes: offsite copy of the NAS}
+  - {id: phone, name: Remote access, role: user, notes: phone + laptop · WireGuard}
+  - id: ont
+    name: ONT
+    role: isp
+    type: ISP fibre
+    model: Nokia G-010G-T
+    interfaces: [{name: PON, mode: routed}, {name: LAN, mode: routed}]
+  - id: fw
+    name: OPNsense
+    role: firewall
+    type: router/firewall
+    model: Protectli VP2420
+    os: OPNsense 26.7
+    ip: 10.0.99.1
+    hostname: opnsense.internal
+    hardware:
+      - {part: CPU, value: Celeron J6412, note: 4 cores}
+      - {part: MEMORY, value: 16 GB DDR4}
+      - {part: NETWORK, value: 4 × 2.5G Intel i226}
+    services:
+      - {name: Unbound, note: DNS for all VLANs}
+      - {name: Kea DHCP}
+      - {name: WireGuard, note: wg0 · UDP 51820}
+      - {name: CrowdSec, note: pf bouncer}
+    interfaces:
+      - {name: WAN, mode: routed}
+      - {name: LAN, mode: trunk, vlans: "10,20,30,99"}
+  - id: sw
+    name: Core switch
+    role: switch
+    model: MikroTik CRS310-8G+2S+
+    os: RouterOS 7.20
+    ip: 10.0.99.2
+    ports:
+      count: 8
+      sfp: 2
+      map:
+        - {port: 1, label: uplink, untagged: 99, tagged: "10,20,30", speed: 2.5G}
+        - {port: 3, untagged: 10}
+        - {port: 4, untagged: 99, tagged: "10,30"}
+        - {port: 5, untagged: 30}
+        - {port: 9, label: sfp1, untagged: 99, tagged: "10,20,30", speed: 10G}
+  - {id: desk, name: Workstation, role: workstation, model: Ryzen 7 desktop, ip: 10.0.10.20, hostname: desk.internal, vlan: 10, os: Fedora 43}
+  - id: ap
+    name: Access point
+    role: ap
+    model: UniFi U7 Lite
+    ip: 10.0.99.10
+    vlan: 99
+    ssids: [{name: Home, vlan: 10}, {name: IoT, vlan: 30}]
+  - {id: hub, name: Zigbee hub, role: iot, model: SLZB-06, ip: 10.0.30.5, vlan: 30}
+  - id: pve
+    name: pve01
+    role: hypervisor
+    model: Minisforum MS-01
+    os: Proxmox VE 9.0
+    ip: 10.0.10.5
+    hostname: pve01.internal
+    hardware:
+      - {part: CPU, value: i9-13900H, note: 14 cores}
+      - {part: MEMORY, value: 96 GB DDR5}
+      - {part: NVME, value: 2 TB Samsung 990 Pro, note: guest disks}
+      - {part: HDD, value: 4 × 12 TB, note: passthrough → TrueNAS}
+    guests:
+      - id: 100
+        kind: VM
+        name: TrueNAS
+        ip: 10.0.10.10
+        vlan: 10
+        hostname: nas.internal
+        notes: 4 vCPU · 32 GB
+        pools:
+          - {name: tank, layout: RAIDZ1, used_pct: 41, used: 13.5 TiB free, vdevs: [{kind: HDD, count: 4, label: data · RAIDZ1}]}
+      - {id: 101, kind: VM, name: Home Assistant, ip: 10.0.30.11, vlan: 30, hostname: ha.example.com, exposure: local, notes: HAOS}
+      - id: 120
+        kind: CT
+        name: Edge stack
+        ip: 10.0.20.20
+        vlan: 20
+        group: Edge
+        hostname: proxy.example.com
+        exposure: public
+        notes: reverse proxy · SSO
+        apps: [{name: Traefik, hostname: traefik.example.com}, {name: Authentik, hostname: auth.example.com}]
+      - {id: 121, kind: CT, name: Jellyfin, ip: 10.0.20.21, vlan: 20, group: Media, hostname: jellyfin.example.com, exposure: public}
+      - {id: 122, kind: CT, name: Immich, ip: 10.0.20.22, vlan: 20, group: Media, hostname: photos.example.com, exposure: local}
+      - {id: 123, kind: CT, name: Grafana, ip: 10.0.20.23, vlan: 20, group: Monitoring, hostname: grafana.internal, exposure: internal}
+
+links:
+  - {from: inet, to: ont, to_port: PON, medium: wan}
+  - {from: ont, from_port: LAN, to: fw, to_port: WAN, speed: 1G, medium: wan}
+  - {from: fw, from_port: LAN, to: sw, to_port: 1, speed: 2.5G, vlans: "10,20,30,99"}
+  - {from: sw, from_port: 3, to: desk, speed: 2.5G}
+  - {from: sw, from_port: 4, to: ap, speed: 2.5G}
+  - {from: sw, from_port: 5, to: hub, speed: 100M}
+  - {from: sw, from_port: 9, to: pve, speed: 10G}
+  - {from: inet, to: backup, medium: vpn}
+  - {from: phone, to: inet, medium: vpn}
+
+port_forwards:
+  - {port: "443", proto: TCP, to: Traefik, note: every *.example.com site}
+  - {port: "51820", proto: UDP, to: WireGuard, note: remote access}
+
+flows:
+  - name: Request path
+    note: how a visitor reaches Jellyfin
+    nodes:
+      - {id: user, name: Visitor, role: user}
+      - {id: proxy, name: Traefik, role: container}
+      - {id: sso, name: Authentik, role: container}
+      - {id: media, name: Jellyfin, role: media}
+    edges:
+      - {from: user, to: proxy, label: HTTPS 443}
+      - {from: proxy, to: sso, label: forward auth}
+      - {from: sso, to: proxy, label: allowed}
+      - {from: proxy, to: media, label: proxied}

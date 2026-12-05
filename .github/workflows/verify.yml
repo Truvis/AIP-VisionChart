@@ -1,0 +1,56 @@
+# Runs on every push and pull request. It proves three things:
+#   1. dist/visionchart.html is exactly what build.py makes from src/
+#   2. the built file is self-contained and contains no network code (static check)
+#   3. driven through its features in Chromium, the app makes no network request (live check)
+# The checks are described in README.md under "Checks". Only CI uses the network (npm, apt and
+# Playwright's browser download); the app itself never does.
+name: verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# The job only reads the repository. Pull requests from forks get a read-only token and no
+# secrets, and this workflow needs neither.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # Pinned rather than ubuntu-latest, so a runner image migration cannot change the job
+    # unannounced. The pinned Playwright lists system dependencies for this release.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # Actions are pinned to full commit SHAs because tags can be moved; the comment names the tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false   # leave no token in .git/config for later steps
+
+      # build.py uses only the Python standard library, so the runner's own Python 3 is enough.
+      - name: Build is up to date
+        run: python3 build.py --check
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false   # no dependency cache: nothing persists between runs
+
+      # Exact versions and sha512 hashes from tools/package-lock.json. No install scripts run;
+      # none of the four packages needs one.
+      - name: Install check dependencies
+        working-directory: tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # The Chromium build that the pinned Playwright version downloads, plus the Ubuntu libraries
+      # it needs.
+      - name: Install Chromium
+        working-directory: tools
+        run: npx playwright install --with-deps chromium
+
+      - name: Static check
+        run: node tools/check-static.js
+
+      - name: Live offline check
+        run: node tools/check-offline.js

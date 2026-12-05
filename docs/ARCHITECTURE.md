@@ -1,0 +1,180 @@
+# VisionChart architecture
+
+This is a map for someone about to change the code. The comments in each source file go into
+detail; this page explains how the pieces fit together.
+
+## One file, one script, one scope
+
+`build.py` stitches `src/` into `dist/visionchart.html`. All 36 JavaScript files end up,
+in the order listed in `src/index.html`, inside one classic `<script>` that begins with
+`'use strict'`. There is no module system and no bundler. Every top-level `function`, `const` and
+`let` is visible to every file loaded after it, and top-level function declarations are also
+properties of `window`.
+
+Three consequences follow:
+
+1. **Order matters.** A file may only use, at load time, names declared by files before it. Code
+   that runs later (event handlers, functions called after start-up) can use anything.
+   `i_init.js` is last and starts the app.
+2. **Names are global.** Each file prefixes its private helpers (`hl…` for the homelab model,
+   `vr…` for the visual report, `rpt…` for reports, `_x0` for saved originals) to avoid clashes.
+3. **Features extend earlier code by wrapping it** (next section), rather than by editing it.
+
+## The extension pattern
+
+A later file saves the current function under a private name, then replaces it with a version
+that calls the saved one:
+
+```js
+// l_net.js: Check diagram now also runs the network checks
+const _cd0 = checkDiagram;
+checkDiagram = function () {
+  const seen = new Set();
+  return _cd0().concat(networkIssues()).filter(/* de-duplicate */);
+};
+```
+
+The behaviour you see is the composition of every wrapper in load order. The main extension
+points, with the number of times each is reassigned (counting `name = function` forms):
+
+| Function | Wrapped | Typical use |
+|---|---|---|
+| `renderProps` | 13× | add inspector sections and tabs |
+| `showMenu` | 8× | 2 permanent (live key labels, wide menus); 6 one-shot swaps inside `openCtx` / `pageMenu` wrappers that append items |
+| `nodeMarkup` | 7× | chips, highlight fading, charts, ports, rotated labels |
+| `edgeMarkup` | 6× | VLAN colours and labels, port names at ends, line width from speed, trace highlight |
+| `openCtx` | 5× | right-click menu items |
+| `renderLegend` | 5× | VLAN, tag and colour-by legends, docking |
+| `shapeMarkup` | 4× | custom shape families |
+| `commit` | 4× | keep derived data in step before an undo step is recorded |
+| `edgeNet` | 3× | what VLANs a link carries (routed links, switch-port VLANs) |
+
+Conventions that keep this manageable:
+
+- A wrapper always calls the previous version. Use `_x0.apply(this, arguments)` when the
+  arguments pass through unchanged.
+- A wrapper that changes how something is drawn copies the object first
+  (`Object.assign({}, e, { style: … })`), so rendering never mutates the document.
+- To add context-menu items, wrap `openCtx` and swap `showMenu` for one call. Restore it in
+  `finally` (see `n_iface.js`, `u_drill.js`, `wp_ports.js`).
+- To add menubar items, wrap the item builder of the menu you are extending, for example
+  `MENUS[2][1]` for View. Builders run every time a menu opens, so check marks are always current.
+- To add a keyboard command, push it to `KCMDS` with an id, a group, a label, default keys and an
+  action, then call `rebuildKeys()`. It then appears in the shortcut editor and in menus.
+- A file that needs extra CSS adds one `<style>` element from JavaScript. The CSP allows inline
+  styles.
+
+## Data model
+
+A saved `.json` file is the document object itself:
+
+```
+doc   { app:'patchbay', version, title, pages:[page], active, tagGroups:[group], homelab? }
+page  { id, name, nodes:[node], edges:[edge], layers:[layer], activeLayer,
+        settings:{ grid, gridSize, snap, guides, bg, route, arrow, colorBy?, vlanLines?, … },
+        view:{ x, y, z }, parent?, color? }
+node  { id, kind, type, x, y, w, h, rot, label, style:{…}, data:{…}, layer,
+        group?, locked?, tags?, src? (images), cells? (tables, charts),
+        ifaces? (interfaces), portInfo? (per-port label / VLANs / speed) }
+edge  { id, s:end, t:end, route:'ortho'|'straight'|'curved', pts:[{x,y}], label, labelPos?,
+        style:{…}, data:{…}, layer, tags? }
+end   { id, port } attached to a node (port: 'auto', n/e/s/w, p1…pN, if:<interface id>)
+      or { x, y } free-floating
+layer { id, name, visible, locked }
+group { id, name, kind:'vlan'|'tag', chips, legend, multi?, tags:[{ id, name, color, hidden }] }
+```
+
+`kind` is one of `shape`, `icon`, `container`, `rackdev`, `iso`, `image`, `table`, `chart`, and
+`type` selects the variant within the kind. Library item ids (`i_net_router`, `s_rect_basic`, …)
+and glyph names are stored in files, so they must never be renamed. `app: 'patchbay'` and the
+`patchbay.*` storage keys predate the product name and are kept for compatibility.
+
+Network facts live in `node.data` (`host`, `ip`, `vlan`, `gateway`, `dns`, `mac`…), in
+`node.ifaces`, and in zone containers (`data.cidr` / `data.vlan`, or the tag text such as
+"VLAN 20 · 10.0.20.0/24", which `q_tags.js` / `x_hl.js` keep in step with the data). The homelab
+fields are listed at the top of `hl_model.js`.
+
+## Rendering
+
+Rendering is string-based. `render()` (in `e_app.js`) asks `sceneParts()` (in `d_core.js`) for
+three markup strings: containers, edges and the other nodes. It sets them as the `innerHTML` of
+the SVG layer groups `gContainers`, `gEdges` and `gNodes` inside the viewport group `#vp`, whose
+transform is the page view (pan x / y, zoom z). Selection chrome (handles, guides, marquee) is
+redrawn separately by `renderOverlay()`, so dragging does not rebuild the scene.
+
+Callers never render directly. They call `requestRender()` / `requestOverlay()`, which coalesce
+into one `requestAnimationFrame`.
+
+The same `nodeMarkup` / `edgeMarkup` functions produce exports. With `forExport = true` they
+leave out editor-only parts (data-nid hooks, hit areas, tooltips). `exportSVG` then replaces CSS
+variables with their computed values (`resolveVars`), so the file looks the same outside the app.
+PNG is that SVG drawn onto a canvas with the embedded fonts inlined.
+
+Diagram colours left on 'auto' use the theme's `--d-*` variables, which is how diagrams follow
+the theme. Text is measured with an off-screen canvas using the same fonts, so wrapping decided
+in code matches what the browser draws.
+
+## Changes, undo and autosave
+
+The rule is: mutate `doc`, then call `commit()`. `commit()` records an undo step if anything
+changed (200 steps are kept), schedules an autosave, and updates the undo buttons. Inspector
+fields preview live on `input` and commit once on `change`.
+
+History entries share structure. `hsnap()` serialises each page and reuses the previous entry's
+strings for anything unchanged. Strings over 32 KB (image data URIs) are stored once and replaced
+by tokens, and `hprune()` forgets big strings no entry references any more. View state (pan and
+zoom) is not part of history.
+
+Autosave runs half a second after the last change. It writes to localStorage (`patchbay.doc`). If
+the document is too big for the quota, it writes to IndexedDB (`visionchart-doc`) and leaves a
+pointer in localStorage. Start-up (`i_init.js`) restores from either, sanitising the document like
+an opened file.
+
+## Input
+
+Pointer handling in `e_app.js` is a small state machine. `pointerdown` classifies what was hit and
+stores an operation in `op` (pan, marquee, move, resize, rotate, connect, waypoint, draw, pinch…).
+`pointermove` starts the drag after a small threshold, and `pointerup` finishes it and commits.
+Mouse, pen and touch share the same path; touch adds long-press menus and pinch zoom.
+
+Keyboard shortcuts go through one capture-phase dispatcher in `zk_keys.js`. It looks the key up
+in the command registry (`KCMDS`), including the user's overrides, so the older per-module key
+handlers only see keys the registry does not claim.
+
+## Network model
+
+The VLANs on a link come from `edgeNet(e)`, built up in layers:
+
+1. `n_iface.js` uses the interfaces at the two ends (access, trunk, bridge), or the devices' and
+   zones' VLANs. It reports a mismatch when the ends disagree.
+2. `t_more.js` treats links marked routed, and links to routers without a chosen interface, as
+   carrying no VLAN.
+3. `wp_ports.js` maps a cable on a switch port to the switch interface of the same name.
+4. `hl_model.js` lets per-port VLAN settings on switches and patch panels win, and flags a
+   disagreement with the zone.
+
+Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`, extended by
+`n_iface.js` (interfaces), `y_rack.js` (racks) and `x_hl.js` (zones with several VLANs).
+
+## Security
+
+- **Escaping.** User text is passed through `esc()` wherever it is interpolated into markup.
+- **Sanitising.** `zs_sanitize.js` cleans every opened document and pasted fragment before it
+  reaches the renderer. Style values must be plain CSS tokens, ids simple tokens, numbers
+  numbers, and images `data:image` URIs. `hl_model.js` extends it to the homelab fields.
+- **YAML.** Parsing uses js-yaml with the CORE schema, and `hlyCopy()` then bounds size, depth and
+  alias expansion and drops prototype keys.
+- **No network.** The CSP (`default-src 'none'`, `connect-src 'none'`) means a bug cannot make the
+  app fetch anything. Imported draw.io images that are links, not embedded data, become
+  placeholders.
+
+## Adding a feature
+
+1. Create `src/js/<name>.js` with a header comment saying what it does.
+2. Add `{{include js/<name>.js}}` to `src/index.html` after every file whose names it uses at
+   load time, and before `i_init.js`.
+3. Extend behaviour by wrapping existing functions as described above. Register menu items and
+   keyboard commands the same way the other files do.
+4. If the feature reads anything from a file, extend the sanitiser to cover it.
+5. Run `python3 build.py` and open `dist/visionchart.html`. Check the console for errors, and
+   check the network panel stays empty.

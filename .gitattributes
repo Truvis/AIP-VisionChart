@@ -1,0 +1,9 @@
+# build.py stitches files byte for byte and `build.py --check` compares bytes,
+# so every checkout keeps LF line endings on every platform.
+* text=auto eol=lf
+
+# The built app and the embedded fonts are generated or vendored: collapse them in diffs and
+# leave them out of GitHub's language statistics.
+dist/visionchart.html linguist-generated=true
+src/css/fonts.css linguist-vendored=true
+src/js/vendor/** linguist-vendored=true

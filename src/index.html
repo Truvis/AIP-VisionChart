@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!--
+  VisionChart: a diagram editor in one self-contained HTML file.
+
+  This is the build template (src/index.html). build.py replaces each include marker below with
+  the named file from src/ and writes dist/visionchart.html. Everything the app needs is inside
+  the built file: scripts, styles, fonts and icons. It makes no network requests; the Content
+  Security Policy below enforces that.
+-->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!--
+  Content Security Policy: nothing may load from anywhere (default-src 'none', connect-src 'none'),
+  inline scripts and styles only, fonts only from data: URIs, images only from data: and blob:
+  URIs (exports and imported pictures), and no <base> or form submissions. 'unsafe-inline' is
+  needed because the whole app is inline; there is no external origin to protect.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- Title, description and social-card metadata (text only; no external images are referenced). -->
+<title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
+<meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
+<meta name="application-name" content="VisionChart">
+<meta name="apple-mobile-web-app-title" content="VisionChart">
+<meta name="keywords" content="network diagram, homelab diagram, VLAN, rack elevation, patch panel, structured cabling, circuit diagram, cloud architecture, threat model, STRIDE, MITRE ATT&amp;CK, Visio alternative, draw.io alternative, offline diagram editor">
+<meta name="robots" content="index, follow">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e8ecf1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1218" media="(prefers-color-scheme: dark)">
+<meta name="format-detection" content="telephone=no">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="VisionChart">
+<meta property="og:title" content="VisionChart: offline diagrams for networks, racks, circuits and security">
+<meta property="og:description" content="Draw VLAN-aware network, homelab, rack, cabling, circuit, cloud and threat-model diagrams in one self-contained HTML file. Works offline; nothing leaves your browser.">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="VisionChart">
+<meta name="twitter:description" content="Offline, single-file diagram editor for networks, racks, cabling, circuits and threat models.">
+<!-- Favicon and app icons, as inline SVG data URIs. -->
+{{include head/icons.html}}
+<!-- Structured data for search engines (a data block; browsers do not execute it). -->
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"VisionChart","applicationCategory":"DesignApplication","applicationSubCategory":"Diagramming","operatingSystem":"Any modern web browser","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Offline, single-file diagram editor for network, homelab, rack, structured-cabling, circuit, cloud and threat-model diagrams.","featureList":["VLAN-aware network diagrams with interfaces and trunks","Rack elevations with 1U-12U devices","Patch panels and switches with port-level connections and cable tracing","Circuit, logic, UML, ERD and BPMN shapes","STRIDE and MITRE ATT&CK annotations","Import draw.io, CSV and Mermaid; export PNG, SVG, draw.io, CSV, Mermaid and Markdown","50 themes and custom keyboard shortcuts","Works offline with no network requests"]}</script>
+
+<!-- Minimal base styles that apply before the main stylesheet is parsed. -->
+<style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px/1.4 system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
+</head>
+<body>
+
+<!--
+  IBM Plex Sans, Sans Condensed and Mono, subset to the characters the app uses, as WOFF2 data
+  URIs. The id matters: SVG and PNG exports copy this element's text to embed the fonts.
+  The fonts' copyright notice and licence follow, so they travel with every copy of this file.
+
+  Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
+  This Font Software is licensed under the SIL Open Font License, Version 1.1.
+
+  This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
+
+
+  -----------------------------------------------------------
+  SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+  -----------------------------------------------------------
+
+  PREAMBLE
+  The goals of the Open Font License (OFL) are to stimulate worldwide
+  development of collaborative font projects, to support the font creation
+  efforts of academic and linguistic communities, and to provide a free and
+  open framework in which fonts may be shared and improved in partnership
+  with others.
+
+  The OFL allows the licensed fonts to be used, studied, modified and
+  redistributed freely as long as they are not sold by themselves. The
+  fonts, including any derivative works, can be bundled, embedded,
+  redistributed and/or sold with any software provided that any reserved
+  names are not used by derivative works. The fonts and derivatives,
+  however, cannot be released under any other type of license. The
+  requirement for fonts to remain under this license does not apply
+  to any document created using the fonts or their derivatives.
+
+  DEFINITIONS
+  "Font Software" refers to the set of files released by the Copyright
+  Holder(s) under this license and clearly marked as such. This may
+  include source files, build scripts and documentation.
+
+  "Reserved Font Name" refers to any names specified as such after the
+  copyright statement(s).
+
+  "Original Version" refers to the collection of Font Software components as
+  distributed by the Copyright Holder(s).
+
+  "Modified Version" refers to any derivative made by adding to, deleting,
+  or substituting -- in part or in whole -- any of the components of the
+  Original Version, by changing formats or by porting the Font Software to a
+  new environment.
+
+  "Author" refers to any designer, engineer, programmer, technical
+  writer or other person who contributed to the Font Software.
+
+  PERMISSION & CONDITIONS
+  Permission is hereby granted, free of charge, to any person obtaining
+  a copy of the Font Software, to use, study, copy, merge, embed, modify,
+  redistribute, and sell modified and unmodified copies of the Font
+  Software, subject to the following conditions:
+
+  1) Neither the Font Software nor any of its individual components,
+  in Original or Modified Versions, may be sold by itself.
+
+  2) Original or Modified Versions of the Font Software may be bundled,
+  redistributed and/or sold with any software, provided that each copy
+  contains the above copyright notice and this license. These can be
+  included either as stand-alone text files, human-readable headers or
+  in the appropriate machine-readable metadata fields within text or
+  binary files as long as those fields can be easily viewed by the user.
+
+  3) No Modified Version of the Font Software may use the Reserved Font
+  Name(s) unless explicit written permission is granted by the corresponding
+  Copyright Holder. This restriction only applies to the primary font name as
+  presented to the users.
+
+  4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+  Software shall not be used to promote, endorse or advertise any
+  Modified Version, except to acknowledge the contribution(s) of the
+  Copyright Holder(s) and the Author(s) or with their explicit written
+  permission.
+
+  5) The Font Software, modified or unmodified, in part or in whole,
+  must be distributed entirely under this license, and must not be
+  distributed under any other license. The requirement for fonts to
+  remain under this license does not apply to any document created
+  using the Font Software.
+
+  TERMINATION
+  This license becomes null and void if any of the above conditions are
+  not met.
+
+  DISCLAIMER
+  THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+  EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+  MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+  OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+  COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+  INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+  DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+  OTHER DEALINGS IN THE FONT SOFTWARE.
+-->
+<style id="pbFonts">{{include css/fonts.css}}</style>
+<!-- The application stylesheet (src/css/app.css). -->
+<style>
+{{include css/app.css}}
+</style>
+{{include html/body.html}}
+<!--
+  The application: one classic script made of the modules in src/js, concatenated in this order.
+  'use strict' applies to all of them. Each module may extend functions defined by earlier ones,
+  so the order matters; i_init.js runs last and starts the app.
+-->
+<script>
+
+'use strict';
+{{include js/c_lib.js}}
+{{include js/c2_lib.js}}
+{{include js/d_core.js}}
+{{include js/e_app.js}}
+{{include js/f_ui.js}}
+{{include js/g_tpl.js}}
+{{include js/h_ctx.js}}
+{{include js/j_more.js}}
+{{include js/k_themes.js}}
+{{include js/kk_themes2.js}}
+{{include js/l_net.js}}
+{{include js/m_find.js}}
+{{include js/n_iface.js}}
+{{include js/o_shapes.js}}
+{{include js/q_tags.js}}
+{{include js/r_tagsel.js}}
+{{include js/s_samples.js}}
+{{include js/t_more.js}}
+{{include js/u_drill.js}}
+{{include js/w_iso3d.js}}
+{{include js/wp_ports.js}}
+{{include js/x_hl.js}}
+{{include js/y_rack.js}}
+{{include js/yb_names.js}}
+{{include js/z_icons.js}}
+{{include js/zz_subtabs.js}}
+{{include js/zk_keys.js}}
+{{include js/zm_menus.js}}
+{{include js/zl_legend.js}}
+{{include js/zr_reports.js}}
+{{include js/zs_sanitize.js}}
+{{include js/vendor/js-yaml-4.1.0.js}}
+{{include js/hl_model.js}}
+{{include js/hl_yaml.js}}
+{{include js/hl_report.js}}
+{{include js/i_init.js}}
+</script>
+
+</body>
+</html>

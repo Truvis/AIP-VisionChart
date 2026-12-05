@@ -1,0 +1,119 @@
+/*
+ * m_find.js — find & replace across labels, table cells, zone tags, interface fields and every
+ * data field, with a preview of each change
+ *
+ * Replaces the find functions from f_ui.js and j_more.js. Every searchable string on an item is
+ * described once by itemFields() as { f: field id, v: value, set(v) }, so searching, previewing
+ * and replacing all go through the same list and a replacement can never touch anything the
+ * preview did not show.
+ */
+/* ---------- find & replace across labels AND item data ---------- */
+// Display names for field ids; unknown data keys are shown with their key, prettified.
+const FIELD_NAMES={label:'Label',cell:'Table cell',tag:'Zone tag',host:'Hostname',ip:'IP address',gateway:'Gateway',dns:'DNS servers',mac:'MAC address',vlan:'VLAN',cidr:'Subnet (CIDR)',dhcp:'DHCP range',nat:'NAT / public IP',
+  addr:'Addressing',iface:'Interface',ports:'Ports / services',os:'OS / version',owner:'Owner',notes:'Notes',attack:'ATT&CK techniques',url:'URL',proto:'Protocol / port',sport:'Source port label',tport:'Target port label',crit:'Criticality',zone:'Zone',if_name:'Interface name',if_ip:'Interface IP',if_vlan:'Interface VLAN',if_vlans:'Interface allowed VLANs',if_mac:'Interface MAC',if_note:'Interface note',value:'Value'};
+// Data keys never searched: page links (ids) and the STRIDE flag object.
+const FIND_SKIP=new Set(['link','stride']);               // page links are internal ids; STRIDE is a set of flags
+// Fields that must hold an IPv4 address; a replacement that breaks one is flagged in red.
+const NET_ADDR=new Set(['ip','gateway','nat','cidr','if_ip']);
+const fieldName=f=>FIELD_NAMES[f]||f.replace(/[_-]+/g,' ').replace(/^./,c=>c.toUpperCase());
+/* every searchable string on one item → [{f, get, set}] */
+// Every searchable string on a node or edge: label, table cells (with their R1C1 position), a
+// zone's tag, interface fields, and each data value that is a string or a number. A number field
+// stays a number after replacement when the new text is numeric.
+function itemFields(it,isEdge){const out=[];
+  out.push({f:'label',lab:true,v:it.label??'',set:v=>{it.label=v;}});
+  if(!isEdge&&it.cells)it.cells.forEach((row,r)=>row.forEach((c,ci)=>out.push({f:'cell',lab:true,v:c??'',at:`R${r+1}C${ci+1}`,set:v=>{it.cells[r][ci]=v;}})));
+  if(!isEdge&&it.kind==='container'&&it.style&&it.style.tag!=null)out.push({f:'tag',v:it.style.tag,set:v=>{it.style.tag=v;}});
+  if(!isEdge)for(const i of it.ifaces||[])for(const[k,f]of[['name','if_name'],['ip','if_ip'],['vlan','if_vlan'],['vlans','if_vlans'],['mac','if_mac'],['note','if_note']])if(i[k])out.push({f,v:String(i[k]),at:i.name||'',set:x=>{i[k]=x;}});
+  for(const[k,v]of Object.entries(it.data||{})){if(FIND_SKIP.has(k)||v==null||typeof v==='object'||typeof v==='boolean')continue;
+    out.push({f:k,v:String(v),num:typeof v==='number',set:x=>{it.data[k]=(typeof v==='number'&&x.trim()!==''&&!isNaN(+x))?+x:x;}});}
+  return out;}
+// The fields that occur anywhere in the document, for the "field" filter (known fields first).
+function dataKeysInUse(){const s=new Set();for(const p of doc.pages){for(const n of p.nodes){for(const[k,v]of Object.entries(n.data||{}))if(!FIND_SKIP.has(k)&&v!=null&&typeof v!=='object'&&typeof v!=='boolean')s.add(k);if(n.kind==='container'&&n.style?.tag)s.add('tag');for(const i of n.ifaces||[])for(const[k,f]of[['name','if_name'],['ip','if_ip'],['vlan','if_vlan'],['vlans','if_vlans'],['mac','if_mac'],['note','if_note']])if(i[k])s.add(f);}
+  for(const e of p.edges)for(const[k,v]of Object.entries(e.data||{}))if(!FIND_SKIP.has(k)&&v!=null&&typeof v!=='object'&&typeof v!=='boolean')s.add(k);}
+  const order=Object.keys(FIELD_NAMES);return[...s].sort((a,b)=>(order.indexOf(a)+1||99)-(order.indexOf(b)+1||99)||a.localeCompare(b));}
+// The search pattern: literal text (escaped) unless Regex is ticked; Whole value anchors it to the
+// entire value; case-insensitive unless Match case is ticked. Always global, so replace changes
+// every occurrence within a value.
+function findRegex(q,o){if(!q)return null;let src=o.regex?q:q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');if(o.whole)src=`^(?:${src})$`;return new RegExp(src,o.cs?'g':'gi');}
+/* all matches for the options → rows {pi,item,isEdge,fld,before,after} */
+// All matches for the options, as preview rows { page, item, field, before, after }. Options: scope
+// (this page, all pages, selection), where (labels, data or both), a single field, skip locked
+// items. The key identifies a row so the user can untick it.
+function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[];
+  const pages=o.scope==='all'?doc.pages:[pg()];
+  for(const p of pages){const pi=doc.pages.indexOf(p);const only=o.scope==='sel'?new Set(sel):null;
+    const scan=(it,isEdge)=>{if(only&&!only.has(it.id))return;if(it.locked&&o.skipLocked)return;
+      for(const fld of itemFields(it,isEdge)){if(o.field&&o.field!=='*'){if(fld.f!==o.field)continue;}
+        else if(o.where==='labels'&&!fld.lab)continue;else if(o.where==='data'&&fld.lab)continue;
+        const s=String(fld.v);re.lastIndex=0;if(!re.test(s))continue;re.lastIndex=0;
+        let after=s;if(repl!=null){try{after=s.replace(re,repl);}catch(_){after=s;}}
+        rows.push({pi,item:it,isEdge,fld,before:s,after,key:`${pi}|${it.id}|${fld.f}|${fld.at||''}`});}};
+    p.nodes.forEach(n=>scan(n,false));p.edges.forEach(e=>scan(e,true));}
+  return rows;}
+// Readable name for a preview row (connectors show "source → target").
+function itemName(it,isEdge,p){if(isEdge){const nm=id=>{const n=p.nodes.find(x=>x.id===id);return n?(n.label||n.data?.host||kindName(n)):'·';};return `${nm(it.s.id)} → ${nm(it.t.id)}`;}
+  return it.label||it.data?.host||kindName(it);}
+// True when an address field (or any entry in a DNS list) would no longer parse as IPv4.
+function badAddr(f,v){v=String(v).trim();if(!v)return false;if(f==='dns')return v.split(/[,\s]+/).filter(Boolean).some(x=>!ipv4(x));if(NET_ADDR.has(f))return!ipv4(v);return false;}
+// Show a match: switch page, select it, centre on it (connectors on their midpoint), and open the
+// Data tab when the match is in a data field.
+function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.id]);
+  if(r.isEdge){const p=pg(),a=p.nodes.find(n=>n.id===r.item.s.id),b=p.nodes.find(n=>n.id===r.item.t.id);if(a&&b){const ca=center(a),cb=center(b);centerOn({x:(ca.x+cb.x)/2,y:(ca.y+cb.y)/2,w:0,h:0});}}
+  else centerOn(r.item);
+  if(!r.fld.lab&&typeof propTab!=='undefined'){propTab[r.isEdge?'edge':'node']='data';openPanel('props');renderProps();}}
+
+/* toolbar search box: every label, table cell, zone tag and data value on this page */
+// Toolbar search box: matches any field of shapes and connectors on this page (or the shape type).
+findMatches=function(q){q=String(q||'').trim();if(!q)return[];const re=findRegex(q,{cs:false});const out=[],seen=new Set();
+  const p=pg();for(const[list,isEdge]of[[p.nodes,false],[p.edges,true]])for(const it of list){if(seen.has(it.id))continue;
+    const fs=itemFields(it,isEdge);const ql=q.toLowerCase();
+    if(fs.some(f=>{re.lastIndex=0;return re.test(String(f.v));})||(!isEdge&&it.type&&String(it.type).toLowerCase().includes(ql))){seen.add(it.id);
+      /* rank: exact value on the item's own address/host/label first, then other exact values, then partial matches; zones and lines after shapes */
+      const own=fs.find(f=>['ip','host','label','if_ip','if_name'].includes(f.f)&&String(f.v).toLowerCase().split('/')[0]===ql.split('/')[0]);const ex=fs.some(f=>String(f.v).toLowerCase()===ql);
+      out.push({it,score:(own?0:ex?1:2)+(isEdge?.6:it.kind==='container'?.5:0)});}}
+  return out.sort((a,b)=>a.score-b.score).map(x=>x.it);};
+findNext=function(q){const m=findMatches(q);if(!m.length){toast('No matches on this page');return;}findIdx=(findIdx+1)%m.length;const it=m[findIdx];const isEdge=!!it.s;
+  focusItem({pi:doc.active,item:it,isEdge,fld:{lab:true}});toast(`Match ${findIdx+1} of ${m.length}`);};
+
+// Find & replace dialog. Options persist between sessions (localStorage patchbay.find). Preview
+// lists every change (up to 500 rows) with a checkbox to exclude it and highlights replacements
+// that would leave an invalid address; clicking a row shows the item. Replace applies the ticked
+// changes as one undo step and suggests the network report if any address became invalid.
+openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.parse(LS.get('patchbay.find')||'{}')}catch(_){return{}}})();
+  const d=openDialog('Find & replace',`<div class="row2"><div class="fld"><span>Find</span><input id="findD" type="text" class="mono" placeholder="10.10.20. · nas01 · T1059" aria-label="Find"></div><div class="fld"><span>Replace with</span><input id="replD" type="text" class="mono" placeholder="Empty = remove the matched text" aria-label="Replace with"></div></div>
+  <div class="row2"><div class="fld"><span>Search in</span><div class="seg" id="fWhere" role="group" aria-label="Search in"><button data-w="all">Labels &amp; data</button><button data-w="labels">Labels</button><button data-w="data">Data</button></div></div>
+   <div class="fld"><span>Field</span><select id="fField" aria-label="Field"><option value="*">Any field</option><option value="label">Label</option><option value="cell">Table cell</option>${keys.map(k=>`<option value="${esc(k)}">${esc(fieldName(k))}</option>`).join('')}</select></div></div>
+  <div class="row2"><div class="fld"><span>Scope</span><select id="fScope" aria-label="Scope"><option value="page">This page</option><option value="all">All pages</option><option value="sel">Selected items</option></select></div>
+   <div class="fld"><span>Options</span><div style="display:flex;flex-wrap:wrap;gap:4px 12px"><label class="chk"><input type="checkbox" id="replCase"> Match case</label><label class="chk"><input type="checkbox" id="fWhole"> Whole value</label><label class="chk"><input type="checkbox" id="fRegex"> Regex</label><label class="chk"><input type="checkbox" id="fLocked"> Skip locked</label></div></div></div>
+  <p class="muted" style="margin:0" id="findMsg">Searches labels, table cells, zone tags and every data field (hostname, IP, gateway, DNS, MAC, VLAN, CIDR, DHCP, NAT, ports, owner, notes, ATT&amp;CK…) on shapes and connectors. Regex replacements can use $1, $2. One undo reverts a whole replace.</p>
+  <div id="fPrev" style="max-height:38vh;overflow:auto"></div>`,
+  `<button class="btn" data-x>Close</button><button class="btn" id="findPrev">Preview</button><button class="btn" id="replGo">Replace all</button><button class="btn primary" id="findGo">Find next</button>`);
+  const i=$('#findD'),r=$('#replD');let where=o0.where||'all',excluded=new Set(),fi=-1;
+  $('#fScope').value=o0.scope||'page';$('#replCase').checked=!!o0.cs;$('#fWhole').checked=!!o0.whole;$('#fRegex').checked=!!o0.regex;$('#fLocked').checked=!!o0.skipLocked;
+  if(o0.field&&[...$('#fField').options].some(x=>x.value===o0.field))$('#fField').value=o0.field;
+  if(sel.size&&!o0.scope)$('#fScope').value='page';
+  const segSync=()=>{$$('#fWhere button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.w===where));$('#fWhere').style.opacity=$('#fField').value==='*'?1:.45;};segSync();
+  const opts=()=>{const o={where,field:$('#fField').value,scope:$('#fScope').value,cs:$('#replCase').checked,whole:$('#fWhole').checked,regex:$('#fRegex').checked,skipLocked:$('#fLocked').checked};LS.set('patchbay.find',JSON.stringify(o));return o;};
+  const valid=()=>{try{findRegex(i.value||'x',opts());return true;}catch(err){$('#findMsg').textContent='Invalid regular expression: '+err.message;$('#fPrev').innerHTML='';return false;}};
+  const preview=()=>{if(!i.value){$('#fPrev').innerHTML='';return;}if(!valid())return;const rows=findAll(i.value,r.value,opts());fi=-1;
+    if(!rows.length){$('#findMsg').textContent='No matches.';$('#fPrev').innerHTML='';return;}
+    const bad=rows.filter(x=>x.after!==x.before&&badAddr(x.fld.f,x.after)).length;
+    $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}. Untick a row to leave it alone.${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
+    $('#fPrev').innerHTML=`<table><thead><tr><th></th>${opts().scope==='all'?'<th>Page</th>':''}<th>Item</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${rows.slice(0,500).map((x,k)=>`<tr data-fr="${k}" style="cursor:pointer"><td><input type="checkbox" data-key="${esc(x.key)}" ${excluded.has(x.key)?'':'checked'} aria-label="Include"></td>${opts().scope==='all'?`<td>${esc(doc.pages[x.pi].name)}</td>`:''}<td>${esc(itemName(x.item,x.isEdge,doc.pages[x.pi]))}</td><td>${esc(fieldName(x.fld.f))}${x.fld.at?' '+x.fld.at:''}</td><td class="mono">${esc(x.before)}</td><td class="mono"${badAddr(x.fld.f,x.after)&&x.after!==x.before?' style="color:var(--danger)" title="Not a valid address"':''}>${x.after===''?'<span class="muted">(empty)</span>':esc(x.after)}</td></tr>`).join('')}</tbody></table>${rows.length>500?`<p class="muted">Showing 500 of ${rows.length}.</p>`:''}`;
+    $$('#fPrev input[data-key]').forEach(cb=>cb.onchange=()=>{cb.checked?excluded.delete(cb.dataset.key):excluded.add(cb.dataset.key);});
+    $$('#fPrev tr[data-fr]').forEach(tr=>tr.onclick=e=>{if(e.target.closest('input'))return;focusItem(rows[+tr.dataset.fr]);});};
+  [i,r].forEach(x=>x.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')$('#findGo').click();if(e.key==='Escape')closeDialog();}));
+  r.addEventListener('input',()=>{if($('#fPrev').innerHTML)preview();});i.addEventListener('input',()=>{fi=-1;if($('#fPrev').innerHTML)preview();});
+  $$('#fWhere button').forEach(b=>b.onclick=()=>{where=b.dataset.w;segSync();if($('#fPrev').innerHTML)preview();});
+  ['#fField','#fScope','#replCase','#fWhole','#fRegex','#fLocked'].forEach(s=>$(s).addEventListener('change',()=>{segSync();if($('#fPrev').innerHTML||i.value)preview();}));
+  $('#findPrev').onclick=preview;
+  $('#findGo').onclick=()=>{if(!i.value||!valid())return;const rows=findAll(i.value,null,opts());const items=[];const seen=new Set();for(const x of rows){const k=x.pi+'|'+x.item.id;if(!seen.has(k)){seen.add(k);items.push(x);}}
+    if(!items.length){$('#findMsg').textContent='No matches.';return;}fi=(fi+1)%items.length;focusItem(items[fi]);$('#findMsg').textContent=`Match ${fi+1} of ${items.length} (${fieldName(items[fi].fld.f)}: ${items[fi].before})`;};
+  $('#replGo').onclick=()=>{if(!i.value||!valid())return;const rows=findAll(i.value,r.value,opts()).filter(x=>!excluded.has(x.key)&&x.after!==x.before);
+    if(!rows.length){$('#findMsg').textContent='Nothing to replace.';toast('No matches');return;}
+    rows.forEach(x=>x.fld.set(x.after));const bad=rows.filter(x=>badAddr(x.fld.f,x.after)).length;
+    commit();refreshAll();excluded.clear();$('#fPrev').innerHTML='';
+    const items=new Set(rows.map(x=>x.pi+'|'+x.item.id)).size;$('#findMsg').innerHTML=`Replaced ${rows.length} value${rows.length>1?'s':''} in ${items} item${items>1?'s':''}. Ctrl+Z undoes it.${bad?` <b style="color:var(--danger)">${bad} now hold an invalid address — run Reports → Network report.</b>`:''}`;
+    toast(`Replaced ${rows.length}`);};
+  i.value=$('#find')?.value||'';i.focus();i.select();if(i.value)preview();};
