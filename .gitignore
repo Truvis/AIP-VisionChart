@@ -1,0 +1,16 @@
+# OS and editor clutter
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Python bytecode (build.py needs none)
+__pycache__/
+*.pyc
+
+# Scratch builds; the committed build is dist/visionchart.html
+*.tmp.html
+
+# Dependencies of the checks in tools/; npm ci recreates them from tools/package-lock.json
+node_modules/

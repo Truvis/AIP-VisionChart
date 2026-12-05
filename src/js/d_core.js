@@ -1,0 +1,534 @@
+/*
+ * d_core.js — the data model, geometry and SVG rendering of nodes and edges
+ *
+ * Data model (what a saved .json diagram contains):
+ *   doc   = { app:'patchbay', version, title, pages:[page], active, tagGroups… }
+ *           (the app id predates the VisionChart name and is kept so older files still open;
+ *           tag groups such as VLANs are document-wide, see q_tags.js)
+ *   page  = { id, name, nodes:[node], edges:[edge], layers:[layer], activeLayer,
+ *             settings:{ grid, gridSize, snap, guides, bg, route, arrow… }, view:{ x, y, z } }
+ *   node  = { id, kind, type, x, y, w, h, rot, label, style:{…}, data:{…}, layer }
+ *           kind: icon | shape | container | rackdev | iso | image | table | chart
+ *           (images add src, tables and charts add cells)
+ *   edge  = { id, s:end, t:end, route:'ortho'|'straight'|'curved', pts:[waypoints], label,
+ *             style:{…}, data:{…} }      end = { id, port } on a node, or { x, y } free-floating
+ *
+ * Rendering is string-based: every node and edge becomes an SVG fragment (nodeMarkup /
+ * edgeMarkup) and the editor sets innerHTML of the canvas layers in one go. The same functions
+ * produce exports (forExport=true strips editor-only hooks such as data-nid and hit areas).
+ *
+ * Colours: diagram colours are CSS variables (--d-fill, --d-stroke, --d-text…) set by the theme,
+ * so 'auto' styles follow the theme while explicit hex values stay fixed.
+ */
+/* ============================== CORE: model, geometry, rendering ============================== */
+// DOM shorthands: $ returns the first match, $$ an array of all matches.
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+// Short random id for nodes, edges, pages and layers: 8 base-36 characters, about 2.8 × 10^12
+// values, so collisions inside one document are not a practical concern.
+const uid=()=>Math.random().toString(36).slice(2,10);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// HTML-escape for user-controlled strings interpolated into markup (labels, data fields, file
+// names). The XSS test suite puts script payloads into every editable field and checks none runs.
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Deep copy for plain JSON data (diagram objects never hold functions, dates or cycles).
+const clone=o=>JSON.parse(JSON.stringify(o));
+// Round to one decimal: keeps SVG output short and stable between runs.
+const r1=v=>Math.round(v*10)/10;
+// True on touch-first devices (coarse pointer); used to enlarge handles and hit areas.
+const COARSE=matchMedia('(pointer:coarse)').matches;
+// localStorage wrapper that never throws (private mode, disabled storage, quota exceeded); set()
+// returns false on failure so callers can fall back (see the IndexedDB autosave in e_app.js).
+const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
+
+// A fresh page: no content, one base layer, default settings and view.
+function newPage(name){return{id:uid(),name,nodes:[],edges:[],layers:[{id:'L1',name:'Base',visible:true,locked:false}],activeLayer:'L1',
+  settings:{grid:'square',gridSize:20,snap:true,guides:true,bg:'auto',route:'ortho',arrow:'arrow'},view:{x:80,y:60,z:1}};}
+function newDoc(){return{app:'patchbay',version:1,title:'Untitled diagram',pages:[newPage('Page 1')],active:0};}
+// The open document, the current selection (node and edge ids) and the active tool. These are
+// module-level globals shared by every later module.
+let doc=newDoc();
+// The active page.
+const pg=()=>doc.pages[doc.active];
+let sel=new Set();
+let tool='select';
+// Transient editor state that is never saved (snap guides, marquee, drag previews, hover…).
+const ui={guides:[],marquee:null,preview:null,target:null,targetPort:null,hover:null,editing:null,flowAll:true};
+
+function nodeById(id,p=pg()){return p.nodes.find(n=>n.id===id);}
+function edgeById(id,p=pg()){return p.edges.find(e=>e.id===id);}
+// Layers: a node or edge belongs to one layer; hidden layers are not drawn and locked layers
+// cannot be edited.
+function layerOf(o,p=pg()){return p.layers.find(l=>l.id===o.layer)||p.layers[0];}
+function visible(o,p=pg()){return layerOf(o,p).visible!==false;}
+function editable(o,p=pg()){const l=layerOf(o,p);return l.visible!==false&&!l.locked;}
+
+/* defaults */
+// Default style per node kind. 'auto' means "take the theme colour" (see col()).
+function defaultStyle(kind){
+  switch(kind){
+    case 'shape':return{fill:'auto',stroke:'auto',sw:1.5,dash:'',opacity:1,fs:13,text:'auto',bold:false,italic:false,align:'center',valign:'middle',shadow:false};
+    case 'icon':return{color:'#3b74e0',fill:'#3b74e0',tile:true,badge:'none',fs:12,text:'auto',bold:true,opacity:1};
+    case 'container':return{color:'#3b74e0',dash:'',fs:13,text:'auto',carry:true,tag:'',fillOp:.05,opacity:1};
+    case 'rackdev':return{fill:'auto',stroke:'auto',fs:11,text:'auto',u:1,opacity:1};
+    case 'iso':return{fill:'#3b74e0',glyph:'',fs:12,text:'auto',opacity:1};
+    case 'table':return{fill:'auto',stroke:'auto',text:'auto',fs:12,header:'#3b74e0',headerRow:true,zebra:true,align:'left',opacity:1};
+    case 'image':return{opacity:1,stroke:'none',sw:0,fs:12,text:'auto'};
+  }return{};
+}
+// Create a node from a library item, centred on (cx, cy), on the active layer. Icons, flow / DFD
+// shapes, text and notes get the item name as their label (minus any "(…)" note); plain geometric
+// shapes start unlabelled, and step markers take the next free number.
+function makeNode(item,cx,cy){
+  const labelled=item.kind!=='shape'||['flow','dfd'].includes(item.cat)||item.type==='text'||item.type==='note';
+  const n={id:uid(),kind:item.kind,type:item.type,x:Math.round(cx-item.w/2),y:Math.round(cy-item.h/2),w:item.w,h:item.h,rot:0,
+    label:item.type==='step'?String(1+Math.max(0,...pg().nodes.filter(m=>m.type==='step').map(m=>parseInt(m.label)||0))):labelled?(item.type==='text'?'Text':item.type==='note'?'Note':item.name.replace(/ \(.*\)$/,'')):'',
+    style:Object.assign(defaultStyle(item.kind),clone(item.style||{})),data:{},layer:pg().activeLayer};
+  if(item.src)n.src=item.src;if(item.cells)n.cells=clone(item.cells);
+  return n;
+}
+// Create an edge between two ends using the page's default routing and arrow style.
+function makeEdge(s,t,o={}){
+  const st=pg().settings;
+  return{id:uid(),s,t,route:o.route||st.route,pts:[],label:o.label||'',
+    style:Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:st.arrow,flow:false,fs:11,text:'auto'},o.style||{}),data:{},layer:pg().activeLayer};
+}
+
+/* colours */
+// Resolve a style colour: 'auto' (or empty) becomes the theme variable --d-<role>.
+function col(v,auto){if(!v||v==='auto')return`var(--d-${auto})`;return v;}
+function hexRgb(h){h=String(h).replace('#','');if(h.length===3)h=h.split('').map(c=>c+c).join('');const n=parseInt(h,16);return isNaN(n)?[100,116,139]:[n>>16&255,n>>8&255,n&255];}
+// Lighten (a > 0) or darken (a < 0) a hex colour; used for isometric faces and 3D shading.
+function shade(h,a){const[r,g,b]=hexRgb(h);const f=v=>Math.round(a>=0?v+(255-v)*a:v*(1+a)).toString(16).padStart(2,'0');return'#'+f(r)+f(g)+f(b);}
+// Criticality colours for the corner badge and colour-by-criticality.
+const CRIT={low:'#2f9e6a',medium:'#d39b25',high:'#e0742e',critical:'#dc4a4a'};
+
+/* geometry */
+// Geometry helpers. Nodes can be rotated (n.rot, degrees, about the centre); local2world maps a
+// point in the node's own frame to page coordinates, nodeBox is the axis-aligned bounding box.
+function center(n){return{x:n.x+n.w/2,y:n.y+n.h/2};}
+function rotPt(p,c,deg){if(!deg)return{x:p.x,y:p.y};const a=deg*Math.PI/180,cs=Math.cos(a),sn=Math.sin(a),dx=p.x-c.x,dy=p.y-c.y;return{x:c.x+dx*cs-dy*sn,y:c.y+dx*sn+dy*cs};}
+function local2world(n,lx,ly){return rotPt({x:n.x+lx,y:n.y+ly},center(n),n.rot);}
+function corners(n){return[[0,0],[n.w,0],[n.w,n.h],[0,n.h]].map(([a,b])=>local2world(n,a,b));}
+function nodeBox(n){if(!n.rot)return{x:n.x,y:n.y,w:n.w,h:n.h};const c=corners(n),xs=c.map(p=>p.x),ys=c.map(p=>p.y);const x=Math.min(...xs),y=Math.min(...ys);return{x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y};}
+function unionBox(bs){if(!bs.length)return null;let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;for(const b of bs){x1=Math.min(x1,b.x);y1=Math.min(y1,b.y);x2=Math.max(x2,b.x+b.w);y2=Math.max(y2,b.y+b.h);}return{x:x1,y:y1,w:x2-x1,h:y2-y1};}
+function inside(a,b){return a.x>=b.x-0.5&&a.y>=b.y-0.5&&a.x+a.w<=b.x+b.w+.5&&a.y+a.h<=b.y+b.h+.5;}
+function overlap(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
+// The four connection ports: [fx, fy] position as a fraction of the box, [dx, dy] outward normal.
+const PORTS={n:[.5,0,0,-1],e:[1,.5,1,0],s:[.5,1,0,1],w:[0,.5,-1,0]};
+function portPos(n,side){const[fx,fy,dx,dy]=PORTS[side];const p=local2world(n,fx*n.w,fy*n.h);const d=rotPt({x:dx,y:dy},{x:0,y:0},n.rot);return{x:p.x,y:p.y,dx:d.x,dy:d.y,side};}
+// Shapes whose outline is an ellipse, so edges attach to the ellipse rather than the box.
+const ELLIPTIC=new Set(['ellipse','circle','process']);
+function isEll(n){return n.kind==='shape'&&ELLIPTIC.has(n.type);}
+// Where a line from the node centre toward a point leaves the node's outline (box or ellipse,
+// honouring rotation). Used for edges attached in "auto" mode.
+function boundaryPoint(n,toward){
+  const c=center(n);const t=rotPt(toward,c,-n.rot||0);let dx=t.x-c.x,dy=t.y-c.y;if(Math.abs(dx)<1e-6&&Math.abs(dy)<1e-6)dy=1;
+  const hw=n.w/2+(n.kind==='icon'?3:0),hh=n.h/2+(n.kind==='icon'?3:0);let k;
+  if(isEll(n))k=1/Math.sqrt(dx*dx/(hw*hw)+dy*dy/(hh*hh));else k=Math.min(Math.abs(dx)>1e-9?hw/Math.abs(dx):1e9,Math.abs(dy)>1e-9?hh/Math.abs(dy):1e9);
+  const p=rotPt({x:c.x+dx*k,y:c.y+dy*k},c,n.rot||0);const L=Math.hypot(dx,dy);const d=rotPt({x:dx/L,y:dy/L},{x:0,y:0},n.rot||0);return{x:p.x,y:p.y,dx:d.x,dy:d.y};
+}
+// Pick the port side facing a reference point (orthogonal routing needs a side, not a point).
+function autoSide(n,ref){const c=center(n);const t=rotPt(ref,c,-n.rot||0);const dx=t.x-c.x,dy=t.y-c.y;return Math.abs(dx)/(n.w/2||1)>Math.abs(dy)/(n.h/2||1)?(dx>0?'e':'w'):(dy>0?'s':'n');}
+
+/* edge routing */
+// Resolve an edge end to a point plus outward direction: a fixed port, an automatic side
+// (orthogonal routes) or the boundary point (straight and curved routes), or a free point.
+function endPoint(end,ref,mode,p){
+  if(end.id){const n=nodeById(end.id,p);if(n){
+    if(end.port&&end.port!=='auto')return portPos(n,end.port);
+    if(mode==='straight')return boundaryPoint(n,ref);
+    return portPos(n,autoSide(n,ref));}}
+  const x=end.x??0,y=end.y??0;const dx=ref.x-x,dy=ref.y-y;
+  return Math.abs(dx)>Math.abs(dy)?{x,y,dx:Math.sign(dx)||1,dy:0,free:true}:{x,y,dx:0,dy:Math.sign(dy)||1,free:true};
+}
+function endRef(end,p){if(end.id){const n=nodeById(end.id,p);if(n)return center(n);}return{x:end.x??0,y:end.y??0};}
+// Drop duplicate and collinear points so orthogonal routes have no zero-length or redundant bends.
+function simplify(pts){const o=[];for(const q of pts){const l=o[o.length-1];if(l&&Math.abs(l.x-q.x)<.5&&Math.abs(l.y-q.y)<.5)continue;o.push({x:q.x,y:q.y});}
+  for(let i=o.length-2;i>0;i--){const a=o[i-1],b=o[i],c=o[i+1];if((Math.abs(a.x-b.x)<.5&&Math.abs(b.x-c.x)<.5)||(Math.abs(a.y-b.y)<.5&&Math.abs(b.y-c.y)<.5))o.splice(i,1);}return o;}
+// Orthogonal (Manhattan) route from end A through the user's waypoints to end B. Each end leaves
+// its node with an 18 px stub along the port normal, then alternates horizontal / vertical legs.
+function orthoRoute(A,wps,B){
+  // Free-floating ends have no node to clear, so no stub.
+  const stubA=A.free?0:18,stubB=B.free?0:18;
+  const a={x:A.x+A.dx*stubA,y:A.y+A.dy*stubA},b={x:B.x+B.dx*stubB,y:B.y+B.dy*stubB};
+  const out=[{x:A.x,y:A.y},a];let ax=Math.abs(A.dx)>Math.abs(A.dy)?'h':'v';const bx=Math.abs(B.dx)>Math.abs(B.dy)?'h':'v';
+  const seq=[...wps,b];
+  // For each target point: go straight if aligned, otherwise add one bend; the axis of the first leg
+  // follows the direction the previous leg left in, and the last leg arrives along B's normal.
+  seq.forEach((q,i)=>{const p=out[out.length-1];const last=i===seq.length-1;
+    if(Math.abs(p.x-q.x)<.5||Math.abs(p.y-q.y)<.5){out.push(q);ax=Math.abs(p.x-q.x)<.5?'v':'h';return;}
+    if(!last){if(ax==='h')out.push({x:q.x,y:p.y});else out.push({x:p.x,y:q.y});out.push(q);ax=ax==='h'?'v':'h';return;}
+    if(ax===bx){if(ax==='h'){const m=(p.x+q.x)/2;out.push({x:m,y:p.y},{x:m,y:q.y});}else{const m=(p.y+q.y)/2;out.push({x:p.x,y:m},{x:q.x,y:m});}}
+    else if(ax==='h')out.push({x:q.x,y:p.y});else out.push({x:p.x,y:q.y});
+    out.push(q);});
+  out.push({x:B.x,y:B.y});return simplify(out);
+}
+// Point on a cubic Bézier curve at parameter t.
+function bez(p0,p1,p2,p3,t){const u=1-t;return{x:u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t*p2.x+t*t*t*p3.x,y:u*u*u*p0.y+3*u*u*t*p1.y+3*u*t*t*p2.y+t*t*t*p3.y};}
+// Full geometry of an edge: resolved ends A and B, the polyline pts (for hit-testing, labels and
+// arrow directions) and, for curved edges, the Bézier segments.
+function edgeGeom(e,p=pg()){
+  const sRef=e.pts.length?e.pts[0]:endRef(e.t,p),tRef=e.pts.length?e.pts[e.pts.length-1]:endRef(e.s,p);
+  const A=endPoint(e.s,sRef,e.route,p),B=endPoint(e.t,tRef,e.route,p);
+  let pts,segs=null;
+  // Curved edges: with no waypoints, one cubic whose control points sit along each port's normal;
+  // with waypoints, a Catmull-Rom spline converted to cubic segments. The polyline is sampled at 16
+  // points per segment so labels and hit areas follow the curve.
+  if(e.route==='ortho')pts=orthoRoute(A,e.pts,B);
+  else if(e.route==='curved'){
+    const all=[A,...e.pts,B];segs=[];
+    if(all.length===2){const k=Math.max(40,Math.hypot(B.x-A.x,B.y-A.y)*.4);segs.push([A,{x:A.x+A.dx*k,y:A.y+A.dy*k},{x:B.x+B.dx*k,y:B.y+B.dy*k},B]);}
+    else for(let i=0;i<all.length-1;i++){const p0=all[i-1]||all[i],p1=all[i],p2=all[i+1],p3=all[i+2]||p2;
+      segs.push([p1,{x:p1.x+(p2.x-p0.x)/6,y:p1.y+(p2.y-p0.y)/6},{x:p2.x-(p3.x-p1.x)/6,y:p2.y-(p3.y-p1.y)/6},p2]);}
+    pts=[];segs.forEach((s,i)=>{for(let k=i?1:0;k<=16;k++)pts.push(bez(...s,k/16));});
+  }else pts=[{x:A.x,y:A.y},...e.pts.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
+  return{A,B,pts,segs};
+}
+function polyLen(pts){let L=0;for(let i=1;i<pts.length;i++)L+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);return L;}
+// Point at fraction t (0…1) of a polyline's length: edge label placement.
+function pointAt(pts,t){const L=polyLen(pts)*t;let acc=0;for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],l=Math.hypot(b.x-a.x,b.y-a.y);if(acc+l>=L&&l>0){const f=(L-acc)/l;return{x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,dx:(b.x-a.x)/l,dy:(b.y-a.y)/l};}acc+=l;}const z=pts[pts.length-1];return{x:z.x,y:z.y,dx:1,dy:0};}
+// SVG path through the points with corners rounded to radius r (orthogonal edges look drawn,
+// not plotted).
+function roundedPath(pts,r){if(pts.length<3)return'M'+pts.map(p=>r1(p.x)+' '+r1(p.y)).join('L');let d='M'+r1(pts[0].x)+' '+r1(pts[0].y);
+  for(let i=1;i<pts.length-1;i++){const a=pts[i-1],b=pts[i],c=pts[i+1];const l1=Math.hypot(b.x-a.x,b.y-a.y),l2=Math.hypot(c.x-b.x,c.y-b.y);const rr=Math.min(r,l1/2,l2/2);
+    const p1={x:b.x-(b.x-a.x)/l1*rr,y:b.y-(b.y-a.y)/l1*rr},p2={x:b.x+(c.x-b.x)/l2*rr,y:b.y+(c.y-b.y)/l2*rr};d+=`L${r1(p1.x)} ${r1(p1.y)}Q${r1(b.x)} ${r1(b.y)} ${r1(p2.x)} ${r1(p2.y)}`;}
+  const z=pts[pts.length-1];return d+`L${r1(z.x)} ${r1(z.y)}`;}
+// SVG for one arrowhead or crow's-foot marker at tip, pointing along dir. Drawn as paths rather
+// than SVG <marker>s so exports render identically in every viewer and in Word / PDF.
+function arrowHead(type,tip,dir,sz,color,sw){
+  if(!type||type==='none')return'';const ux=dir.x,uy=dir.y,px=-uy,py=ux;const pt=(a,b)=>`${r1(tip.x-ux*a+px*b)} ${r1(tip.y-uy*a+py*b)}`;
+  const st=`stroke:${color};stroke-width:${sw};stroke-linejoin:round;stroke-linecap:round`;const fl=`fill:${color};${st}`;const of=`fill:var(--d-label-bg);${st}`;
+  switch(type){
+    case'arrow':return`<path d="M${pt(0,0)}L${pt(sz,sz*.45)}L${pt(sz*.8,0)}L${pt(sz,-sz*.45)}Z" style="${fl}"/>`;
+    case'open':return`<path d="M${pt(sz,sz*.5)}L${pt(0,0)}L${pt(sz,-sz*.5)}" style="fill:none;${st}"/>`;
+    case'triangle':return`<path d="M${pt(0,0)}L${pt(sz,sz*.5)}L${pt(sz,-sz*.5)}Z" style="${of}"/>`;
+    case'diamond':return`<path d="M${pt(0,0)}L${pt(sz*.6,sz*.35)}L${pt(sz*1.2,0)}L${pt(sz*.6,-sz*.35)}Z" style="${fl}"/>`;
+    case'odiamond':return`<path d="M${pt(0,0)}L${pt(sz*.6,sz*.35)}L${pt(sz*1.2,0)}L${pt(sz*.6,-sz*.35)}Z" style="${of}"/>`;
+    case'circle':{const c=pt(sz*.4,0).split(' ');return`<circle cx="${c[0]}" cy="${c[1]}" r="${r1(sz*.4)}" style="${fl}"/>`;}
+    case'ocircle':{const c=pt(sz*.4,0).split(' ');return`<circle cx="${c[0]}" cy="${c[1]}" r="${r1(sz*.4)}" style="${of}"/>`;}
+    case'bar':return`<path d="M${pt(sz*.3,sz*.55)}L${pt(sz*.3,-sz*.55)}" style="fill:none;${st}"/>`;
+    case'crow':return`<path d="M${pt(0,sz*.55)}L${pt(sz,0)}L${pt(0,-sz*.55)}M${pt(0,0)}L${pt(sz,0)}M${pt(sz*1.2,sz*.55)}L${pt(sz*1.2,-sz*.55)}" style="fill:none;${st}"/>`;
+    case'one':return`<path d="M${pt(sz*.5,sz*.55)}L${pt(sz*.5,-sz*.55)}M${pt(sz*.9,sz*.55)}L${pt(sz*.9,-sz*.55)}" style="fill:none;${st}"/>`;
+  }return'';
+}
+const ARROWS=['none','arrow','open','triangle','diamond','odiamond','circle','ocircle','bar','crow','one'];
+// How far the line must stop short of the tip (in arrow sizes) so a filled head covers the end
+// cleanly instead of the stroke poking through.
+const TRIM={arrow:.8,triangle:1,diamond:1.2,odiamond:1.2,circle:.8,ocircle:.8};
+
+/* text */
+// Text measurement: an off-screen canvas with the same fonts the SVG uses, so wrapping decided
+// here matches what the browser draws.
+const mctx=document.createElement('canvas').getContext('2d');
+const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
+const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
+function measure(t,fs,bold,fam){mctx.font=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;return mctx.measureText(t).width;}
+// Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
+function wrap(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
+  for(const w of para.split(/(\s+)/)){if(!w)continue;const t=line+w;if(measure(t.trimEnd(),fs,bold,fam)>maxW&&line.trim()){out.push(line.trimEnd());line=w.trimStart();
+    while(measure(line,fs,bold,fam)>maxW&&line.length>1){let k=line.length;while(k>1&&measure(line.slice(0,k),fs,bold,fam)>maxW)k--;out.push(line.slice(0,k));line=line.slice(k);}}else line=t;}
+  out.push(line.trimEnd());}return out;}
+// SVG <text> with one <tspan> per line, vertically centred on y unless opt says otherwise.
+function textBlock(lines,x,y,fs,color,opt={}){
+  const lh=fs*1.25,anchor=opt.anchor||'middle',w=opt.bold?600:400,it=opt.italic?'italic ':'';const fam=opt.mono?'var(--f-mono)':FONTS[opt.fam]||'var(--f-ui)';const ud=opt.u?';text-decoration:underline':'';
+  const halo=opt.halo?`;paint-order:stroke;stroke:var(--d-label-bg);stroke-width:${r1(fs*.28)}px;stroke-linejoin:round`:'';
+  return`<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" style="font:${it}${w} ${fs}px ${fam};fill:${color}${halo}${ud}">`+lines.map((l,i)=>`<tspan x="${r1(x)}" dy="${i?lh:0}">${esc(l)||' '}</tspan>`).join('')+`</text>`;
+}
+
+/* shape outlines (w,h local) -> {body, extra, tb:text box} */
+// Scale a path written in unit coordinates (0…1) to w × h.
+function npath(d,w,h){return d.replace(/(-?\d*\.?\d+)\s+(-?\d*\.?\d+)/g,(m,a,b)=>r1(+a*w)+' '+r1(+b*h));}
+// Geometry for every basic, flowchart and DFD shape type as { body, extra, tb }: body is drawn
+// with the shape's fill and stroke, extra (inner detail lines) with stroke only, and tb is the box
+// the label wraps into (inset so text stays inside slanted or curved outlines). Unknown types fall
+// back to a rectangle; later modules wrap this function to add their own shapes.
+function shapeMarkup(t,w,h,st={}){
+  const P_=d=>`<path d="${d}"/>`;let body,extra='',tb={x:6,y:4,w:w-12,h:h-8};
+  switch(t){
+    case'rect':case'interactor':body=`<rect width="${w}" height="${h}" rx="${r1(Math.min(st.rx||0,h/2,w/2))}"/>`;break;
+    case'rounded':body=`<rect width="${w}" height="${h}" rx="${r1(Math.min(st.rx||12,h/2,w/2))}"/>`;break;
+    case'step':body=`<ellipse cx="${w/2}" cy="${h/2}" rx="${w/2}" ry="${h/2}"/>`;tb={x:2,y:2,w:w-4,h:h-4};break;
+    case'terminator':body=`<rect width="${w}" height="${h}" rx="${r1(h/2)}"/>`;tb={x:h/3,y:4,w:w-h*2/3,h:h-8};break;
+    case'ellipse':case'circle':case'process':body=`<ellipse cx="${w/2}" cy="${h/2}" rx="${w/2}" ry="${h/2}"/>`;tb={x:w*.15,y:h*.15,w:w*.7,h:h*.7};break;
+    case'diamond':body=P_(`M${w/2} 0L${w} ${h/2}L${w/2} ${h}L0 ${h/2}Z`);tb={x:w*.2,y:h*.2,w:w*.6,h:h*.6};break;
+    case'triangle':body=P_(`M${w/2} 0L${w} ${h}L0 ${h}Z`);tb={x:w*.22,y:h*.45,w:w*.56,h:h*.5};break;
+    case'hexagon':case'preparation':{const k=Math.min(w*.22,h*.5);body=P_(`M${k} 0H${w-k}L${w} ${h/2}L${w-k} ${h}H${k}L0 ${h/2}Z`);tb={x:k*.7,y:4,w:w-k*1.4,h:h-8};break;}
+    case'octagon':{const k=Math.min(w,h)*.29;body=P_(`M${k} 0H${w-k}L${w} ${k}V${h-k}L${w-k} ${h}H${k}L0 ${h-k}V${k}Z`);break;}
+    case'parallelogram':{const k=Math.min(w*.2,h*.6);body=P_(`M${k} 0H${w}L${w-k} ${h}H0Z`);tb={x:k,y:4,w:w-2*k,h:h-8};break;}
+    case'trapezoid':{const k=w*.16;body=P_(`M${k} 0H${w-k}L${w} ${h}H0Z`);break;}
+    case'cylinder':{const ry=Math.min(h*.12,14);body=P_(`M0 ${ry}V${h-ry}A${w/2} ${ry} 0 0 0 ${w} ${h-ry}V${ry}A${w/2} ${ry} 0 0 0 0 ${ry}Z`)+`<ellipse cx="${w/2}" cy="${ry}" rx="${w/2}" ry="${ry}"/>`;tb={x:6,y:ry*2+2,w:w-12,h:h-ry*3-4};break;}
+    case'cloud':body=P_(npath('M.25 .86C.07 .86 .01 .62 .16 .53C.1 .3 .33 .18 .43 .3C.49 .08 .79 .08 .81 .34C.99 .34 1.02 .62 .88 .68C.95 .84 .79 .92 .69 .86Z',w,h));tb={x:w*.18,y:h*.3,w:w*.64,h:h*.5};break;
+    case'document':body=P_(npath('M0 0L1 0L1 .84C.76 .7 .56 1.04 .3 .93C.18 .88 .08 .86 0 .9Z',w,h));tb={x:6,y:4,w:w-12,h:h*.78};break;
+    case'multidoc':{const o=8;const d=(dx,dy)=>P_(npath('M0 0L1 0L1 .84C.76 .7 .56 1.04 .3 .93C.18 .88 .08 .86 0 .9Z',w-2*o,h-2*o).replace(/(-?[\d.]+) (-?[\d.]+)/g,(m,a,b)=>r1(+a+dx)+' '+r1(+b+dy)));
+      body=d(2*o,0)+d(o,o)+d(0,2*o);tb={x:6,y:2*o+4,w:w-2*o-12,h:h*.7-2*o};break;}
+    case'note':{const f=Math.min(16,w*.2,h*.2);body=P_(`M0 0H${w-f}L${w} ${f}V${h}H0Z`);extra=P_(`M${w-f} 0V${f}H${w}`);tb={x:8,y:8,w:w-16,h:h-16};break;}
+    case'callout':body=P_(`M0 0H${w}V${h*.72}H${w*.45}L${w*.22} ${h}L${w*.27} ${h*.72}H0Z`);tb={x:6,y:4,w:w-12,h:h*.72-8};break;
+    case'arrowR':body=P_(`M0 ${h*.25}H${w*.62}V0L${w} ${h/2}L${w*.62} ${h}V${h*.75}H0Z`);tb={x:6,y:h*.25,w:w*.6,h:h*.5};break;
+    case'chevron':{const k=h*.4;body=P_(`M0 0H${w-k}L${w} ${h/2}L${w-k} ${h}H0L${k} ${h/2}Z`);tb={x:k,y:4,w:w-2*k,h:h-8};break;}
+    case'star':{let d='';for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rr=i%2?.42:1;d+=(i?'L':'M')+r1(w/2+Math.cos(a)*w/2*rr)+' '+r1(h*.53+Math.sin(a)*h*.53*rr);}body=P_(d+'Z');tb={x:w*.3,y:h*.35,w:w*.4,h:h*.35};break;}
+    case'plus':{const t=Math.min(w,h)/3;body=P_(`M${(w-t)/2} 0H${(w+t)/2}V${(h-t)/2}H${w}V${(h+t)/2}H${(w+t)/2}V${h}H${(w-t)/2}V${(h+t)/2}H0V${(h-t)/2}H${(w-t)/2}Z`);break;}
+    case'cube':{const d=Math.min(w,h)*.2;body=P_(`M0 ${d}L${d} 0H${w}V${h-d}L${w-d} ${h}H0Z`);extra=P_(`M0 ${d}H${w-d}V${h}M${w-d} ${d}L${w} 0`);tb={x:6,y:d+4,w:w-d-12,h:h-d-8};break;}
+    case'predefined':body=`<rect width="${w}" height="${h}"/>`;extra=P_(`M${w*.1} 0V${h}M${w*.9} 0V${h}`);tb={x:w*.1+4,y:4,w:w*.8-8,h:h-8};break;
+    case'manual':body=P_(`M0 ${h*.3}L${w} 0V${h}H0Z`);tb={x:6,y:h*.3,w:w-12,h:h*.7-4};break;
+    case'delay':body=P_(`M0 0H${w*.55}A${w*.45} ${h/2} 0 0 1 ${w*.55} ${h}H0Z`);tb={x:6,y:4,w:w*.8,h:h-8};break;
+    case'offpage':body=P_(`M0 0H${w}V${h*.62}L${w/2} ${h}L0 ${h*.62}Z`);tb={x:4,y:4,w:w-8,h:h*.6};break;
+    case'card':{const c=Math.min(18,w*.2,h*.3);body=P_(`M${c} 0H${w}V${h}H0V${c}Z`);break;}
+    case'external':body=`<rect width="${w}" height="${h}"/>`;extra=P_(`M${w} 5h5v${h}h-${w}v-5`);break;
+    case'datastore':body=`<rect width="${w}" height="${h}" style="stroke:none"/>`;extra=P_(`M0 0H${w}M0 ${h}H${w}M22 0V${h}`);tb={x:26,y:4,w:w-30,h:h-8};break;
+    case'actor':{const r=h*.12;body=`<circle cx="${w/2}" cy="${r+1}" r="${r}"/>`;extra=P_(`M${w/2} ${2*r+1}V${h*.62}M${w*.08} ${h*.38}H${w*.92}M${w/2} ${h*.62}L${w*.12} ${h}M${w/2} ${h*.62}L${w*.88} ${h}`);tb=null;break;}
+    case'text':body='';tb={x:2,y:2,w:w-4,h:h-4};break;
+    default:body=`<rect width="${w}" height="${h}"/>`;
+  }return{body,extra,tb};
+}
+
+/* rack devices */
+// A rack-mounted device face: chassis, mounting rails, and type-specific detail (port rows on
+// switches and patch panels, drive bays, vents), scaled with the rack's unit height.
+function rackMarkup(n){
+  const w=n.w,h=n.h,s=n.style,fill=col(s.fill,'fill'),st=col(s.stroke,'stroke');let m=`<rect width="${w}" height="${h}" rx="1.5" style="fill:${fill};stroke:${st};stroke-width:1.2"/>`;
+  m+=`<path d="M8 0V${h}M${w-8} 0V${h}" style="stroke:${st};stroke-width:1;opacity:.6"/>`;
+  const ln=(d,o=.75)=>`<path d="${d}" style="fill:none;stroke:${st};stroke-width:1;opacity:${o}"/>`;
+  const dots=(x0,n_,y,gap=7)=>{let d='';for(let i=0;i<n_;i++)d+=`M${x0+i*gap} ${y}h4v4h-4z`;return ln(d,.8);};
+  const right=w-14;
+  switch(n.type){
+    case'sw1u':m+=dots(w-12-10*7,10,h/2-6)+dots(w-12-10*7,10,h/2+2);break;
+    case'patch1u':m+=dots(w-12-12*6,12,h/2-6,6)+dots(w-12-12*6,12,h/2+2,6);break;
+    case'fw1u':m+=dots(w-12-6*7,6,h/2-2)+`<circle cx="${w-62}" cy="${h/2}" r="2.5" style="fill:#dc4a4a"/>`;break;
+    case'pdu1u':{let d='';for(let i=0;i<5;i++)d+=`M${w-96+i*17} ${h/2-4}h9v8h-9z`;m+=ln(d);break;}
+    case'ups2u':m+=`<rect x="${right-46}" y="${h/2-8}" width="34" height="16" rx="2" style="fill:#1f2937;stroke:${st}"/><path d="M${right-38} ${h/2}h18" style="stroke:#45c08a;stroke-width:3"/>`;break;
+    case'nas2u':case'srv2u':case'srv4u':{const rows=Math.min(24,Math.max(1,Math.floor(h/20)));let d='';for(let r=0;r<rows*2;r++)for(let c=0;c<3;c++)d+=`M${w-14-(3-c)*24} ${4+r*((h-8)/(rows*2))}h20v${(h-8)/(rows*2)-2}h-20z`;m+=ln(d,.55);break;}
+    case'srv1u':{let d='';for(let c=0;c<4;c++)d+=`M${w-14-(4-c)*18} 4h15v${h-8}h-15z`;m+=ln(d,.55);break;}
+    case'shelf1u':m+=ln(`M12 ${h-4}H${w-12}`);break;
+    case'blank1u':{let d='';for(let i=0;i<9;i++)d+=`M${110+i*8} 6v${h-12}`;m+=ln(d,.35);break;}
+    case'cable1u':m+=ln(`M14 ${h/2}H${w-14}`,.5)+ln(`M14 ${h/2-4}H${w-14}M14 ${h/2+4}H${w-14}`,.25);break;
+  }
+  if(!['shelf1u','blank1u','cable1u'].includes(n.type)){const rk_=h/(Math.max(1,Math.round(+s.u)||Math.round(h/20))*20);m+=`<circle cx="${15*rk_}" cy="${h/2}" r="${2*rk_}" style="fill:#45c08a"/>`;}
+  {const rk_=h/(Math.max(1,Math.round(+s.u)||Math.round(h/20))*20);const fs_=Math.min((s.fs||11)*rk_,h-6);if(String(n.label||'').trim())m+=textBlock([n.label],20*rk_,h/2+fs_*.36,fs_,col(s.text,'text'),{anchor:'start',bold:true});}
+  return m;
+}
+
+/* isometric blocks */
+// Isometric block: left, right and top faces shaded from one base colour, type-specific detail on
+// the faces, and an optional glyph projected onto the top face with an affine matrix.
+function isoMarkup(n){
+  const w=n.w,h=n.h,base=n.style.fill||'#3b74e0',top=shade(base,.28),left=base,right=shade(base,-.22),ol=shade(base,-.5),q=w/4,H=Math.max(4,h-w/2);
+  const f=(c)=>`style="fill:${c};stroke:${ol};stroke-width:1;stroke-linejoin:round"`;
+  const LF=(fr,t)=>`${r1(fr*w/2)} ${r1(q+fr*q+t)}`,RF=(fr,t)=>`${r1(w/2+fr*w/2)} ${r1(2*q-fr*q+t)}`;
+  const det=(d,c=ol,o=.7,sw=1.2)=>`<path d="${d}" style="fill:none;stroke:${c};stroke-width:${sw};opacity:${o};stroke-linecap:round"/>`;
+  let m='';
+  const block=(Hh,y0=0)=>`<g transform="translate(0 ${y0})"><path d="M0 ${q}L${w/2} ${2*q}V${2*q+Hh}L0 ${q+Hh}Z" ${f(left)}/><path d="M${w/2} ${2*q}L${w} ${q}V${q+Hh}L${w/2} ${2*q+Hh}Z" ${f(right)}/><path d="M0 ${q}L${w/2} 0L${w} ${q}L${w/2} ${2*q}Z" ${f(top)}/></g>`;
+  switch(n.type){
+    case'tile':m=block(Math.min(10,H));break;
+    case'db':case'router':{const ry=q,cy=ry,bot=h-ry;m=`<path d="M0 ${cy}V${bot}A${w/2} ${ry} 0 0 0 ${w} ${bot}V${cy}Z" ${f(left)}/><path d="M${w/2} ${cy+ry}V${bot+ry}A${w/2} ${ry} 0 0 0 ${w} ${bot}V${cy}A${w/2} ${ry} 0 0 1 ${w/2} ${cy+ry}Z" style="fill:${right};stroke:none"/><ellipse cx="${w/2}" cy="${cy}" rx="${w/2}" ry="${ry}" ${f(top)}/>`;
+      if(n.type==='db'){const b1=cy+(bot-cy)*.38,b2=cy+(bot-cy)*.7;m+=det(`M0 ${b1}A${w/2} ${ry} 0 0 0 ${w} ${b1}M0 ${b2}A${w/2} ${ry} 0 0 0 ${w} ${b2}`);}
+      else m+=det(`M${w*.3} ${cy}h${w*.4}M${w*.62} ${cy-4}l${w*.08} 4-${w*.08} 4M${w/2} ${cy-ry*.6}v${ry*1.2}`,'#fff',.9,1.6);break;}
+    case'cloud':m=block(H)+det(`M${w*.3} ${q}c-8 0-10-8-2-10 0-8 12-10 16-4 4-6 16-4 16 4 8 0 8 10 0 10z`,'#fff',.9,1.6);break;
+    case'user':{const r=w*.3;m=`<path d="M${w*.12} ${h-w*.2}V${r*2+10}a${w*.38} ${w*.19} 0 0 1 ${w*.76} 0V${h-w*.2}a${w*.38} ${w*.19} 0 0 1-${w*.76} 0Z" ${f(left)}/><circle cx="${w/2}" cy="${r+2}" r="${r}" ${f(top)}/>`;break;}
+    default:{m=block(H);
+      if(n.type==='server'||n.type==='rack'||n.type==='nas'){const k=n.type==='rack'?7:n.type==='nas'?3:4;let d='';for(let i=1;i<=k;i++){const t=H*i/(k+1);d+=`M${LF(.12,t)}L${LF(.88,t)}`;}m+=det(d);
+        let leds='';for(let i=1;i<=k;i++){const t=H*i/(k+1)-H/(k+1)/2;const [x,y]=LF(.18,t).split(' ');leds+=`<circle cx="${x}" cy="${y}" r="1.6" style="fill:#45c08a"/>`;}m+=leds;
+        let d2='';for(let i=1;i<=k;i++){const t=H*i/(k+1)-H/(k+1)/2;d2+=`M${RF(.15,t)}L${RF(.85,t)}`;}m+=det(d2,ol,.35);}
+      if(n.type==='firewall'){let d='';const rows=4;for(let i=1;i<rows;i++){d+=`M${LF(0,H*i/rows)}L${LF(1,H*i/rows)}M${RF(0,H*i/rows)}L${RF(1,H*i/rows)}`;}
+        for(let i=0;i<rows;i++){const o=i%2?.25:.5;d+=`M${LF(o,H*i/rows)}L${LF(o,H*(i+1)/rows)}M${RF(o,H*i/rows)}L${RF(o,H*(i+1)/rows)}`;}m+=det(d,ol,.6);}
+      if(n.type==='switch'){let d='';for(let i=0;i<8;i++){const fr=.08+i*.105;d+=`M${LF(fr,H*.35)}L${LF(fr+.07,H*.35)}`;}m+=det(d,'#fff',.85,2.2);}
+      if(n.type==='desktop'){m+=`<path d="M${LF(.12,H*.15)}L${LF(.88,H*.15)}L${LF(.88,H*.75)}L${LF(.12,H*.75)}Z" style="fill:#1f2937;opacity:.75"/>`;}
+    }
+  }
+  const g=n.style.glyph;if(g&&G[g]){m+=`<g transform="matrix(${r1(w/2/64*100)/100} ${-r1(q/64*100)/100} ${r1(w/2/64*100)/100} ${r1(q/64*100)/100} 0 ${q}) translate(12 12) scale(.62)" style="fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round">${G[g]}</g>`;}
+  return m;
+}
+
+/* container */
+// Containers: racks (with U numbering), swimlanes (header band), dashed boundaries (label at top
+// left) and filled zones (header tab plus an optional tag pill such as "VLAN 10").
+function containerMarkup(n,interactive){
+  const s=n.style,c=s.color||'#3b74e0',w=n.w,h=n.h,tc=col(s.text,'text');let m='';
+  const dash=s.dash?`stroke-dasharray:${s.dash};`:'';
+  // Rack container: frame, U grid and numbering; rk scales the whole rack.
+  if(n.type==='rack'){const u=s.units||12,k=Math.min(5,Math.max(.3,+s.rk||1)),top=28*k,ru=20*k,rl=20*k;
+    m+=`<rect width="${w}" height="${h}" rx="${4*k}" style="fill:${c};fill-opacity:.07;stroke:${c};stroke-width:1.5"/>`;
+    m+=`<rect width="${w}" height="${top}" rx="${4*k}" style="fill:${c};fill-opacity:.18;stroke:none"/>`;
+    m+=`<path d="M${rl} ${top}V${top+u*ru}M${w-rl} ${top}V${top+u*ru}" style="stroke:${c};stroke-width:1;opacity:.6"/>`;
+    let d='',t='';for(let i=0;i<=u;i++){d+=`M0 ${top+i*ru}h${rl}M${w-rl} ${top+i*ru}h${rl}`;}
+    for(let i=0;i<u;i++)t+=`<text x="${rl/2}" y="${top+i*ru+13.5*k}" text-anchor="middle" style="font:400 ${(9*k).toFixed(2)}px var(--f-mono);fill:${tc};opacity:.7">${u-i}</text>`;
+    m+=`<path d="${d}" style="stroke:${c};stroke-width:.8;opacity:.45"/>`+t;
+    m+=textBlock([n.label+'  ·  '+u+'U'],10*k,18*k,Math.min(s.fs||13,13)*k,tc,{anchor:'start',bold:true});
+    m+=`<rect width="${w}" height="${top}" style="fill:transparent" pointer-events="all"/><rect width="${w}" height="${h}" style="fill:none;stroke:transparent;stroke-width:12" pointer-events="stroke"/>`;
+    return m;}
+  // Swimlanes: a header band down the left (rows) or across the top (columns).
+  if(n.type==='swimlane'||n.type==='column'){const vert=n.type==='swimlane',bw=34;
+    m+=`<rect width="${w}" height="${h}" style="fill:${c};fill-opacity:${s.fillOp??.04};stroke:${c};stroke-width:1.5;${dash}"/>`;
+    m+=vert?`<rect width="${bw}" height="${h}" style="fill:${c};fill-opacity:.16;stroke:${c};stroke-width:1.5"/>`:`<rect width="${w}" height="${bw}" style="fill:${c};fill-opacity:.16;stroke:${c};stroke-width:1.5"/>`;
+    const lines=wrap(n.label,(vert?h:w)-16,s.fs||13,true);
+    m+=vert?`<g transform="translate(${bw/2+5} ${h/2}) rotate(-90)">${textBlock(lines.slice(0,1),0,0,s.fs||13,tc,{bold:true})}</g>`:textBlock(lines.slice(0,2),w/2,bw/2+5,s.fs||13,tc,{bold:true});
+    m+=(vert?`<rect width="${bw}" height="${h}" pointer-events="all" style="fill:transparent"/>`:`<rect width="${w}" height="${bw}" pointer-events="all" style="fill:transparent"/>`)+`<rect width="${w}" height="${h}" style="fill:none;stroke:transparent;stroke-width:12" pointer-events="stroke"/>`;
+    return m;}
+  const boundary=n.type==='boundary'||n.type==='region'||n.type==='az'||n.type==='group';
+  m+=`<rect width="${w}" height="${h}" rx="8" style="fill:${c};fill-opacity:${boundary?(s.fillOp??.02):(s.fillOp??.05)};stroke:${c};stroke-width:${n.type==='boundary'?2:1.5};${dash}"/>`;
+  const fs=s.fs||13;const lw=Math.min(w-20,measure(n.label,fs,true,s.font)+20);let hh=fs+12;
+  if(boundary){m+=textBlock([n.label],12,fs+8,fs,c==='#dc4a4a'&&(!s.text||s.text==='auto')?c:tc,{anchor:'start',bold:true,italic:n.type==='boundary'||s.italic,fam:s.font,u:s.underline});}
+  else{m+=`<path d="M0 8a8 8 0 0 1 8-8H${r1(lw)}a4 4 0 0 1 4 4V${hh}H0Z" style="fill:${c};fill-opacity:.85;stroke:none"/>`+textBlock([n.label],10,fs+6,fs,s.text&&s.text!=='auto'?s.text:'#fff',{anchor:'start',bold:true,italic:s.italic,fam:s.font,u:s.underline});}
+  if(s.tag){const tw=s.tag.length*11*.6+14;m+=`<rect x="${r1(w-tw-8)}" y="7" width="${r1(tw)}" height="18" rx="9" style="fill:var(--d-label-bg);stroke:${c};stroke-width:1"/>`+textBlock([s.tag],w-8-tw/2,20,11,c,{mono:true});}
+  m+=`<rect width="${Math.max(lw+12,60)}" height="${hh+4}" pointer-events="all" style="fill:transparent"/><rect width="${w}" height="${h}" rx="8" style="fill:none;stroke:transparent;stroke-width:12" pointer-events="stroke"/>`;
+  return m;
+}
+
+/* node -> markup */
+// Small overlays on a node: criticality dot, STRIDE letters, and up to three ATT&CK technique ids.
+function badgeMarkup(n){
+  const d=n.data||{};let m='';
+  if(d.crit&&CRIT[d.crit])m+=`<circle cx="${n.w-3}" cy="3" r="5.5" style="fill:${CRIT[d.crit]};stroke:var(--d-label-bg);stroke-width:2"/>`;
+  const st=d.stride?'STRIDE'.split('').filter(k=>d.stride[k]):[];
+  if(st.length){let x=0;for(const k of st){m+=`<rect x="${x}" y="-17" width="14" height="14" rx="3" style="fill:#dc4a4a"/><text x="${x+7}" y="-6.5" text-anchor="middle" style="font:600 9.5px var(--f-mono);fill:#fff">${k}</text>`;x+=16;}}
+  if(d.attack){const ids=String(d.attack).split(/[\s,;]+/).filter(Boolean).slice(0,3);let x=st.length?st.length*16+4:0;
+    for(const id of ids){const tw=id.length*9.5*.6+10;m+=`<rect x="${r1(x)}" y="-17" width="${r1(tw)}" height="14" rx="3" style="fill:var(--d-label-bg);stroke:#dc4a4a;stroke-width:1"/><text x="${r1(x+tw/2)}" y="-6.5" text-anchor="middle" style="font:500 9.5px var(--f-mono);fill:#dc4a4a">${esc(id)}</text>`;x+=tw+3;}}
+  return m;
+}
+// Extra lines under an icon's label when "show details" is on: host, IP, VLAN and OS.
+function metaLines(n){const d=n.data||{};if(!d.show)return[];const o=[];if(d.host)o.push(d.host);if(d.ip)o.push(d.ip);if(d.vlan)o.push('VLAN '+d.vlan);if(d.os)o.push(d.os);return o;}
+// SVG group for one node of any kind. In the editor the group carries data-nid and hit areas;
+// forExport drops those and anything only useful while editing (tooltips, lock state, link badges).
+function nodeMarkup(n,p=pg(),forExport=false){
+  const s=n.style||{},w=n.w,h=n.h;const tf=`translate(${r1(n.x)} ${r1(n.y)})`+(n.rot?` rotate(${n.rot} ${w/2} ${h/2})`:'');
+  const lock=!forExport&&!editable(n,p);
+  let inner='';const op=s.opacity??1;
+  // Per-kind body: shapes, icons, containers, rack devices, isometric blocks, images, tables, charts.
+  if(n.kind==='shape'){
+    const sm=shapeMarkup(n.type,w,h,s);const fam=s.font;const flip=(s.flipH||s.flipV)?` transform="translate(${s.flipH?w:0} ${s.flipV?h:0}) scale(${s.flipH?-1:1} ${s.flipV?-1:1})"`:'';const sw=s.sw??1.5;const dash=s.dash?`stroke-dasharray:${s.dash};`:'';
+    const fill=s.fill==='none'?'none':col(s.fill,'fill'),strk=s.stroke==='none'?'none':col(s.stroke,'stroke');
+    const shadow=s.shadow?`filter:drop-shadow(0 3px 4px rgba(0,0,0,.22));`:'';
+    if(sm.body)inner+=`<g${flip} style="fill:${fill};stroke:${strk};stroke-width:${sw};${dash}stroke-linejoin:round;${shadow}">${sm.body}</g>`;
+    if(sm.extra)inner+=`<g${flip} style="fill:none;stroke:${strk};stroke-width:${sw};${dash}stroke-linejoin:round;stroke-linecap:round">${sm.extra}</g>`;
+    if(n.type==='text'||!sm.body)inner+=`<rect width="${w}" height="${h}" style="fill:transparent"/>`;
+    const fs=s.fs||13,tc=col(s.text,'text');
+    if(n.label){
+      if(sm.tb){const tb=sm.tb;const fs=tb.fs||s.fs||13;const lines=wrap(n.label,Math.max(20,tb.w),fs,s.bold,fam);const lh=fs*1.25,th=lines.length*lh;
+        const ty=s.valign==='top'?tb.y+fs:s.valign==='bottom'?tb.y+tb.h-th+fs*.95:tb.y+(tb.h-th)/2+fs*.92;
+        const tx=s.align==='left'?tb.x:s.align==='right'?tb.x+tb.w:tb.x+tb.w/2;
+        inner+=textBlock(lines,tx,ty,fs,tc,{anchor:s.align==='left'?'start':s.align==='right'?'end':'middle',bold:s.bold,italic:s.italic,u:s.underline,fam});}
+      else{const lines=wrap(n.label,Math.max(120,w*2),fs,s.bold,fam);inner+=textBlock(lines,w/2,h+fs+4,fs,tc,{bold:s.bold,italic:s.italic,u:s.underline,fam,halo:true});}
+    }
+  }else if(n.kind==='icon'){
+    const c=s.color||'#3b74e0',f=s.fill||c;const pad=s.tile?w*.14:0;
+    if(s.tile)inner+=`<rect width="${w}" height="${h}" rx="${r1(Math.min(w,h)*.2)}" style="fill:${f};fill-opacity:.13;stroke:${f};stroke-opacity:.4;stroke-width:1.2"/>`;
+    else inner+=`<rect width="${w}" height="${h}" style="fill:transparent"/>`;
+    const sx=(w-2*pad)/64,sy=(h-2*pad)/64;const sc=Math.min(sx,sy);const ox=pad+(w-2*pad-64*sc)/2,oy=pad+(h-2*pad-64*sc)/2;
+    const bc=['skull','warn','bug','x','target'].includes(s.badge)?'#dc4a4a':c;
+    const badge=s.badge&&s.badge!=='none'&&BADGES[s.badge]?`<g transform="translate(38 38) scale(.42)"><circle cx="32" cy="32" r="31" style="fill:var(--d-label-bg);stroke:${bc};stroke-width:4"/><g transform="translate(9 9) scale(.72)" style="stroke:${bc};stroke-width:6.5">${BADGES[s.badge]}</g></g>`:'';
+    inner+=`<g transform="translate(${r1(ox)} ${r1(oy)}) scale(${r1(sc*1000)/1000})" style="fill:none;stroke:${c};stroke-width:${s.sw||3};stroke-linecap:round;stroke-linejoin:round;color:${c}">${s.flipH||s.flipV?`<g transform="translate(${s.flipH?64:0} ${s.flipV?64:0}) scale(${s.flipH?-1:1} ${s.flipV?-1:1})">${G[n.type]||G.server}</g>`:G[n.type]||G.server}${badge}</g>`;
+    const fs=s.fs||12,tc=col(s.text,'text');let y=h+fs+5;
+    if(n.label){const lines=wrap(n.label,Math.max(110,w*1.9),fs,s.bold!==false,s.font);inner+=textBlock(lines,w/2,y,fs,tc,{bold:s.bold!==false,italic:s.italic,u:s.underline,fam:s.font,halo:true});y+=lines.length*fs*1.25;}
+    const ml=metaLines(n);if(ml.length)inner+=textBlock(ml,w/2,y+1,fs-1.5,'var(--d-muted)',{mono:true,halo:true});
+  }else if(n.kind==='container'){inner+=containerMarkup(n);}
+  else if(n.kind==='rackdev'){inner+=rackMarkup(n);}
+  else if(n.kind==='iso'){inner+=isoMarkup(n);const fs=s.fs||12,tc=col(s.text,'text');let y=h+fs+4;
+    if(n.label){const lines=wrap(n.label,Math.max(110,w*1.4),fs,s.bold!==false,s.font);inner+=textBlock(lines,w/2,y,fs,tc,{bold:s.bold!==false,italic:s.italic,u:s.underline,fam:s.font,halo:true});y+=lines.length*fs*1.25;}
+    const ml=metaLines(n);if(ml.length)inner+=textBlock(ml,w/2,y+1,fs-1.5,'var(--d-muted)',{mono:true,halo:true});
+    inner+=`<path d="M0 ${w/4}L${w/2} 0L${w} ${w/4}V${h-w/4}L${w/2} ${h}L0 ${h-w/4}Z" style="fill:transparent"/>`;}
+  else if(n.kind==='table'){inner+=tableMarkup(n);if(n.label)inner+=textBlock([n.label],0,-7,(s.fs||12)+1,col(s.text,'text'),{anchor:'start',bold:true,halo:true});}
+  else if(n.kind==='image'){inner+=`<image href="${esc(n.src)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet"/>`+`<rect width="${w}" height="${h}" style="fill:transparent;stroke:${s.stroke&&s.stroke!=='none'?s.stroke:'transparent'};stroke-width:${s.sw||0}"/>`;
+    if(n.label){const fs=s.fs||12;inner+=textBlock(wrap(n.label,Math.max(110,w),fs,true),w/2,h+fs+4,fs,col(s.text,'text'),{bold:true});}}
+  inner+=badgeMarkup(n);
+  // "Colour by" (a data field such as owner or VLAN): a tinted halo behind the node.
+  const cb=colorByOf(n,p);if(cb)inner=`<rect x="-7" y="-7" width="${w+14}" height="${h+14}" rx="10" style="fill:${cb};fill-opacity:.22;stroke:${cb};stroke-width:2.5"/>`+inner;
+  // Drill-down link badge: shows which page the node opens.
+  if(n.data?.link){const tp=p===pg()||true?doc.pages.find(q=>q.id===n.data.link):null;if(tp)inner+=`<g transform="translate(2 ${h-2})"><circle r="8" style="fill:var(--d-label-bg);stroke:var(--sel);stroke-width:1.4"/><path d="M-3.5-3h4l3 3-3 3h-4z" style="fill:none;stroke:var(--sel);stroke-width:1.4;stroke-linejoin:round"/></g>`;}
+  if(!forExport){const tt=[n.label,n.data?.host,n.data?.ip,n.data?.vlan?'VLAN '+n.data.vlan:'',n.data?.owner?'Owner: '+n.data.owner:'',n.data?.link?'→ '+(doc.pages.find(q=>q.id===n.data.link)?.name||''):'',(n.data?.notes||'').slice(0,240)].filter(Boolean).join('\n');if(tt)inner+=`<title>${esc(tt)}</title>`;}
+  if(lock)inner=inner.replace(/pointer-events="(all|stroke)"/g,'');
+  if(n.data?.url&&!forExport)inner+=`<g transform="translate(${w-2} ${h-2})"><circle r="7" style="fill:var(--d-label-bg);stroke:var(--d-muted)"/><path d="M-3 1l3-3M-1-3h3v3" style="fill:none;stroke:var(--d-muted);stroke-width:1.4;stroke-linecap:round"/></g>`;
+  const cls=forExport?'':` class="nd${lock?' locked':''}" data-nid="${n.id}"${lock||n.kind==='container'?' pointer-events="none"':''}`;
+  return`<g${cls} transform="${tf}"${op<1?` opacity="${op}"`:''}>${inner}</g>`;
+}
+
+// SVG for one edge: a wide invisible hit path (editor only), an optional halo, the visible line
+// (dash, flow animation, line hops), the arrowheads, interface names near each end and the label.
+function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
+  const g=edgeGeom(e,p);const s=e.style;const color=s.stroke==='auto'||!s.stroke?'var(--d-edge)':s.stroke;const sw=s.sw||1.75;
+  const sz=7+sw*2.2;let pts=g.pts.map(q=>({x:q.x,y:q.y}));
+  const endDir=(a,b)=>{const L=Math.hypot(b.x-a.x,b.y-a.y)||1;return{x:(b.x-a.x)/L,y:(b.y-a.y)/L};};
+  const n=pts.length;let dEnd=endDir(pts[n-2]||pts[0],pts[n-1]),dStart=endDir(pts[1]||pts[0],pts[0]);
+  if(g.segs){const ls=g.segs[g.segs.length-1];dEnd=endDir(bez(...ls,.92),ls[3]);const fs_=g.segs[0];dStart=endDir(bez(...fs_,.08),fs_[0]);}
+  const tipE={...pts[n-1]},tipS={...pts[0]};
+  let d;
+  // Shorten the line at each end by the arrowhead's trim so the head covers the end point.
+  const tE=(TRIM[s.end]||0)*sz,tS=(TRIM[s.start]||0)*sz;
+  if(g.segs){const segs=g.segs.map(sg=>sg.map(q=>({x:q.x,y:q.y})));const L=segs.length-1;
+    segs[L][3]={x:segs[L][3].x-dEnd.x*tE,y:segs[L][3].y-dEnd.y*tE};segs[0][0]={x:segs[0][0].x-dStart.x*tS,y:segs[0][0].y-dStart.y*tS};
+    d=`M${r1(segs[0][0].x)} ${r1(segs[0][0].y)}`+segs.map(sg=>`C${r1(sg[1].x)} ${r1(sg[1].y)} ${r1(sg[2].x)} ${r1(sg[2].y)} ${r1(sg[3].x)} ${r1(sg[3].y)}`).join('');}
+  else{pts[n-1]={x:pts[n-1].x-dEnd.x*tE,y:pts[n-1].y-dEnd.y*tE};pts[0]={x:pts[0].x-dStart.x*tS,y:pts[0].y-dStart.y*tS};d=hops&&hops.length?hopPath(pts,hops,5):e.route==='ortho'?roundedPath(pts,7):roundedPath(pts,0);}
+  let dash=s.dash||'';
+  // Animated "flow" dashes are an editor effect; exports keep a static dash.
+  const flow=(s.flow)&&!forExport;if(flow&&!dash)dash='10 8';
+  let m='';
+  // Invisible 16-screen-pixel hit path so thin lines are easy to click at any zoom.
+  if(!forExport)m+=`<path d="${d}" style="fill:none;stroke:transparent;stroke-width:${r1(16/z)}" pointer-events="stroke"/>`;
+  if(s.halo)m+=`<path d="${d}" style="fill:none;stroke:${color};stroke-opacity:.18;stroke-width:${sw+7};stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
+  m+=`<path d="${d}"${flow?' class="flow"':''} style="fill:none;stroke:${color};stroke-width:${sw};${dash?`stroke-dasharray:${dash};`:''}stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
+  m+=arrowHead(s.end,tipE,dEnd,sz,color,Math.max(1,sw*.8))+arrowHead(s.start,tipS,dStart,sz,color,Math.max(1,sw*.8));
+  const lines=[];if(e.label)lines.push(...String(e.label).split('\n'));const proto=e.data?.proto;const att=e.data?.attack;
+  // Interface label placed a short way along the edge from one end (for example Gi1/0/1).
+  const ifl=(txt,fromEnd)=>{if(!txt)return'';const P=fromEnd?[...g.pts].reverse():g.pts;const L=polyLen(P);if(L<40)return'';const q=pointAt(P,Math.min(.45,22/L));const nx=-q.dy,ny=q.dx;const s_=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1;
+    return textBlock([txt],q.x+nx*10*s_,q.y+ny*10*s_+3.5,10,'var(--d-muted)',{mono:true,halo:true});};
+  m+=ifl(e.data?.sport,false)+ifl(e.data?.tport,true);
+  // Edge label: text lines, protocol and ATT&CK ids in a pill at labelPos (fraction of the length).
+  if(lines.length||proto||att){const at=pointAt(g.pts,e.labelPos??.5);const fs=s.fs||11;const tc=col(s.text,'text');
+    const all=[...lines.map(t=>({t,mono:false})),...(proto?[{t:proto,mono:true}]:[]),...(att?[{t:att,mono:true,red:true}]:[])];
+    const tw=Math.max(...all.map(l=>l.mono?l.t.length*(fs-1)*.6:measure(l.t,fs,true)))+12,th=all.length*fs*1.25+6;
+    m+=`<rect x="${r1(at.x-tw/2)}" y="${r1(at.y-th/2)}" width="${r1(tw)}" height="${r1(th)}" rx="4" style="fill:var(--d-label-bg);fill-opacity:.94;stroke:${color};stroke-opacity:.25"/>`;
+    let y=at.y-th/2+3+fs*.95;for(const l of all){m+=`<text x="${r1(at.x)}" y="${r1(y)}" text-anchor="middle" style="font:${l.mono?'400':'600'} ${l.mono?fs-1:fs}px ${l.mono?'var(--f-mono)':'var(--f-ui)'};fill:${l.red?'#dc4a4a':l.mono?'var(--d-muted)':tc}">${esc(l.t)}</text>`;y+=fs*1.25;}}
+  const lock=!forExport&&!editable(e,p);
+  return`<g${forExport?'':` class="ed" data-eid="${e.id}"${lock?' pointer-events="none"':''}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`;
+}
+
+/* full scene markup for a page (used for canvas, export, thumbnails) */
+// Render a page as three markup layers the canvas stacks: containers, edges, other nodes (hidden
+// layers skipped). With line hops on, each edge hops over the edges rendered before it.
+function sceneParts(p,forExport,z=1){_cbCache.k='';
+  const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
+  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=edgeMarkup(e,p,forExport,z,prev);if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return m;}).join('');
+  return{cont:cont.map(n=>nodeMarkup(n,p,forExport)).join(''),edges:em,nodes:other.map(n=>nodeMarkup(n,p,forExport)).join('')};
+}
+// Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
+// export bounds.
+function labelBox(n){const b=nodeBox(n);let extra=0;if(['icon','iso','image'].includes(n.kind)||n.type==='actor'){extra=(n.label?((wrap(n.label,Math.max(110,n.w*1.9),n.style.fs||12,true).length)*(n.style.fs||12)*1.25+8):0)+metaLines(n).length*13;}
+  const tw=n.kind==='icon'?Math.max(110,n.w*1.9):n.w;return{x:Math.min(b.x,b.x+b.w/2-tw/2),y:b.y-((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0),w:Math.max(b.w,tw),h:b.h+extra+((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0)};}
+function pageBounds(p){const bs=p.nodes.filter(n=>visible(n,p)).map(labelBox);for(const e of p.edges){if(!visible(e,p))continue;const g=edgeGeom(e,p);for(const q of g.pts)bs.push({x:q.x,y:q.y,w:0,h:0});}return unionBox(bs);}
+
+/* line jumps, tables, colour-by */
+// Intersection of segments ab and cd, or null: used to find where edges cross for line hops.
+function segX(a,b,c,d){const r={x:b.x-a.x,y:b.y-a.y},q={x:d.x-c.x,y:d.y-c.y};const den=r.x*q.y-r.y*q.x;if(Math.abs(den)<1e-9)return null;const t=((c.x-a.x)*q.y-(c.y-a.y)*q.x)/den,u=((c.x-a.x)*r.y-(c.y-a.y)*r.x)/den;return t>0&&t<1&&u>0.001&&u<0.999?t:null;}
+// Path through pts that jumps over each crossing point in hops with a small semicircle.
+function hopPath(pts,hops,r){let d='M'+r1(pts[0].x)+' '+r1(pts[0].y);
+  for(let i=0;i<pts.length-1;i++){const a=pts[i],b=pts[i+1];const L=Math.hypot(b.x-a.x,b.y-a.y);if(L<1){continue;}const k=r/L;
+    const ts=hops.map(s=>segX(a,b,s[0],s[1])).filter(t=>t!=null&&t>k*1.2&&t<1-k*1.2).sort((x,y)=>x-y);let last=-1;
+    for(const t of ts){if(t-last<k*2.2)continue;last=t;const p1={x:a.x+(b.x-a.x)*(t-k),y:a.y+(b.y-a.y)*(t-k)},p2={x:a.x+(b.x-a.x)*(t+k),y:a.y+(b.y-a.y)*(t+k)};
+      const sweep=(b.x-a.x)>=0?1:0;d+=`L${r1(p1.x)} ${r1(p1.y)}A${r} ${r} 0 0 ${(Math.abs(b.x-a.x)<.5?(b.y>a.y?0:1):sweep)} ${r1(p2.x)} ${r1(p2.y)}`;}
+    d+=`L${r1(b.x)} ${r1(b.y)}`;}return d;}
+// Table node: background, optional zebra rows and header row, grid lines, then the wrapped cell
+// text (header cells bold). Rows share one height; text with more lines than fit ends in "…".
+function tableMarkup(n){const s=n.style,cells=n.cells&&n.cells.length?n.cells:[['']];const R=cells.length,Cn=Math.max(1,...cells.map(r=>r.length));const w=n.w,h=n.h,rh=h/R,cw=w/Cn;
+  const stc=s.stroke==='none'?'none':col(s.stroke,'stroke'),fill=s.fill==='none'?'none':col(s.fill,'fill'),hc=s.header||'#3b74e0',fs=s.fs||12,tc=col(s.text,'text');
+  let m=`<rect width="${w}" height="${h}" rx="3" style="fill:${fill};stroke:none"/>`;
+  if(s.zebra)for(let r=(s.headerRow!==false?2:1);r<R;r+=2)m+=`<rect y="${r1(r*rh)}" width="${w}" height="${r1(rh)}" style="fill:${hc};fill-opacity:.07"/>`;
+  if(s.headerRow!==false)m+=`<path d="M0 3a3 3 0 0 1 3-3H${w-3}a3 3 0 0 1 3 3V${r1(rh)}H0Z" style="fill:${hc};fill-opacity:.9"/>`;
+  let gd='';for(let r=1;r<R;r++)gd+=`M0 ${r1(r*rh)}H${w}`;for(let c=1;c<Cn;c++)gd+=`M${r1(c*cw)} 0V${h}`;
+  m+=`<path d="${gd}" style="fill:none;stroke:${stc};stroke-width:.8;stroke-opacity:.55"/><rect width="${w}" height="${h}" rx="3" style="fill:none;stroke:${stc};stroke-width:1.2"/>`;
+  const maxL=Math.max(1,Math.floor((rh-4)/(fs*1.25)));
+  for(let r=0;r<R;r++)for(let c=0;c<Cn;c++){const txt=(cells[r]&&cells[r][c])||'';if(!txt)continue;const hdr=r===0&&s.headerRow!==false;let lines=wrap(txt,cw-12,fs,hdr,s.font);if(lines.length>maxL){lines=lines.slice(0,maxL);lines[maxL-1]=lines[maxL-1].replace(/.?$/,'…');}
+    const ty=r*rh+(rh-lines.length*fs*1.25)/2+fs*.95;const al=s.align||'left';const tx=al==='center'?c*cw+cw/2:al==='right'?(c+1)*cw-6:c*cw+6;
+    m+=textBlock(lines,tx,ty,fs,hdr?'#fff':tc,{anchor:al==='center'?'middle':al==='right'?'end':'start',bold:hdr,fam:s.font});}
+  return m;}
+// Palette for "colour by" values that have no colour of their own.
+const CB_PAL=['#3b74e0','#e0742e','#23a06f','#b14ea0','#cf8d17','#1f97ab','#8162e0','#dc4a4a','#64748b','#0f766e','#a16207','#be185d'];
+// The value a node is coloured by (layer, criticality, VLAN, owner or OS), or null for nodes that
+// never take part (containers, tables, text, notes, step markers).
+function colorByKey(n,p){const by=p.settings.colorBy;if(!by||n.kind==='container'||(n.kind==='shape'&&['text','note','step'].includes(n.type))||n.kind==='table')return null;
+  if(by==='layer')return layerOf(n,p).name;const v=by==='crit'?n.data?.crit:by==='vlan'?n.data?.vlan:by==='owner'?n.data?.owner:by==='os'?n.data?.os:null;return v?String(v):null;}
+// Value -> colour for the page's colour-by field: criticality uses CRIT; any other field sorts its
+// distinct values and assigns CB_PAL colours in that order (cycling if there are more values).
+function colorByMap(p){const by=p.settings.colorBy;if(!by)return{};if(by==='crit')return Object.assign({},CRIT);const vals=[...new Set(p.nodes.map(n=>colorByKey(n,p)).filter(Boolean))].sort();const m={};vals.forEach((v,i)=>m[v]=CB_PAL[i%CB_PAL.length]);return m;}
+// Memo for colorByMap, keyed by page, field and node count; cleared at the start of each render
+// pass so edits to the values are picked up.
+let _cbCache={p:null,k:'',m:{}};
+function colorByOf(n,p){if(!p.settings.colorBy)return null;const k=colorByKey(n,p);if(!k)return null;const sig=p.id+p.settings.colorBy+p.nodes.length;if(_cbCache.k!==sig||_cbCache.p!==p){_cbCache={p,k:sig,m:colorByMap(p)};}return _cbCache.m[k]||null;}
+

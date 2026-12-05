@@ -1,0 +1,20 @@
+{
+  "name": "visionchart-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Development tools for VisionChart: pass/fail checks that dist/visionchart.html is self-contained and never reaches the network, and the README screenshot generator. Nothing here ships in the app.",
+  "scripts": {
+    "check:static": "node check-static.js",
+    "check:offline": "node check-offline.js",
+    "check": "node check-static.js && node check-offline.js",
+    "screenshots": "node screenshots.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "acorn": "8.19.0",
+    "acorn-walk": "8.3.5",
+    "playwright": "1.65.0"
+  }
+}
