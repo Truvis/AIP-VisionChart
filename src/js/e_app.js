@@ -174,20 +174,23 @@ let docInIdb=false,saveWarned=false,saveSeq=0,restoring=false;
 // Autosave. Try localStorage first (synchronous, survives most clean-ups); if that fails because
 // of the quota, store the document in IndexedDB and leave a small pointer in localStorage so the
 // next start knows where to look. If both fail, say so once in a toast.
+// ownDoc: what this tab found at the start or stored last, to recognise what another tab has stored.
+let ownDoc=LS.get('patchbay.doc');
 function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const when=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const seq=++saveSeq;
   // Fits in localStorage: done, and drop any older copy left in IndexedDB.
-  if(LS.set('patchbay.doc',s)){$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;if(docInIdb){docInIdb=false;DOCDB.clear().catch(()=>{});}return;}
+  if(LS.set('patchbay.doc',s)){ownDoc=s;$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;if(docInIdb){docInIdb=false;DOCDB.clear().catch(()=>{});}return;}
   $('#stSave').textContent='Saving…';
   // Too big: write to IndexedDB, then replace the localStorage copy with a pointer
   // { app, idb:1, ts, bytes }.
   DOCDB.put(s).then(()=>{if(seq!==saveSeq)return;docInIdb=true;try{localStorage.removeItem('patchbay.doc');}catch(_){}
-      LS.set('patchbay.doc',JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length}));$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
+      ownDoc=JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length});LS.set('patchbay.doc',ownDoc);$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
     .catch(()=>{if(seq!==saveSeq)return;$('#stSave').textContent='Not saved: too big for this browser’s storage';
       if(!saveWarned){saveWarned=true;toast('This diagram is too big to keep in this browser. Use File › Export & download… to keep it as a file.',9000);}});}
 // Two tabs of the same browser share one autosave, so the last one to save wins. When another tab
 // saves, say so once and offer to load its version; the user can also keep working here and save again.
+// Safari also reports what this very page stored just before it was reloaded, so what counts is what is stored now.
 let otherTabTold=false;
-window.addEventListener('storage',e=>{if(e.key!=='patchbay.doc'||!e.newValue||otherTabTold||restoring)return;otherTabTold=true;
+window.addEventListener('storage',e=>{if(e.key!=='patchbay.doc'||!e.newValue||otherTabTold||restoring||LS.get('patchbay.doc')===ownDoc)return;otherTabTold=true;
   whenFree(()=>confirmBox('This diagram was changed in another tab','Both tabs save to the same place, so the last change wins. Load the other tab’s version here, or cancel to keep this one. This version stays in Undo.','Load the other version',()=>{otherTabTold=false;const load=s=>{try{const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.pages&&d.pages.length)openDoc(d,true);}catch(_){toast('The other version could not be read');}};let p=null;try{p=JSON.parse(LS.get('patchbay.doc')||'null');}catch(_){}if(p&&p.idb)DOCDB.get().then(load).catch(()=>toast('The other version could not be read'));else load(LS.get('patchbay.doc'));}));});
 // Drop selected ids that no longer exist (after undo, delete, page switch).
 function cleanSel(){for(const id of [...sel])if(!nodeById(id)&&!edgeById(id))sel.delete(id);}
