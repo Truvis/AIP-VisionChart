@@ -574,6 +574,10 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   with a read-only file system, no capabilities and 256 MB of memory. In that memory, eight 25 MB diagrams can be
   saved at once (peak about 170 MB), and 6,000 half-open sign-ins leave it at 16 MB. The backup was restored into a
   new Compose volume with the documented command.
+- **Power cuts.** The disk was copied after each of ten confirmed changes, as a power cut would leave it; nothing
+  was lost. The same test on a build without the directory sync loses work in eight of ten cases.
+- **Reverse proxies.** The two-browser test passes over HTTPS behind nginx and Caddy with the setups from
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), as does saving a 24 MB diagram.
 - **Speed.** See [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 - **Browsers.** The functional tests pass in Chromium, Firefox and WebKit. A shorter scenario passes in 42 versions
