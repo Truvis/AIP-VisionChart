@@ -190,9 +190,7 @@ function exportPNG(scale=2,transparent=false){return new Promise((res,rej)=>{con
 // string such as "STI".
 function invRows(){const rows=[];doc.pages.forEach(p=>p.nodes.forEach(n=>{if(n.kind==='container'&&!n.data?.ip)return;if(n.kind==='shape'&&['text','note'].includes(n.type))return;const d=n.data||{};
   rows.push({page:p.name,id:n.id,label:n.label||'',type:kindName(n),host:d.host||'',ip:d.ip||'',vlan:d.vlan||'',os:d.os||'',owner:d.owner||'',crit:d.crit||'',attack:d.attack||'',stride:d.stride?'STRIDE'.split('').filter(k=>d.stride[k]).join(''):'',notes:d.notes||'',_p:p});}));return rows;}
-// Quote a CSV field when it contains a quote, comma or newline (RFC 4180 style).
-const csvq=v=>/[",\n]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':v;
-function exportCSV(){const r=invRows();const H=['Page','Label','Type','Hostname','IP','VLAN','OS','Owner','Criticality','ATT&CK','STRIDE','Notes'];return[H.join(','),...r.map(x=>[x.page,x.label,x.type,x.host,x.ip,x.vlan,x.os,x.owner,x.crit,x.attack,x.stride,x.notes].map(v=>csvq(String(v))).join(','))].join('\n');}
+let csvq,exportCSV;   // defined in jb_import.js, next to the importer that reads the file back
 // Mermaid flowchart of a page. Each shape is assigned to the smallest container whose box holds
 // its centre, and containers become subgraphs. Shape types map to the closest Mermaid node shapes;
 // dashed connectors become dotted arrows and connectors without an end arrow become plain links.
@@ -260,7 +258,7 @@ function openReports(tab='inv'){
   const rows=invRows();const st=rows.filter(r=>r._p.nodes.find(n=>n.id===r.id)?.kind==='shape'&&['process','datastore','external','rect'].includes(r._p.nodes.find(n=>n.id===r.id).type)||r.stride);
   const counts={S:0,T:0,R:0,I:0,D:0,E:0};rows.forEach(r=>r.stride.split('').forEach(c=>counts[c]++));const at=attackMap();
   const tabs=[['inv','Inventory ('+rows.length+')'],['stride','STRIDE'],['attack','ATT&CK ('+at.length+')']];
-  const inv=`<div class="tbl-wrap"><table><thead><tr><th>Label</th><th>Type</th><th>Host</th><th>IP</th><th>VLAN</th><th>Criticality</th><th>Page</th></tr></thead><tbody>${rows.map((r,i)=>`<tr class="click" data-goto="${i}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${esc(r.host)}</td><td class="mono">${esc(r.ip)}</td><td class="mono">${esc(r.vlan)}</td><td>${r.crit?`<span class="pill c-${r.crit}">${r.crit}</span>`:''}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">No assets yet. Add shapes and fill in their Data tab.</td></tr>'}</tbody></table></div>`;
+  const inv=`<div class="tbl-wrap"><table><thead><tr><th>Label</th><th>Type</th><th>Host</th><th>IP</th><th>VLAN</th><th>Criticality</th><th>Page</th></tr></thead><tbody>${rows.map((r,i)=>`<tr class="click" data-goto="${i}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${esc(r.host)}</td><td class="mono">${esc(r.ip)}</td><td class="mono">${esc(r.vlan)}</td><td>${r.crit?`<span class="pill${CRIT[r.crit]?' c-'+r.crit:''}">${esc(r.crit)}</span>`:''}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">No assets yet. Add shapes and fill in their Data tab.</td></tr>'}</tbody></table></div>`;
   const NAMES={S:'Spoofing',T:'Tampering',R:'Repudiation',I:'Information disclosure',D:'Denial of service',E:'Elevation of privilege'};
   const str=`<div class="exgrid">${Object.entries(counts).map(([k,v])=>`<div class="excard"><b class="mono">${k} · ${v}</b><p>${NAMES[k]}</p></div>`).join('')}</div><div class="tbl-wrap"><table><thead><tr><th>Element</th><th>Type</th><th>Flags</th><th>Page</th></tr></thead><tbody>${rows.filter(r=>r.stride).map(r=>`<tr class="click" data-goto="${rows.indexOf(r)}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${r.stride}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">No elements flagged. Select a shape and tick S, T, R, I, D or E in its Data tab.</td></tr>'}</tbody></table></div>`;
   const att=`<div class="tbl-wrap"><table><thead><tr><th>Technique</th><th>Mapped elements</th></tr></thead><tbody>${at.map(([t,els])=>`<tr><td class="mono"><a href="${attackURL(t)}" target="_blank" rel="noopener">${t}</a></td><td>${esc(els.join(', '))}</td></tr>`).join('')||'<tr><td colspan="2" class="muted">No technique IDs yet. Add IDs like T1059.001 in a shape’s or connector’s Data tab.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Links open the technique page on attack.mitre.org.</p>`;
@@ -278,53 +276,22 @@ function openTemplates(){
   openDialog('Templates',`<div class="tgrid">${TEMPLATES.map(t=>`<div class="tcard"><div class="thumb">${thumb(t)}</div><div class="meta"><b>${esc(t.name)}</b><p>${esc(t.desc)}</p></div><div class="acts"><button class="btn primary" data-tp="${t.id}" data-mode="new">Add as new page</button><button class="btn" data-tp="${t.id}" data-mode="replace">Replace page</button></div></div>`).join('')}</div>`,'');
   $('.tgrid').addEventListener('click',e=>{const b=e.target.closest('[data-tp]');if(!b)return;const t=TEMPLATES.find(x=>x.id===b.dataset.tp);const p=t.build();closeDialog();
     if(b.dataset.mode==='replace'){p.id=pg().id;p.view=pg().view;doc.pages[doc.active]=p;sel.clear();commit();refreshAll();}else{doc.pages.push(p);commit();switchPage(doc.pages.length-1);}requestAnimationFrame(()=>fit());toast(t.name+' added');});}
-// Name patterns -> library icon, for "import from text": the first pattern that matches a
-// node's name picks its icon (fw / opnsense -> firewall, pve / proxmox -> hypervisor…), so
-// order matters: "core-sw" must be tested before the generic "sw".
-const GUESS=[[/attacker|actor|apt|adversar/,'i_threat_attacker'],[/\bc2\b|beacon/,'i_threat_c2_target'],[/fw|firewall|opnsense|pfsense|palo|forti|asa/,'i_net_firewall'],[/waf/,'i_sec_firewall_globe'],[/core.?sw|l3/,'i_net_coreswitch'],[/sw|switch/,'i_net_switch'],[/rtr|router|gw|gateway/,'i_net_router'],[/\bap\b|wifi|wap|wlan/,'i_net_ap'],
-  [/lb|load.?bal|haproxy|f5/,'i_net_lb'],[/vpn|wireguard|tailscale|ipsec/,'i_net_vpn'],[/dns|pihole|adguard|bind/,'i_net_dns'],[/proxy|nginx|traefik|caddy/,'i_net_proxy'],[/internet|wan|isp/,'i_net_globe'],[/cloud|aws|azure|gcp/,'i_net_cloud'],
-  [/siem|splunk|sentinel|panther|elastic|qradar/,'i_soc_siem'],[/soar|xsoar|tines/,'i_soc_soar'],[/edr|crowdstrike|defender|sentinelone/,'i_sec_edr_shield'],[/ids|ips|zeek|suricata|snort/,'i_sec_ids'],[/cribl|vector|pipeline|logstash|fluent/,'i_soc_pipeline'],
-  [/idp|okta|entra|\bad\b|ldap|sso|keycloak/,'i_ident_idp'],[/vault|pam|cyberark/,'i_ident_vault'],[/db|sql|postgres|mysql|mongo|redis/,'i_data_db'],[/nas|truenas|synology|storage/,'i_data_nas'],[/s3|bucket|blob/,'i_data_bucket'],
-  [/proxmox|esxi|hyper|pve/,'i_compute_hypervisor'],[/docker|podman|compose/,'i_homelab_containers'],[/k8s|kube|cluster/,'i_cloud_cluster'],[/\bpi\b|raspberry|sbc/,'i_homelab_sbc'],[/nuc|mini/,'i_homelab_minipc'],[/home.?assistant|hass|hub/,'i_homelab_smarthub'],
-  [/cam|nvr|frigate/,'i_compute_camera'],[/phone|mobile|iphone|android/,'i_compute_phone'],[/laptop|macbook/,'i_compute_laptop'],[/user|client|employee/,'i_ident_user'],[/pc|desktop|workstation|ws\d/,'i_compute_desktop'],
-  [/web|www|site|app/,'i_cloud_web'],[/api/,'i_cloud_api'],[/ups/,'i_homelab_ups'],[/printer/,'i_compute_printer'],[/iot|sensor|plug/,'i_compute_iot'],[/plex|jellyfin|media/,'i_homelab_media'],[/git/,'i_cloud_git'],[/jump|bastion/,'i_compute_terminal']];
-// Pick the library item for an imported node: an explicit [type] first (glyph name, item name,
-// then any item whose name contains it), then the GUESS patterns, then a generic server.
-function guessItem(name,type){if(type){const t=type.toLowerCase();const it=LIB.find(i=>i.kind==='icon'&&(i.type===t||i.name.toLowerCase()===t))||LIB.find(i=>i.name.toLowerCase().includes(t));if(it)return it;}
-  const n=name.toLowerCase();for(const[re,id]of GUESS)if(re.test(n))return LIB.find(i=>i.id===id);return LIB.find(i=>i.id==='i_compute_server');}
 // Import from text: a dialog with an example topology. Keys typed in the box stay in the box
 // (except Escape), so editor shortcuts do not fire while typing.
 function openFromText(){
-  const ex=`# One link per line:  source -> target : label
-# Optional  name [type] ip  to declare a node first
+  const ex=`# One link per line:  source -> target : label   (chains work too)
+# Optional:  name [type] address   and   zone Name CIDR: member, member
 fw01 [firewall] 192.168.1.1
 internet -> fw01 : WAN
 fw01 -> core-sw : trunk
 core-sw -> pve01 : 10GbE
-core-sw -> nas01
-core-sw -> wifi-ap
-pve01 -> docker01
-docker01 -> splunk : syslog
-attacker -> internet`;
-  openDialog('Import from text',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>. Use <span class="mono">--</span> for an undirected link. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
+core-sw -- nas01
+core-sw -- wifi-ap
+pve01 -> docker01 -> splunk : syslog
+zone Servers 192.168.10.0/24: pve01, nas01, docker01
+zone SOC: splunk`;
+  openDialog('Import from text',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>, or paste a Mermaid flowchart. Use <span class="mono">--</span> for a link without an arrow. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
   $('#ftIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});
   $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;closeDialog();buildFromText(txt,newPg);};}
-// Build shapes and connectors from lines of text:
-//   a -> b : label     arrow from a to b      a <- b    arrow from b to a
-//   a <-> b            arrows at both ends    a -- b    plain link
-//   name [type] ip     declare a node (type and IP / CIDR optional)
-// Names are matched case-insensitively, so each name becomes one shape however often it appears.
-// The new shapes are then arranged with the layered auto layout. j_more.js wraps this function.
-function buildFromText(txt,newPg){
-  if(newPg){doc.pages.push(newPage('Imported topology'));doc.active=doc.pages.length-1;sel.clear();renderPages();}
-  const p=pg();const byName={};const made=[];const c=viewCenter();
-  const node=(name,type,ipv)=>{const key=name.trim().toLowerCase();if(byName[key])return byName[key];const it=guessItem(name,type);const n=makeNode(it,c.x,c.y);n.label=name.trim();if(ipv)n.data={ip:ipv,show:true,host:name.trim()};p.nodes.push(n);byName[key]=n;made.push(n);return n;};
-  for(let raw of txt.split('\n')){const line=raw.replace(/#.*/,'').trim();if(!line)continue;
-    const m=line.match(/^(.+?)\s*(<->|->|--|<-)\s*(.+?)(?:\s*:\s*(.*))?$/);
-    if(m){let[,a,op_,b,l]=m;const pa=a.match(/^(.*?)(?:\s*\[(.+?)\])?(?:\s+(\d+\.\d+\.\d+\.\d+(?:\/\d+)?))?$/),pb=b.match(/^(.*?)(?:\s*\[(.+?)\])?(?:\s+(\d+\.\d+\.\d+\.\d+(?:\/\d+)?))?$/);
-      let A=node(pa[1],pa[2],pa[3]),B=node(pb[1],pb[2],pb[3]);if(op_==='<-')[A,B]=[B,A];const e=makeEdge({id:A.id,port:'auto'},{id:B.id,port:'auto'},{label:l||''});e.style.end=op_==='--'?'none':'arrow';if(op_==='<->')e.style.start='arrow';p.edges.push(e);continue;}
-    const d=line.match(/^(.*?)(?:\s*\[(.+?)\])?(?:\s+(\d+\.\d+\.\d+\.\d+(?:\/\d+)?))?$/);if(d&&d[1])node(d[1],d[2],d[3]);}
-  if(!made.length){toast('Nothing to build. Use lines like  a -> b : label');return;}
-  sel=new Set(made.map(n=>n.id));autoLayout('layered','LR');sel.clear();selChanged();refreshAll();toast(`Built ${made.length} shapes`);}
-
-
+// Text to shapes and icon guessing: defined in jb_import.js.
+let guessItem,buildFromText;

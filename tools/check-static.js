@@ -72,7 +72,7 @@ notes.push(`CSS url() references: ${cssUrls}, all local`);
 const FORBIDDEN = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'importScripts',
   'RTCPeerConnection', 'WebTransport', 'Request', 'FontFace', 'eval', 'Function']);
 const REVIEWED = {                      // construct: count when last reviewed (all load data:/blob: or open a user-clicked link)
-  'window.open()': 2,                   // Ctrl/Cmd-click or "Open link" on a shape that has a URL: a navigation the user asks for
+  'window.open()': 1,                   // openUrl(): Ctrl/Cmd-click or "Open link" on a shape, http(s) and mailto only
   'new Image': 6,                       // images from FileReader data: URLs or blob: URLs of SVG the app generated
   "createElement('a')": 2,              // blob: downloads
   "createElement('iframe')": 0, "createElement('script')": 0, "createElement('link')": 0, "createElement('img')": 0,

@@ -71,6 +71,7 @@ function setHlVlan(v){hlVlan=v?String(v):'';requestRender();renderLegend();updat
 
 /* ---- rendering hooks ---- */
 const _rnd0=render;render=function(){_vpal=null;return _rnd0.apply(this,arguments);};
+const _rndS0=renderSome;renderSome=function(){_vpal=null;return _rndS0.apply(this,arguments);};
 // Connector rendering with VLAN information: interface names become the end labels (unless a
 // physical port is drawn), the VLAN text joins the protocol label, and with "colour lines by
 // VLAN" an access link takes its VLAN's colour, a trunk is drawn thicker and a mismatch turns red

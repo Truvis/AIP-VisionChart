@@ -55,6 +55,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&hlTag&&hlTag.g!=='v
 
 /* ---- rendering ---- */
 const _rndT0=render;render=function(){_hidMemo=null;return _rndT0.apply(this,arguments);};
+const _rndTS0=renderSome;renderSome=function(){_hidMemo=null;return _rndTS0.apply(this,arguments);};
 // Tag chips drawn in a row above a shape's top-right corner: up to three, then "+n"; long names are
 // truncated.
 function chipsSVG(item,p,w){let x=w,out='';const chips=[];for(const g of TG()){if(!g.chips)continue;for(const id of itemTagIds(item,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)chips.push({txt:g.kind==='vlan'?(t.name?`${t.id} ${t.name}`:`VLAN ${t.id}`):t.name,c:tagColor(g,t)});}}
@@ -220,7 +221,9 @@ $('#propBody').addEventListener('click',e=>{const h=e.target.closest('.sec>h4.fo
 /* ---- toolbar search finds tag names too; inventory gets a Tags column ---- */
 // Toolbar search also finds items by tag name.
 const _fmT0=findMatches;findMatches=function(q){const out=_fmT0(q);const ql=String(q||'').trim().toLowerCase();if(!ql)return out;const p=pg();const seen=new Set(out.map(x=>x.id));
-  for(const it of[...p.nodes,...p.edges]){if(seen.has(it.id))continue;for(const g of TG()){if(itemTagIds(it,g,p).some(id=>{const t=tagOf(g,id);return t&&(tagText(g,t).toLowerCase().includes(ql));})){out.push(it);seen.add(it.id);break;}}}return out;};
+  // Which tags match the text first: usually none, and then no item has to be looked at.
+  const hit=TG().map(g=>[g,new Set(g.tags.filter(t=>tagText(g,t).toLowerCase().includes(ql)).map(t=>String(t.id)))]).filter(x=>x[1].size);if(!hit.length)return out;
+  for(const it of[...p.nodes,...p.edges]){if(seen.has(it.id))continue;for(const[g,ids]of hit){if(itemTagIds(it,g,p).some(id=>ids.has(String(id)))){out.push(it);seen.add(it.id);break;}}}return out;};
 // Inventory rows gain a Tags column (non-VLAN groups).
 const _irT0=invRows;invRows=function(){const rows=_irT0();const by=new Map();doc.pages.forEach(p=>p.nodes.forEach(n=>by.set(n.id,{n,p})));
   rows.forEach(r=>{const x=by.get(r.id);if(!x)return;r.tags=TG().filter(g=>g.kind!=='vlan').flatMap(g=>itemTagIds(x.n,g,x.p).map(id=>tagOf(g,id)?.name).filter(Boolean)).join('; ');});return rows;};

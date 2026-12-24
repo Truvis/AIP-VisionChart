@@ -6,9 +6,10 @@
  * translated and scaled by the page view; inside it the layers gContainers, gEdges, gNodes and gOv
  * (overlay: selection, handles, guides, previews; never hit-tested).
  *
- * Rendering is batched: callers use requestRender() / requestOverlay(), which coalesce into one
- * requestAnimationFrame. render() redraws the whole page from the model (string-built SVG);
- * renderOverlay() redraws only selection chrome, so dragging stays cheap.
+ * Rendering is batched into one requestAnimationFrame, and each caller asks for as little as it
+ * needs: requestRender() rebuilds the page's markup from the model and replaces the elements whose
+ * markup changed; requestRender(ids) does that for a few moved items and their connectors;
+ * requestView() only moves the viewport (pan and zoom); requestOverlay() redraws selection chrome.
  *
  * Model changes follow one rule: mutate doc, then call commit(). commit() records an undo step
  * (only if something actually changed), schedules an autosave and updates the undo buttons.
@@ -24,9 +25,15 @@ const svg=$('#svg'),vpG=$('#vp'),gCont=$('#gContainers'),gEdges=$('#gEdges'),gNo
 // The overlay never takes pointer events: hits go through to the shapes, and handles are found by
 // their data-h attribute in hitTest instead.
 gOv.setAttribute('pointer-events','none');
-let rq=0;
-// Coalesce redraw requests into one animation frame (many model edits, one render).
-const requestRender=()=>{if(!rq)rq=requestAnimationFrame(()=>{rq=0;render();});};
+// Coalesce redraw requests into one animation frame (many model edits, one render). A request for the
+// whole page wins over requests for single items, which win over a view change.
+let rq=0,rqAll=false,rqIds=null;
+const rqFlush=()=>{rq=0;const all=rqAll,ids=rqIds;rqAll=false;rqIds=null;if(all)render();else if(ids)renderSome(ids);else renderView();};
+// requestRender(): the whole page. requestRender(ids), with an array or Set: only these items and the
+// connectors attached to them, for the frames of a drag.
+const requestRender=ids=>{if(Array.isArray(ids)||ids instanceof Set){if(!rqAll){rqIds=rqIds||new Set();for(const i of ids)rqIds.add(i);}}else rqAll=true;if(!rq)rq=requestAnimationFrame(rqFlush);};
+// Pan and zoom: nothing on the page changed, only the viewport moves.
+const requestView=()=>{if(!rq)rq=requestAnimationFrame(rqFlush);};
 let rqo=0;const requestOverlay=()=>{if(!rqo)rqo=requestAnimationFrame(()=>{rqo=0;renderOverlay();});};
 
 // Apply the page's pan / zoom (view.x, view.y in screen px, view.z scale) to the viewport group.
@@ -43,12 +50,41 @@ function updateGrid(){
   else if(s.grid==='iso'){const W=g*2,H=g;pat=`<pattern id="gridPat" patternUnits="userSpaceOnUse" width="${W}" height="${H}" ${tf}><path d="M0 0L${W} ${H}M0 ${H}L${W} 0M-${W} 0L${W} ${H*2}" style="fill:none;stroke:var(--grid-major);stroke-width:${sw}"/></pattern>`;}
   $('#defs').innerHTML=pat;$('#gridRect').style.display=s.grid==='none'?'none':'';
 }
+// The elements on the canvas, per layer: item id -> { h: its markup, el: its element }. Parsing SVG and
+// laying out its text is by far the slowest part of a redraw, so an element is kept for as long as its
+// markup stays the same.
+const drawn={cont:new Map(),edges:new Map(),nodes:new Map()};
+const parseG=document.createElementNS('http://www.w3.org/2000/svg','g');
+// Turn a list of markup strings into elements (one string = one root element; '' = nothing drawn).
+function parseItems(list){parseG.innerHTML=list.map(x=>x[1]).join('');const want=list.reduce((a,x)=>a+(x[1]?1:0),0);
+  if(parseG.children.length!==want)parseG.innerHTML=list.map(x=>x[1]?`<g>${x[1]}</g>`:'').join('');   // a wrapper returned several roots
+  const els=[...parseG.children];let i=0;return list.map(x=>x[1]?els[i++]:null);}
+// Make layer group g show exactly items ([id, markup] in drawing order): new and changed items are
+// parsed in one go, the others keep their element.
+function patchLayer(g,map,items){const next=new Map(),fresh=[];
+  for(const it of items){let k=it[0];while(next.has(k))k+='~';const old=map.get(k);if(old&&old.h===it[1])next.set(k,old);else{next.set(k,null);fresh.push([k,it[1]]);}}
+  for(const[k,o]of map)if(o.el&&!next.get(k)&&!next.has(k))o.el.remove();
+  if(fresh.length){const els=parseItems(fresh);fresh.forEach(([k,h],i)=>{const old=map.get(k),el=els[i];if(old&&old.el){if(el)old.el.replaceWith(el);else old.el.remove();}next.set(k,{h,el});});}
+  let at=g.firstChild;for(const o of next.values()){if(!o.el)continue;if(o.el===at)at=at.nextSibling;else g.insertBefore(o.el,at);}
+  map.clear();for(const[k,o]of next)map.set(k,o);}
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
 function render(){
-  const p=pg();applyView();const sp=sceneParts(p,false,p.view.z);gCont.innerHTML=sp.cont;gEdges.innerHTML=sp.edges;gNodes.innerHTML=sp.nodes;
-  renderOverlay();renderMinimap();updateStatus();if(typeof renderExtras==='function')renderExtras();
+  docRev++;const p=pg();applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
+  _mmDirty=true;renderOverlay();renderMinimap();updateStatus();if(typeof renderExtras==='function')renderExtras();
 }
+// Redraw only the given items and the connectors attached to them. Used while dragging; what depends
+// on the rest of the page (VLAN colours from the zone a shape is over, legend, overview map) catches
+// up with the full redraw when the drag ends. Line jumps depend on every connector, so pages that
+// show them are redrawn in full.
+function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();const cont=[],nodes=[],edges=[];
+  for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p))(n.kind==='container'?cont:nodes).push([id,nodeMarkup(n,p,false)]);}
+  for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p))edges.push([e.id,edgeMarkup(e,p,false,p.view.z)]);
+  for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
+  renderOverlay();}
+// The viewport moved: transform, grid, selection chrome (constant screen size), the overview map's
+// frame and the rulers.
+function renderView(){applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
 
 /* ---------- history & persistence ---------- */
 const hist={undo:[],redo:[],cur:null};
@@ -93,7 +129,7 @@ function hprune(){if(!HREF.size)return;const live=new Set();const scan=e=>{if(!e
 let hpruneN=0;
 // Record an undo step if the document changed. History keeps the 200 most recent steps; a new
 // change clears the redo stack.
-function commit(){const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
+function commit(){docRev++;const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
 // Make a history entry the live document, keeping each page's current view (undo should not jump
 // the camera around).
 function restore(s){const views={};doc.pages.forEach(p=>views[p.id]=p.view);const d=hdoc(s);d.pages.forEach(p=>p.view=views[p.id]||{x:80,y:60,z:1});doc=d;doc.active=clamp(doc.active,0,doc.pages.length-1);cleanSel();refreshAll();scheduleSave();}
@@ -143,7 +179,7 @@ function snapP(x,y){const s=pg().settings;if(!s.snap)return{x:Math.round(x),y:Ma
   return{x:snapV(x),y:snapV(y)};}
 // Zoom to z keeping the point under (cx, cy) fixed on screen (default: the canvas centre).
 function setZoom(z,cx,cy){const v=pg().view;const r=svg.getBoundingClientRect();if(cx==null){cx=r.left+r.width/2;cy=r.top+r.height/2;}z=clamp(z,.1,6);
-  const wx=(cx-r.left-v.x)/v.z,wy=(cy-r.top-v.y)/v.z;v.z=z;v.x=cx-r.left-wx*z;v.y=cy-r.top-wy*z;requestRender();}
+  const wx=(cx-r.left-v.x)/v.z,wy=(cy-r.top-v.y)/v.z;v.z=z;v.x=cx-r.left-wx*z;v.y=cy-r.top-wy*z;requestView();}
 // Zoom and pan so box (default: everything on the page) fills the canvas with a margin.
 function fit(box){const b=box||pageBounds(pg());const r=svg.getBoundingClientRect();const v=pg().view;if(!b||!r.width){v.x=80;v.y=60;v.z=1;requestRender();return;}
   const pad=COARSE?40:60,bottomPad=70;const z=clamp(Math.min((r.width-pad*2)/Math.max(b.w,1),(r.height-pad-bottomPad)/Math.max(b.h,1)),.1,2);v.z=z;v.x=(r.width-b.w*z)/2-b.x*z;v.y=(r.height-bottomPad+pad-b.h*z)/2-b.y*z;requestRender();}
@@ -209,18 +245,21 @@ function renderOverlay(){
 }
 
 /* ---------- minimap ---------- */
-let mmBox=null;
-// Minimap: every node as a small coloured box plus the current viewport rectangle. Skipped while
-// the minimap is hidden.
-function renderMinimap(){const mm=$('#mm');if(!mm||$('#minimap').offsetParent===null)return;const p=pg();const b=pageBounds(p);const r=svg.getBoundingClientRect();const v=p.view;
+let mmBox=null,_mmDirty=true,_mmBounds=null,_mmNodes='';
+// Minimap: every node as a small coloured box plus the current viewport rectangle. The boxes and the
+// page bounds are rebuilt only after the page changed (_mmDirty); panning moves the frame. Skipped
+// while the minimap is hidden.
+function renderMinimap(){const mm=$('#mm');if(!mm||$('#minimap').offsetParent===null)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
+  if(_mmDirty){_mmDirty=false;_mmBounds=pageBounds(p);let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
+      m+=`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`);}
+    if(m!==_mmNodes){_mmNodes=m;mm.firstChild.innerHTML=m;}}
+  const b=_mmBounds;const r=svg.getBoundingClientRect();const v=p.view;
   const vb={x:-v.x/v.z,y:-v.y/v.z,w:r.width/v.z,h:r.height/v.z};const all=unionBox([b||vb,vb]);const pad=40;mmBox={x:all.x-pad,y:all.y-pad,w:all.w+pad*2,h:all.h+pad*2};
   mm.setAttribute('viewBox',`${r1(mmBox.x)} ${r1(mmBox.y)} ${r1(mmBox.w)} ${r1(mmBox.h)}`);mm.setAttribute('preserveAspectRatio','xMidYMid meet');
-  const sw=mmBox.w/180;let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
-    m+=n.kind==='container'?`<rect x="${bb.x}" y="${bb.y}" width="${bb.w}" height="${bb.h}" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:${sw}"/>`:`<rect x="${bb.x}" y="${bb.y}" width="${bb.w}" height="${bb.h}" style="fill:${c};fill-opacity:.7"/>`;}
-  m+=`<rect x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:${sw*1.5}"/>`;mm.innerHTML=m;}
+  mm.lastChild.innerHTML=`<rect x="${r1(vb.x)}" y="${r1(vb.y)}" width="${r1(vb.w)}" height="${r1(vb.h)}" vector-effect="non-scaling-stroke" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5"/>`;}
 // Click or drag in the minimap to move the view there.
 (function(){const el=$('#minimap');let dragging=false;const go=ev=>{if(!mmBox)return;const r=el.getBoundingClientRect();const s=Math.max(mmBox.w/r.width,mmBox.h/r.height);const ox=(r.width-mmBox.w/s)/2,oy=(r.height-mmBox.h/s)/2;
-  const wx=mmBox.x+(ev.clientX-r.left-ox)*s,wy=mmBox.y+(ev.clientY-r.top-oy)*s;const sr=svg.getBoundingClientRect(),v=pg().view;v.x=sr.width/2-wx*v.z;v.y=sr.height/2-wy*v.z;requestRender();};
+  const wx=mmBox.x+(ev.clientX-r.left-ox)*s,wy=mmBox.y+(ev.clientY-r.top-oy)*s;const sr=svg.getBoundingClientRect(),v=pg().view;v.x=sr.width/2-wx*v.z;v.y=sr.height/2-wy*v.z;requestView();};
   el.addEventListener('pointerdown',e=>{dragging=true;el.setPointerCapture(e.pointerId);go(e);});el.addEventListener('pointermove',e=>{if(dragging)go(e);});el.addEventListener('pointerup',()=>dragging=false);el.addEventListener('pointercancel',()=>dragging=false);})();
 
 /* ---------- pointer interaction ---------- */
@@ -312,7 +351,7 @@ svg.addEventListener('pointermove',e=>{
   const w=toWorld(e.clientX,e.clientY);$('#stPos').textContent=`x ${Math.round(w.x)} · y ${Math.round(w.y)}`;
   if(!op){if(e.pointerType==='mouse'){const hit=hitTest(e.target);const id=hit&&(hit.type==='node'||hit.type==='port')?hit.id:null;if(id!==ui.hover){ui.hover=id;requestOverlay();}}return;}
   if(op.type==='pinch'){if(pointers.size<2)return;const ps=[...pointers.values()];const r=svg.getBoundingClientRect();const d=Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y);const mx=(ps[0].x+ps[1].x)/2,my=(ps[0].y+ps[1].y)/2;
-    const v=pg().view;v.z=clamp(op.z0*d/op.d0,.1,6);v.x=mx-r.left-op.wx*v.z;v.y=my-r.top-op.wy*v.z;requestRender();return;}
+    const v=pg().view;v.z=clamp(op.z0*d/op.d0,.1,6);v.x=mx-r.left-op.wx*v.z;v.y=my-r.top-op.wy*v.z;requestView();return;}
   const dxs=e.clientX-op.sx,dys=e.clientY-op.sy;
   if(!op.moved){if(Math.hypot(dxs,dys)<thr())return;op.moved=true;clearTimeout(lpT);op.snapshot=hist.cur;beginDrag(e);}
   dragTo(e,w);
@@ -343,7 +382,7 @@ function segDist(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy;let t=L?((p.x-
 function dragTo(e,w){
   const p=pg(),z=p.view.z;
   switch(op.type){
-    case'pan':{p.view.x=op.vx+(e.clientX-op.sx);p.view.y=op.vy+(e.clientY-op.sy);requestRender();break;}
+    case'pan':{p.view.x=op.vx+(e.clientX-op.sx);p.view.y=op.vy+(e.clientY-op.sy);requestView();break;}
     case'marquee':{const x=Math.min(op.w0.x,w.x),y=Math.min(op.w0.y,w.y);ui.marquee={x,y,w:Math.abs(w.x-op.w0.x),h:Math.abs(w.y-op.w0.y)};requestOverlay();break;}
     case'draw':{const x=Math.min(op.w0.x,w.x),y=Math.min(op.w0.y,w.y);ui.drawBox={x:snapV(x),y:snapV(y),w:snapV(Math.abs(w.x-op.w0.x)),h:snapV(Math.abs(w.y-op.w0.y))};requestOverlay();break;}
     case'move':{let dx=w.x-op.w0.x,dy=w.y-op.w0.y;if(e.shiftKey){if(Math.abs(dx)>Math.abs(dy))dy=0;else dx=0;}
@@ -359,8 +398,8 @@ function dragTo(e,w){
       dx=nx-b.x;dy=ny-b.y;
       for(const id of op.ids){const n=nodeById(id);n.x=op.orig[id].x+dx;n.y=op.orig[id].y+dy;}
       for(const id in op.eorig){const ed=edgeById(id),o=op.eorig[id];ed.pts=o.pts.map(q=>({x:q.x+dx,y:q.y+dy}));if(!ed.s.id)ed.s={x:o.s.x+dx,y:o.s.y+dy};if(!ed.t.id)ed.t={x:o.t.x+dx,y:o.t.y+dy};}
-      requestRender();break;}
-    case'edgemove':{const dx=Math.round(w.x-op.w0.x),dy=Math.round(w.y-op.w0.y);const ed=edgeById(op.eid);ed.s={x:op.orig.s.x+dx,y:op.orig.s.y+dy};ed.t={x:op.orig.t.x+dx,y:op.orig.t.y+dy};ed.pts=op.orig.pts.map(q=>({x:q.x+dx,y:q.y+dy}));requestRender();break;}
+      requestRender([...op.ids,...Object.keys(op.eorig)]);break;}
+    case'edgemove':{const dx=Math.round(w.x-op.w0.x),dy=Math.round(w.y-op.w0.y);const ed=edgeById(op.eid);ed.s={x:op.orig.s.x+dx,y:op.orig.s.y+dy};ed.t={x:op.orig.t.x+dx,y:op.orig.t.y+dy};ed.pts=op.orig.pts.map(q=>({x:q.x+dx,y:q.y+dy}));requestRender([ed.id]);break;}
     case'resize':{const n=nodeById(op.id),o=op.o;const c={x:o.x+o.w/2,y:o.y+o.h/2};const q=rotPt(w,c,-o.rot);let lx=q.x-c.x,ly=q.y-c.y;
       let x1=-o.w/2,y1=-o.h/2,x2=o.w/2,y2=o.h/2;const h=op.h;
       if(h.includes('w'))x1=Math.min(lx,x2-10);if(h.includes('e'))x2=Math.max(lx,x1+10);if(h.includes('n'))y1=Math.min(ly,y2-10);if(h.includes('s'))y2=Math.max(ly,y1+10);
@@ -369,21 +408,21 @@ function dragTo(e,w){
       if(keep&&h.length===2){const ar=o.w/o.h;let W=x2-x1,H=y2-y1;if(W/H>ar)W=H*ar;else H=W/ar;if(h.includes('w'))x1=x2-W;else x2=x1+W;if(h.includes('n'))y1=y2-H;else y2=y1+H;}
       const W=x2-x1,H=y2-y1,mc=rotPt({x:c.x+(x1+x2)/2,y:c.y+(y1+y2)/2},c,o.rot);
       n.w=Math.round(W);n.h=n.kind==='container'&&n.type==='rack'?n.h:Math.round(H);n.x=Math.round(mc.x-n.w/2);n.y=Math.round(mc.y-n.h/2);if(n.kind==='container'&&n.type==='rack'){n.y=o.y;}
-      requestRender();break;}
-    case'rotate':{const n=nodeById(op.id);const c=center(n);let a=Math.atan2(w.y-c.y,w.x-c.x)*180/Math.PI+90;if(!e.shiftKey)a=Math.round(a/15)*15;else a=Math.round(a);a=((a%360)+360)%360;n.rot=a;requestRender();break;}
+      requestRender([n.id]);break;}
+    case'rotate':{const n=nodeById(op.id);const c=center(n);let a=Math.atan2(w.y-c.y,w.x-c.x)*180/Math.PI+90;if(!e.shiftKey)a=Math.round(a/15)*15;else a=Math.round(a);a=((a%360)+360)%360;n.rot=a;requestRender([n.id]);break;}
     case'connect':case'edgeend':{
       let a=op.a;if(op.type==='edgeend'){const ed=edgeById(op.eid);const g=edgeGeom(ed);a=op.which==='s'?g.B:g.A;}
       const exclude=op.type==='connect'?op.from.id:null;const t=nodeAtPoint(e.clientX,e.clientY,exclude);
       ui.target=t&&t.kind!=='container'?t.id:null;ui.targetPort=ui.target?nearestPort(t,w):null;
-      if(op.type==='edgeend'){const ed=edgeById(op.eid);ed[op.which]={x:Math.round(w.x),y:Math.round(w.y)};if(ui.target)ed[op.which]={id:ui.target,port:ui.targetPort||'auto'};requestRender();}
+      if(op.type==='edgeend'){const ed=edgeById(op.eid);ed[op.which]={x:Math.round(w.x),y:Math.round(w.y)};if(ui.target)ed[op.which]={id:ui.target,port:ui.targetPort||'auto'};requestRender([ed.id]);}
       else{ui.preview={a,b:ui.targetPort?portPos(t,ui.targetPort):w};requestOverlay();}
       autoScroll(e);break;}
-    case'wp':{const ed=edgeById(op.eid);const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender();break;}
+    case'wp':{const ed=edgeById(op.eid);const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender([ed.id]);break;}
   }
 }
 let asT=0;
 // While dragging near the canvas edge, scroll the view in that direction.
-function autoScroll(e){const r=svg.getBoundingClientRect(),m=28;let dx=0,dy=0;if(e.clientX<r.left+m)dx=8;else if(e.clientX>r.right-m)dx=-8;if(e.clientY<r.top+m)dy=8;else if(e.clientY>r.bottom-m)dy=-8;if(dx||dy){const v=pg().view;v.x+=dx;v.y+=dy;requestRender();}}
+function autoScroll(e){const r=svg.getBoundingClientRect(),m=28;let dx=0,dy=0;if(e.clientX<r.left+m)dx=8;else if(e.clientX>r.right-m)dx=-8;if(e.clientY<r.top+m)dy=8;else if(e.clientY>r.bottom-m)dy=-8;if(dx||dy){const v=pg().view;v.x+=dx;v.y+=dy;requestView();}}
 
 // Pointer up: finish the operation. A press that never moved is a click: select, toggle, clear,
 // place text, or create a default-size shape. Anything that changed the model is committed once.
@@ -430,19 +469,22 @@ svg.addEventListener('wheel',e=>{e.preventDefault();const v=pg().view;const unit
   const mouseNotch=e.deltaMode===1||(e.deltaX===0&&Math.abs(e.deltaY)>=50&&Number.isInteger(e.deltaY));
   if(e.ctrlKey||e.metaKey){const k=Math.abs(dy)<40?.011:.0022;setZoom(v.z*Math.exp(-dy*k),e.clientX,e.clientY);return;}
   if(wheelZoom&&mouseNotch&&!e.shiftKey){setZoom(v.z*Math.exp(-dy*.0022),e.clientX,e.clientY);return;}
-  if(e.shiftKey&&!dx){v.x-=dy;}else{v.x-=dx;v.y-=dy;}requestRender();},{passive:false});
+  if(e.shiftKey&&!dx){v.x-=dy;}else{v.x-=dx;v.y-=dy;}requestView();},{passive:false});
 let wheelZoom=LS.get('patchbay.wheel')==='zoom';
 // Safari trackpad pinch
 // Safari's own pinch gesture events (trackpads on macOS, iOS): zoom relative to the start.
 let gz=1;svg.addEventListener('gesturestart',e=>{e.preventDefault();gz=pg().view.z;});svg.addEventListener('gesturechange',e=>{e.preventDefault();setZoom(gz*e.scale,e.clientX,e.clientY);});
 
+// Open a shape's link in a new tab. Only http, https and mailto: the address can come from an
+// imported file, so a javascript: or file: URL must never reach window.open.
+function openUrl(u){u=String(u||'').trim();if(!/^(https?:\/\/|mailto:)/i.test(u)){toast('Only http, https and mailto links can be opened');return;}window.open(u,'_blank','noopener,noreferrer');}
 // Double click / tap: on empty canvas open quick-insert; on a waypoint delete it; on a node edit its
 // label (or the table cell under the pointer), or open its URL with Ctrl/⌘; on an edge edit its
 // label. u_drill.js wraps this to open or create drill-down pages.
 function onDouble(hit,w,e){
   if(!hit){openQuick(e.clientX,e.clientY,{at:{x:Math.round(w.x),y:Math.round(w.y)}});return;}
   if(hit.type==='handle'&&hit.h==='wp'){const ed=edgeById(hit.id);ed.pts.splice(hit.idx,1);commit();requestRender();return;}
-  if(hit.type==='node'){const n=nodeById(hit.id);if(n.data?.url&&(e.ctrlKey||e.metaKey)){window.open(n.data.url,'_blank','noopener');return;}
+  if(hit.type==='node'){const n=nodeById(hit.id);if(n.data?.url&&(e.ctrlKey||e.metaKey)){openUrl(n.data.url);return;}
     if(n.kind==='table'){const R=n.cells.length,Cn=n.cells[0].length;const r=clamp(Math.floor((w.y-n.y)/(n.h/R)),0,R-1),c=clamp(Math.floor((w.x-n.x)/(n.w/Cn)),0,Cn-1);selectOnly([n.id]);setTimeout(()=>editLabel(n,false,[r,c]),0);return;}selectOnly([n.id]);setTimeout(()=>editLabel(n),0);return;}
   if(hit.type==='edge'){const ed=edgeById(hit.id);selectOnly([ed.id]);setTimeout(()=>editLabel(ed,true),0);}
 }

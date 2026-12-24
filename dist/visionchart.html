@@ -1267,8 +1267,24 @@ let tool='select';
 // Transient editor state that is never saved (snap guides, marquee, drag previews, hover…).
 const ui={guides:[],marquee:null,preview:null,target:null,targetPort:null,hover:null,editing:null,flowAll:true};
 
-function nodeById(id,p=pg()){return p.nodes.find(n=>n.id===id);}
-function edgeById(id,p=pg()){return p.edges.find(e=>e.id===id);}
+// Look up an item by id. Rendering one connector does this several times, so a plain search made
+// large pages quadratic. Each array gets an index of positions; an entry is trusted only if that
+// position still holds the id, otherwise the array is searched and the index rebuilt, so callers can
+// keep changing the arrays freely.
+let docRev=0;   // raised by every commit and full redraw (e_app.js)
+const _idx=new WeakMap();
+function byId_(arr,id){if(id==null)return undefined;let m=_idx.get(arr);if(m){const i=m.get(id);if(i!==undefined&&arr[i]&&arr[i].id===id)return arr[i];
+    // Not in the index: believe that only while nothing can have changed (a selection mixes shape and
+    // connector ids, so misses are common and must be cheap too).
+    if(i===undefined&&m.rev===docRev&&m.n===arr.length&&m.first===arr[0]&&m.last===arr[arr.length-1])return undefined;}
+  const hit=arr.find(o=>o.id===id);{m=new Map();m.n=arr.length;m.rev=docRev;m.first=arr[0];m.last=arr[arr.length-1];for(let i=arr.length-1;i>=0;i--)m.set(arr[i].id,i);_idx.set(arr,m);}return hit;}
+function nodeById(id,p=pg()){return byId_(p.nodes,id);}
+function edgeById(id,p=pg()){return byId_(p.edges,id);}
+// The containers of a page. "Which zone is this shape in" is asked for every shape, and scanning all
+// shapes each time was quadratic. The list is kept until the document changes (docRev, raised by every
+// commit and full redraw) or the array visibly differs; positions are always read live.
+const _conts=new WeakMap();
+function containersOf(p){const a=p.nodes;let c=_conts.get(a);if(!c||c.rev!==docRev||c.n!==a.length||c.list.some((z,i)=>a[c.at[i]]!==z)){c={rev:docRev,n:a.length,list:[],at:[]};a.forEach((n,i)=>{if(n.kind==='container'){c.list.push(n);c.at.push(i);}});_conts.set(a,c);}return c.list;}
 // Layers: a node or edge belongs to one layer; hidden layers are not drawn and locked layers
 // cannot be edited.
 function layerOf(o,p=pg()){return p.layers.find(l=>l.id===o.layer)||p.layers[0];}
@@ -1306,6 +1322,10 @@ function makeEdge(s,t,o={}){
     style:Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:st.arrow,flow:false,fs:11,text:'auto'},o.style||{}),data:{},layer:pg().activeLayer};
 }
 
+/* line styles */
+// A stroke-dasharray value for a style attribute. Only digits, dots, commas and spaces get through:
+// the value can come from an imported file, and anything else could close the attribute.
+const dashOf=v=>{const s=String(v||'').trim();return/^[\d.,\s]{1,80}$/.test(s)?s:'';};
 /* colours */
 // Resolve a style colour: 'auto' (or empty) becomes the theme variable --d-<role>.
 function col(v,auto){if(!v||v==='auto')return`var(--d-${auto})`;return v;}
@@ -1436,8 +1456,14 @@ const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
 function measure(t,fs,bold,fam){mctx.font=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;return mctx.measureText(t).width;}
+// Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
+// labels rarely change between redraws. The memo is dropped when it grows large and when a font
+// finishes loading, because every width changes then.
+const _wrapMemo=new Map();
+try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
+function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
-function wrap(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
+function wrapText(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
   for(const w of para.split(/(\s+)/)){if(!w)continue;const t=line+w;if(measure(t.trimEnd(),fs,bold,fam)>maxW&&line.trim()){out.push(line.trimEnd());line=w.trimStart();
     while(measure(line,fs,bold,fam)>maxW&&line.length>1){let k=line.length;while(k>1&&measure(line.slice(0,k),fs,bold,fam)>maxW)k--;out.push(line.slice(0,k));line=line.slice(k);}}else line=t;}
   out.push(line.trimEnd());}return out;}
@@ -1556,7 +1582,7 @@ function isoMarkup(n){
 // left) and filled zones (header tab plus an optional tag pill such as "VLAN 10").
 function containerMarkup(n,interactive){
   const s=n.style,c=s.color||'#3b74e0',w=n.w,h=n.h,tc=col(s.text,'text');let m='';
-  const dash=s.dash?`stroke-dasharray:${s.dash};`:'';
+  const dash=dashOf(s.dash)?`stroke-dasharray:${dashOf(s.dash)};`:'';
   // Rack container: frame, U grid and numbering; rk scales the whole rack.
   if(n.type==='rack'){const u=s.units||12,k=Math.min(5,Math.max(.3,+s.rk||1)),top=28*k,ru=20*k,rl=20*k;
     m+=`<rect width="${w}" height="${h}" rx="${4*k}" style="fill:${c};fill-opacity:.07;stroke:${c};stroke-width:1.5"/>`;
@@ -1607,7 +1633,7 @@ function nodeMarkup(n,p=pg(),forExport=false){
   let inner='';const op=s.opacity??1;
   // Per-kind body: shapes, icons, containers, rack devices, isometric blocks, images, tables, charts.
   if(n.kind==='shape'){
-    const sm=shapeMarkup(n.type,w,h,s);const fam=s.font;const flip=(s.flipH||s.flipV)?` transform="translate(${s.flipH?w:0} ${s.flipV?h:0}) scale(${s.flipH?-1:1} ${s.flipV?-1:1})"`:'';const sw=s.sw??1.5;const dash=s.dash?`stroke-dasharray:${s.dash};`:'';
+    const sm=shapeMarkup(n.type,w,h,s);const fam=s.font;const flip=(s.flipH||s.flipV)?` transform="translate(${s.flipH?w:0} ${s.flipV?h:0}) scale(${s.flipH?-1:1} ${s.flipV?-1:1})"`:'';const sw=s.sw??1.5;const dash=dashOf(s.dash)?`stroke-dasharray:${dashOf(s.dash)};`:'';
     const fill=s.fill==='none'?'none':col(s.fill,'fill'),strk=s.stroke==='none'?'none':col(s.stroke,'stroke');
     const shadow=s.shadow?`filter:drop-shadow(0 3px 4px rgba(0,0,0,.22));`:'';
     if(sm.body)inner+=`<g${flip} style="fill:${fill};stroke:${strk};stroke-width:${sw};${dash}stroke-linejoin:round;${shadow}">${sm.body}</g>`;
@@ -1669,12 +1695,13 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
     segs[L][3]={x:segs[L][3].x-dEnd.x*tE,y:segs[L][3].y-dEnd.y*tE};segs[0][0]={x:segs[0][0].x-dStart.x*tS,y:segs[0][0].y-dStart.y*tS};
     d=`M${r1(segs[0][0].x)} ${r1(segs[0][0].y)}`+segs.map(sg=>`C${r1(sg[1].x)} ${r1(sg[1].y)} ${r1(sg[2].x)} ${r1(sg[2].y)} ${r1(sg[3].x)} ${r1(sg[3].y)}`).join('');}
   else{pts[n-1]={x:pts[n-1].x-dEnd.x*tE,y:pts[n-1].y-dEnd.y*tE};pts[0]={x:pts[0].x-dStart.x*tS,y:pts[0].y-dStart.y*tS};d=hops&&hops.length?hopPath(pts,hops,5):e.route==='ortho'?roundedPath(pts,7):roundedPath(pts,0);}
-  let dash=s.dash||'';
+  let dash=dashOf(s.dash);
   // Animated "flow" dashes are an editor effect; exports keep a static dash.
   const flow=(s.flow)&&!forExport;if(flow&&!dash)dash='10 8';
   let m='';
-  // Invisible 16-screen-pixel hit path so thin lines are easy to click at any zoom.
-  if(!forExport)m+=`<path d="${d}" style="fill:none;stroke:transparent;stroke-width:${r1(16/z)}" pointer-events="stroke"/>`;
+  // Invisible hit path, 16 screen pixels wide at any zoom (non-scaling stroke), so thin lines are easy
+  // to click and zooming does not change the markup.
+  if(!forExport)m+=`<path d="${d}" style="fill:none;stroke:transparent;stroke-width:16" vector-effect="non-scaling-stroke" pointer-events="stroke"/>`;
   if(s.halo)m+=`<path d="${d}" style="fill:none;stroke:${color};stroke-opacity:.18;stroke-width:${sw+7};stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
   m+=`<path d="${d}"${flow?' class="flow"':''} style="fill:none;stroke:${color};stroke-width:${sw};${dash?`stroke-dasharray:${dash};`:''}stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
   m+=arrowHead(s.end,tipE,dEnd,sz,color,Math.max(1,sw*.8))+arrowHead(s.start,tipS,dStart,sz,color,Math.max(1,sw*.8));
@@ -1696,10 +1723,12 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
 /* full scene markup for a page (used for canvas, export, thumbnails) */
 // Render a page as three markup layers the canvas stacks: containers, edges, other nodes (hidden
 // layers skipped). With line hops on, each edge hops over the edges rendered before it.
-function sceneParts(p,forExport,z=1){_cbCache.k='';
+function sceneParts(p,forExport,z=1){const s=sceneItems(p,forExport,z),j=a=>a.map(x=>x[1]).join('');return{cont:j(s.cont),edges:j(s.edges),nodes:j(s.nodes)};}
+// The same three layers as lists of [id, markup], which lets the editor replace only what changed.
+function sceneItems(p,forExport,z=1){_cbCache.k='';
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
-  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=edgeMarkup(e,p,forExport,z,prev);if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return m;}).join('');
-  return{cont:cont.map(n=>nodeMarkup(n,p,forExport)).join(''),edges:em,nodes:other.map(n=>nodeMarkup(n,p,forExport)).join('')};
+  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=edgeMarkup(e,p,forExport,z,prev);if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return[e.id,m];});
+  return{cont:cont.map(n=>[n.id,nodeMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,nodeMarkup(n,p,forExport)])};
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
 // export bounds.
@@ -1753,9 +1782,10 @@ function colorByOf(n,p){if(!p.settings.colorBy)return null;const k=colorByKey(n,
  * translated and scaled by the page view; inside it the layers gContainers, gEdges, gNodes and gOv
  * (overlay: selection, handles, guides, previews; never hit-tested).
  *
- * Rendering is batched: callers use requestRender() / requestOverlay(), which coalesce into one
- * requestAnimationFrame. render() redraws the whole page from the model (string-built SVG);
- * renderOverlay() redraws only selection chrome, so dragging stays cheap.
+ * Rendering is batched into one requestAnimationFrame, and each caller asks for as little as it
+ * needs: requestRender() rebuilds the page's markup from the model and replaces the elements whose
+ * markup changed; requestRender(ids) does that for a few moved items and their connectors;
+ * requestView() only moves the viewport (pan and zoom); requestOverlay() redraws selection chrome.
  *
  * Model changes follow one rule: mutate doc, then call commit(). commit() records an undo step
  * (only if something actually changed), schedules an autosave and updates the undo buttons.
@@ -1771,9 +1801,15 @@ const svg=$('#svg'),vpG=$('#vp'),gCont=$('#gContainers'),gEdges=$('#gEdges'),gNo
 // The overlay never takes pointer events: hits go through to the shapes, and handles are found by
 // their data-h attribute in hitTest instead.
 gOv.setAttribute('pointer-events','none');
-let rq=0;
-// Coalesce redraw requests into one animation frame (many model edits, one render).
-const requestRender=()=>{if(!rq)rq=requestAnimationFrame(()=>{rq=0;render();});};
+// Coalesce redraw requests into one animation frame (many model edits, one render). A request for the
+// whole page wins over requests for single items, which win over a view change.
+let rq=0,rqAll=false,rqIds=null;
+const rqFlush=()=>{rq=0;const all=rqAll,ids=rqIds;rqAll=false;rqIds=null;if(all)render();else if(ids)renderSome(ids);else renderView();};
+// requestRender(): the whole page. requestRender(ids), with an array or Set: only these items and the
+// connectors attached to them, for the frames of a drag.
+const requestRender=ids=>{if(Array.isArray(ids)||ids instanceof Set){if(!rqAll){rqIds=rqIds||new Set();for(const i of ids)rqIds.add(i);}}else rqAll=true;if(!rq)rq=requestAnimationFrame(rqFlush);};
+// Pan and zoom: nothing on the page changed, only the viewport moves.
+const requestView=()=>{if(!rq)rq=requestAnimationFrame(rqFlush);};
 let rqo=0;const requestOverlay=()=>{if(!rqo)rqo=requestAnimationFrame(()=>{rqo=0;renderOverlay();});};
 
 // Apply the page's pan / zoom (view.x, view.y in screen px, view.z scale) to the viewport group.
@@ -1790,12 +1826,41 @@ function updateGrid(){
   else if(s.grid==='iso'){const W=g*2,H=g;pat=`<pattern id="gridPat" patternUnits="userSpaceOnUse" width="${W}" height="${H}" ${tf}><path d="M0 0L${W} ${H}M0 ${H}L${W} 0M-${W} 0L${W} ${H*2}" style="fill:none;stroke:var(--grid-major);stroke-width:${sw}"/></pattern>`;}
   $('#defs').innerHTML=pat;$('#gridRect').style.display=s.grid==='none'?'none':'';
 }
+// The elements on the canvas, per layer: item id -> { h: its markup, el: its element }. Parsing SVG and
+// laying out its text is by far the slowest part of a redraw, so an element is kept for as long as its
+// markup stays the same.
+const drawn={cont:new Map(),edges:new Map(),nodes:new Map()};
+const parseG=document.createElementNS('http://www.w3.org/2000/svg','g');
+// Turn a list of markup strings into elements (one string = one root element; '' = nothing drawn).
+function parseItems(list){parseG.innerHTML=list.map(x=>x[1]).join('');const want=list.reduce((a,x)=>a+(x[1]?1:0),0);
+  if(parseG.children.length!==want)parseG.innerHTML=list.map(x=>x[1]?`<g>${x[1]}</g>`:'').join('');   // a wrapper returned several roots
+  const els=[...parseG.children];let i=0;return list.map(x=>x[1]?els[i++]:null);}
+// Make layer group g show exactly items ([id, markup] in drawing order): new and changed items are
+// parsed in one go, the others keep their element.
+function patchLayer(g,map,items){const next=new Map(),fresh=[];
+  for(const it of items){let k=it[0];while(next.has(k))k+='~';const old=map.get(k);if(old&&old.h===it[1])next.set(k,old);else{next.set(k,null);fresh.push([k,it[1]]);}}
+  for(const[k,o]of map)if(o.el&&!next.get(k)&&!next.has(k))o.el.remove();
+  if(fresh.length){const els=parseItems(fresh);fresh.forEach(([k,h],i)=>{const old=map.get(k),el=els[i];if(old&&old.el){if(el)old.el.replaceWith(el);else old.el.remove();}next.set(k,{h,el});});}
+  let at=g.firstChild;for(const o of next.values()){if(!o.el)continue;if(o.el===at)at=at.nextSibling;else g.insertBefore(o.el,at);}
+  map.clear();for(const[k,o]of next)map.set(k,o);}
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
 function render(){
-  const p=pg();applyView();const sp=sceneParts(p,false,p.view.z);gCont.innerHTML=sp.cont;gEdges.innerHTML=sp.edges;gNodes.innerHTML=sp.nodes;
-  renderOverlay();renderMinimap();updateStatus();if(typeof renderExtras==='function')renderExtras();
+  docRev++;const p=pg();applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
+  _mmDirty=true;renderOverlay();renderMinimap();updateStatus();if(typeof renderExtras==='function')renderExtras();
 }
+// Redraw only the given items and the connectors attached to them. Used while dragging; what depends
+// on the rest of the page (VLAN colours from the zone a shape is over, legend, overview map) catches
+// up with the full redraw when the drag ends. Line jumps depend on every connector, so pages that
+// show them are redrawn in full.
+function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();const cont=[],nodes=[],edges=[];
+  for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p))(n.kind==='container'?cont:nodes).push([id,nodeMarkup(n,p,false)]);}
+  for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p))edges.push([e.id,edgeMarkup(e,p,false,p.view.z)]);
+  for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
+  renderOverlay();}
+// The viewport moved: transform, grid, selection chrome (constant screen size), the overview map's
+// frame and the rulers.
+function renderView(){applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
 
 /* ---------- history & persistence ---------- */
 const hist={undo:[],redo:[],cur:null};
@@ -1840,7 +1905,7 @@ function hprune(){if(!HREF.size)return;const live=new Set();const scan=e=>{if(!e
 let hpruneN=0;
 // Record an undo step if the document changed. History keeps the 200 most recent steps; a new
 // change clears the redo stack.
-function commit(){const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
+function commit(){docRev++;const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
 // Make a history entry the live document, keeping each page's current view (undo should not jump
 // the camera around).
 function restore(s){const views={};doc.pages.forEach(p=>views[p.id]=p.view);const d=hdoc(s);d.pages.forEach(p=>p.view=views[p.id]||{x:80,y:60,z:1});doc=d;doc.active=clamp(doc.active,0,doc.pages.length-1);cleanSel();refreshAll();scheduleSave();}
@@ -1890,7 +1955,7 @@ function snapP(x,y){const s=pg().settings;if(!s.snap)return{x:Math.round(x),y:Ma
   return{x:snapV(x),y:snapV(y)};}
 // Zoom to z keeping the point under (cx, cy) fixed on screen (default: the canvas centre).
 function setZoom(z,cx,cy){const v=pg().view;const r=svg.getBoundingClientRect();if(cx==null){cx=r.left+r.width/2;cy=r.top+r.height/2;}z=clamp(z,.1,6);
-  const wx=(cx-r.left-v.x)/v.z,wy=(cy-r.top-v.y)/v.z;v.z=z;v.x=cx-r.left-wx*z;v.y=cy-r.top-wy*z;requestRender();}
+  const wx=(cx-r.left-v.x)/v.z,wy=(cy-r.top-v.y)/v.z;v.z=z;v.x=cx-r.left-wx*z;v.y=cy-r.top-wy*z;requestView();}
 // Zoom and pan so box (default: everything on the page) fills the canvas with a margin.
 function fit(box){const b=box||pageBounds(pg());const r=svg.getBoundingClientRect();const v=pg().view;if(!b||!r.width){v.x=80;v.y=60;v.z=1;requestRender();return;}
   const pad=COARSE?40:60,bottomPad=70;const z=clamp(Math.min((r.width-pad*2)/Math.max(b.w,1),(r.height-pad-bottomPad)/Math.max(b.h,1)),.1,2);v.z=z;v.x=(r.width-b.w*z)/2-b.x*z;v.y=(r.height-bottomPad+pad-b.h*z)/2-b.y*z;requestRender();}
@@ -1956,18 +2021,21 @@ function renderOverlay(){
 }
 
 /* ---------- minimap ---------- */
-let mmBox=null;
-// Minimap: every node as a small coloured box plus the current viewport rectangle. Skipped while
-// the minimap is hidden.
-function renderMinimap(){const mm=$('#mm');if(!mm||$('#minimap').offsetParent===null)return;const p=pg();const b=pageBounds(p);const r=svg.getBoundingClientRect();const v=p.view;
+let mmBox=null,_mmDirty=true,_mmBounds=null,_mmNodes='';
+// Minimap: every node as a small coloured box plus the current viewport rectangle. The boxes and the
+// page bounds are rebuilt only after the page changed (_mmDirty); panning moves the frame. Skipped
+// while the minimap is hidden.
+function renderMinimap(){const mm=$('#mm');if(!mm||$('#minimap').offsetParent===null)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
+  if(_mmDirty){_mmDirty=false;_mmBounds=pageBounds(p);let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
+      m+=`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`);}
+    if(m!==_mmNodes){_mmNodes=m;mm.firstChild.innerHTML=m;}}
+  const b=_mmBounds;const r=svg.getBoundingClientRect();const v=p.view;
   const vb={x:-v.x/v.z,y:-v.y/v.z,w:r.width/v.z,h:r.height/v.z};const all=unionBox([b||vb,vb]);const pad=40;mmBox={x:all.x-pad,y:all.y-pad,w:all.w+pad*2,h:all.h+pad*2};
   mm.setAttribute('viewBox',`${r1(mmBox.x)} ${r1(mmBox.y)} ${r1(mmBox.w)} ${r1(mmBox.h)}`);mm.setAttribute('preserveAspectRatio','xMidYMid meet');
-  const sw=mmBox.w/180;let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
-    m+=n.kind==='container'?`<rect x="${bb.x}" y="${bb.y}" width="${bb.w}" height="${bb.h}" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:${sw}"/>`:`<rect x="${bb.x}" y="${bb.y}" width="${bb.w}" height="${bb.h}" style="fill:${c};fill-opacity:.7"/>`;}
-  m+=`<rect x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:${sw*1.5}"/>`;mm.innerHTML=m;}
+  mm.lastChild.innerHTML=`<rect x="${r1(vb.x)}" y="${r1(vb.y)}" width="${r1(vb.w)}" height="${r1(vb.h)}" vector-effect="non-scaling-stroke" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5"/>`;}
 // Click or drag in the minimap to move the view there.
 (function(){const el=$('#minimap');let dragging=false;const go=ev=>{if(!mmBox)return;const r=el.getBoundingClientRect();const s=Math.max(mmBox.w/r.width,mmBox.h/r.height);const ox=(r.width-mmBox.w/s)/2,oy=(r.height-mmBox.h/s)/2;
-  const wx=mmBox.x+(ev.clientX-r.left-ox)*s,wy=mmBox.y+(ev.clientY-r.top-oy)*s;const sr=svg.getBoundingClientRect(),v=pg().view;v.x=sr.width/2-wx*v.z;v.y=sr.height/2-wy*v.z;requestRender();};
+  const wx=mmBox.x+(ev.clientX-r.left-ox)*s,wy=mmBox.y+(ev.clientY-r.top-oy)*s;const sr=svg.getBoundingClientRect(),v=pg().view;v.x=sr.width/2-wx*v.z;v.y=sr.height/2-wy*v.z;requestView();};
   el.addEventListener('pointerdown',e=>{dragging=true;el.setPointerCapture(e.pointerId);go(e);});el.addEventListener('pointermove',e=>{if(dragging)go(e);});el.addEventListener('pointerup',()=>dragging=false);el.addEventListener('pointercancel',()=>dragging=false);})();
 
 /* ---------- pointer interaction ---------- */
@@ -2059,7 +2127,7 @@ svg.addEventListener('pointermove',e=>{
   const w=toWorld(e.clientX,e.clientY);$('#stPos').textContent=`x ${Math.round(w.x)} · y ${Math.round(w.y)}`;
   if(!op){if(e.pointerType==='mouse'){const hit=hitTest(e.target);const id=hit&&(hit.type==='node'||hit.type==='port')?hit.id:null;if(id!==ui.hover){ui.hover=id;requestOverlay();}}return;}
   if(op.type==='pinch'){if(pointers.size<2)return;const ps=[...pointers.values()];const r=svg.getBoundingClientRect();const d=Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y);const mx=(ps[0].x+ps[1].x)/2,my=(ps[0].y+ps[1].y)/2;
-    const v=pg().view;v.z=clamp(op.z0*d/op.d0,.1,6);v.x=mx-r.left-op.wx*v.z;v.y=my-r.top-op.wy*v.z;requestRender();return;}
+    const v=pg().view;v.z=clamp(op.z0*d/op.d0,.1,6);v.x=mx-r.left-op.wx*v.z;v.y=my-r.top-op.wy*v.z;requestView();return;}
   const dxs=e.clientX-op.sx,dys=e.clientY-op.sy;
   if(!op.moved){if(Math.hypot(dxs,dys)<thr())return;op.moved=true;clearTimeout(lpT);op.snapshot=hist.cur;beginDrag(e);}
   dragTo(e,w);
@@ -2090,7 +2158,7 @@ function segDist(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy;let t=L?((p.x-
 function dragTo(e,w){
   const p=pg(),z=p.view.z;
   switch(op.type){
-    case'pan':{p.view.x=op.vx+(e.clientX-op.sx);p.view.y=op.vy+(e.clientY-op.sy);requestRender();break;}
+    case'pan':{p.view.x=op.vx+(e.clientX-op.sx);p.view.y=op.vy+(e.clientY-op.sy);requestView();break;}
     case'marquee':{const x=Math.min(op.w0.x,w.x),y=Math.min(op.w0.y,w.y);ui.marquee={x,y,w:Math.abs(w.x-op.w0.x),h:Math.abs(w.y-op.w0.y)};requestOverlay();break;}
     case'draw':{const x=Math.min(op.w0.x,w.x),y=Math.min(op.w0.y,w.y);ui.drawBox={x:snapV(x),y:snapV(y),w:snapV(Math.abs(w.x-op.w0.x)),h:snapV(Math.abs(w.y-op.w0.y))};requestOverlay();break;}
     case'move':{let dx=w.x-op.w0.x,dy=w.y-op.w0.y;if(e.shiftKey){if(Math.abs(dx)>Math.abs(dy))dy=0;else dx=0;}
@@ -2106,8 +2174,8 @@ function dragTo(e,w){
       dx=nx-b.x;dy=ny-b.y;
       for(const id of op.ids){const n=nodeById(id);n.x=op.orig[id].x+dx;n.y=op.orig[id].y+dy;}
       for(const id in op.eorig){const ed=edgeById(id),o=op.eorig[id];ed.pts=o.pts.map(q=>({x:q.x+dx,y:q.y+dy}));if(!ed.s.id)ed.s={x:o.s.x+dx,y:o.s.y+dy};if(!ed.t.id)ed.t={x:o.t.x+dx,y:o.t.y+dy};}
-      requestRender();break;}
-    case'edgemove':{const dx=Math.round(w.x-op.w0.x),dy=Math.round(w.y-op.w0.y);const ed=edgeById(op.eid);ed.s={x:op.orig.s.x+dx,y:op.orig.s.y+dy};ed.t={x:op.orig.t.x+dx,y:op.orig.t.y+dy};ed.pts=op.orig.pts.map(q=>({x:q.x+dx,y:q.y+dy}));requestRender();break;}
+      requestRender([...op.ids,...Object.keys(op.eorig)]);break;}
+    case'edgemove':{const dx=Math.round(w.x-op.w0.x),dy=Math.round(w.y-op.w0.y);const ed=edgeById(op.eid);ed.s={x:op.orig.s.x+dx,y:op.orig.s.y+dy};ed.t={x:op.orig.t.x+dx,y:op.orig.t.y+dy};ed.pts=op.orig.pts.map(q=>({x:q.x+dx,y:q.y+dy}));requestRender([ed.id]);break;}
     case'resize':{const n=nodeById(op.id),o=op.o;const c={x:o.x+o.w/2,y:o.y+o.h/2};const q=rotPt(w,c,-o.rot);let lx=q.x-c.x,ly=q.y-c.y;
       let x1=-o.w/2,y1=-o.h/2,x2=o.w/2,y2=o.h/2;const h=op.h;
       if(h.includes('w'))x1=Math.min(lx,x2-10);if(h.includes('e'))x2=Math.max(lx,x1+10);if(h.includes('n'))y1=Math.min(ly,y2-10);if(h.includes('s'))y2=Math.max(ly,y1+10);
@@ -2116,21 +2184,21 @@ function dragTo(e,w){
       if(keep&&h.length===2){const ar=o.w/o.h;let W=x2-x1,H=y2-y1;if(W/H>ar)W=H*ar;else H=W/ar;if(h.includes('w'))x1=x2-W;else x2=x1+W;if(h.includes('n'))y1=y2-H;else y2=y1+H;}
       const W=x2-x1,H=y2-y1,mc=rotPt({x:c.x+(x1+x2)/2,y:c.y+(y1+y2)/2},c,o.rot);
       n.w=Math.round(W);n.h=n.kind==='container'&&n.type==='rack'?n.h:Math.round(H);n.x=Math.round(mc.x-n.w/2);n.y=Math.round(mc.y-n.h/2);if(n.kind==='container'&&n.type==='rack'){n.y=o.y;}
-      requestRender();break;}
-    case'rotate':{const n=nodeById(op.id);const c=center(n);let a=Math.atan2(w.y-c.y,w.x-c.x)*180/Math.PI+90;if(!e.shiftKey)a=Math.round(a/15)*15;else a=Math.round(a);a=((a%360)+360)%360;n.rot=a;requestRender();break;}
+      requestRender([n.id]);break;}
+    case'rotate':{const n=nodeById(op.id);const c=center(n);let a=Math.atan2(w.y-c.y,w.x-c.x)*180/Math.PI+90;if(!e.shiftKey)a=Math.round(a/15)*15;else a=Math.round(a);a=((a%360)+360)%360;n.rot=a;requestRender([n.id]);break;}
     case'connect':case'edgeend':{
       let a=op.a;if(op.type==='edgeend'){const ed=edgeById(op.eid);const g=edgeGeom(ed);a=op.which==='s'?g.B:g.A;}
       const exclude=op.type==='connect'?op.from.id:null;const t=nodeAtPoint(e.clientX,e.clientY,exclude);
       ui.target=t&&t.kind!=='container'?t.id:null;ui.targetPort=ui.target?nearestPort(t,w):null;
-      if(op.type==='edgeend'){const ed=edgeById(op.eid);ed[op.which]={x:Math.round(w.x),y:Math.round(w.y)};if(ui.target)ed[op.which]={id:ui.target,port:ui.targetPort||'auto'};requestRender();}
+      if(op.type==='edgeend'){const ed=edgeById(op.eid);ed[op.which]={x:Math.round(w.x),y:Math.round(w.y)};if(ui.target)ed[op.which]={id:ui.target,port:ui.targetPort||'auto'};requestRender([ed.id]);}
       else{ui.preview={a,b:ui.targetPort?portPos(t,ui.targetPort):w};requestOverlay();}
       autoScroll(e);break;}
-    case'wp':{const ed=edgeById(op.eid);const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender();break;}
+    case'wp':{const ed=edgeById(op.eid);const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender([ed.id]);break;}
   }
 }
 let asT=0;
 // While dragging near the canvas edge, scroll the view in that direction.
-function autoScroll(e){const r=svg.getBoundingClientRect(),m=28;let dx=0,dy=0;if(e.clientX<r.left+m)dx=8;else if(e.clientX>r.right-m)dx=-8;if(e.clientY<r.top+m)dy=8;else if(e.clientY>r.bottom-m)dy=-8;if(dx||dy){const v=pg().view;v.x+=dx;v.y+=dy;requestRender();}}
+function autoScroll(e){const r=svg.getBoundingClientRect(),m=28;let dx=0,dy=0;if(e.clientX<r.left+m)dx=8;else if(e.clientX>r.right-m)dx=-8;if(e.clientY<r.top+m)dy=8;else if(e.clientY>r.bottom-m)dy=-8;if(dx||dy){const v=pg().view;v.x+=dx;v.y+=dy;requestView();}}
 
 // Pointer up: finish the operation. A press that never moved is a click: select, toggle, clear,
 // place text, or create a default-size shape. Anything that changed the model is committed once.
@@ -2177,19 +2245,22 @@ svg.addEventListener('wheel',e=>{e.preventDefault();const v=pg().view;const unit
   const mouseNotch=e.deltaMode===1||(e.deltaX===0&&Math.abs(e.deltaY)>=50&&Number.isInteger(e.deltaY));
   if(e.ctrlKey||e.metaKey){const k=Math.abs(dy)<40?.011:.0022;setZoom(v.z*Math.exp(-dy*k),e.clientX,e.clientY);return;}
   if(wheelZoom&&mouseNotch&&!e.shiftKey){setZoom(v.z*Math.exp(-dy*.0022),e.clientX,e.clientY);return;}
-  if(e.shiftKey&&!dx){v.x-=dy;}else{v.x-=dx;v.y-=dy;}requestRender();},{passive:false});
+  if(e.shiftKey&&!dx){v.x-=dy;}else{v.x-=dx;v.y-=dy;}requestView();},{passive:false});
 let wheelZoom=LS.get('patchbay.wheel')==='zoom';
 // Safari trackpad pinch
 // Safari's own pinch gesture events (trackpads on macOS, iOS): zoom relative to the start.
 let gz=1;svg.addEventListener('gesturestart',e=>{e.preventDefault();gz=pg().view.z;});svg.addEventListener('gesturechange',e=>{e.preventDefault();setZoom(gz*e.scale,e.clientX,e.clientY);});
 
+// Open a shape's link in a new tab. Only http, https and mailto: the address can come from an
+// imported file, so a javascript: or file: URL must never reach window.open.
+function openUrl(u){u=String(u||'').trim();if(!/^(https?:\/\/|mailto:)/i.test(u)){toast('Only http, https and mailto links can be opened');return;}window.open(u,'_blank','noopener,noreferrer');}
 // Double click / tap: on empty canvas open quick-insert; on a waypoint delete it; on a node edit its
 // label (or the table cell under the pointer), or open its URL with Ctrl/⌘; on an edge edit its
 // label. u_drill.js wraps this to open or create drill-down pages.
 function onDouble(hit,w,e){
   if(!hit){openQuick(e.clientX,e.clientY,{at:{x:Math.round(w.x),y:Math.round(w.y)}});return;}
   if(hit.type==='handle'&&hit.h==='wp'){const ed=edgeById(hit.id);ed.pts.splice(hit.idx,1);commit();requestRender();return;}
-  if(hit.type==='node'){const n=nodeById(hit.id);if(n.data?.url&&(e.ctrlKey||e.metaKey)){window.open(n.data.url,'_blank','noopener');return;}
+  if(hit.type==='node'){const n=nodeById(hit.id);if(n.data?.url&&(e.ctrlKey||e.metaKey)){openUrl(n.data.url);return;}
     if(n.kind==='table'){const R=n.cells.length,Cn=n.cells[0].length;const r=clamp(Math.floor((w.y-n.y)/(n.h/R)),0,R-1),c=clamp(Math.floor((w.x-n.x)/(n.w/Cn)),0,Cn-1);selectOnly([n.id]);setTimeout(()=>editLabel(n,false,[r,c]),0);return;}selectOnly([n.id]);setTimeout(()=>editLabel(n),0);return;}
   if(hit.type==='edge'){const ed=edgeById(hit.id);selectOnly([ed.id]);setTimeout(()=>editLabel(ed,true),0);}
 }
@@ -2519,7 +2590,7 @@ function openCtx(x,y,hit){
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(selNodes()[0])},{l:'Inspector',a:()=>openPanel('props')},'-',{l:'Cut',k:'Ctrl+X',a:cutSel},{l:'Copy',k:'Ctrl+C',a:copySel},{l:'Duplicate',k:'Ctrl+D',a:()=>duplicate()},{l:'Delete',k:'Del',a:deleteSel},'-',
       {l:'Bring to front',a:()=>zOrder('front')},{l:'Send to back',a:()=>zOrder('back')},'-',{l:multi()?'Group':'Ungroup',a:()=>multi()&&!selNodes().every(n=>n.group&&n.group===selNodes()[0].group)?groupSel():ungroupSel(),dis:()=>!multi()&&!selNodes().some(n=>n.group)},
       {l:selNodes().every(n=>n.locked)?'Unlock':'Lock',a:()=>lockSel(!selNodes().every(n=>n.locked))},{l:'Copy style',a:copyStyle},{l:'Paste style',a:pasteStyle,dis:()=>!styleClip},'-',{l:'Save to My shapes',a:saveToMy},
-      ...(selNodes().length===1&&selNodes()[0].data?.url?[{l:'Open link',a:()=>window.open(selNodes()[0].data.url,'_blank','noopener')}]:[])];}
+      ...(selNodes().length===1&&selNodes()[0].data?.url?[{l:'Open link',a:()=>openUrl(selNodes()[0].data.url)}]:[])];}
   else{const w=toWorld(x,y);items=[{l:'Paste here',a:()=>pasteClip(w),dis:()=>!clip},{l:'Insert shape here…',a:()=>openQuick(x,y,{at:w})},{l:'Select all',a:selectAll},'-',{l:'Fit diagram',a:()=>fit()},{l:pg().settings.grid==='none'?'Show grid':'Hide grid',a:toggleGrid}];}
   showMenu(items,x,y);
 }
@@ -2715,7 +2786,7 @@ function renderProps(){
       if(one)h+=`<div class="sec"><h4>Asset</h4><div class="row2"><div class="fld"><span>Hostname</span>${inp('n','data.host',ns,'text','class="mono" placeholder="fw01"')}</div><div class="fld"><span>IP / CIDR</span>${inp('n','data.ip',ns,'text','class="mono" placeholder="10.0.0.1"')}</div></div>
         <div class="row2"><div class="fld"><span>VLAN</span>${inp('n','data.vlan',ns,'text','class="mono" placeholder="20"')}</div><div class="fld"><span>OS / model</span>${inp('n','data.os',ns,'text','placeholder="Ubuntu 24.04"')}</div></div>
         <div class="fld"><span>Owner</span>${inp('n','data.owner',ns,'text','placeholder="Platform team"')}</div><div class="fld"><span>Link</span>${inp('n','data.url',ns,'url','placeholder="https://…"')}</div>
-        ${one.data?.url&&/^https?:\/\//.test(one.data.url)?`<a class="btn" href="${esc(one.data.url)}" target="_blank" rel="noopener">Open link</a>`:''}</div>`;
+        ${one.data?.url&&/^https?:\/\//.test(one.data.url)?`<a class="btn" href="${esc(one.data.url)}" target="_blank" rel="noopener noreferrer">Open link</a>`:''}</div>`;
       h+=`<div class="sec"><h4>Risk</h4><div class="row"><span class="lbl">Criticality</span>${sel_('n','data.crit',ns,[['','Not set'],['low','Low'],['medium','Medium'],['high','High'],['critical','Critical']])}</div>${chk('n','data.show',ns,'Show hostname, IP and VLAN on canvas')}
         <div class="fld"><span>ATT&CK techniques</span>${inp('n','data.attack',ns,'text','class="mono" placeholder="T1059.001, T1003.001"')}</div>
         <div class="fld"><span>STRIDE threats</span><div class="stride">${'STRIDE'.split('').map(c=>`<label title="${{S:'Spoofing',T:'Tampering',R:'Repudiation',I:'Information disclosure',D:'Denial of service',E:'Elevation of privilege'}[c]}"><input type="checkbox" data-s="n" data-k="data.stride.${c}" data-t="bool" ${common(ns,'data.stride.'+c)?'checked':''}><span>${c}</span></label>`).join('')}</div></div></div>`;
@@ -3088,9 +3159,7 @@ function exportPNG(scale=2,transparent=false){return new Promise((res,rej)=>{con
 // string such as "STI".
 function invRows(){const rows=[];doc.pages.forEach(p=>p.nodes.forEach(n=>{if(n.kind==='container'&&!n.data?.ip)return;if(n.kind==='shape'&&['text','note'].includes(n.type))return;const d=n.data||{};
   rows.push({page:p.name,id:n.id,label:n.label||'',type:kindName(n),host:d.host||'',ip:d.ip||'',vlan:d.vlan||'',os:d.os||'',owner:d.owner||'',crit:d.crit||'',attack:d.attack||'',stride:d.stride?'STRIDE'.split('').filter(k=>d.stride[k]).join(''):'',notes:d.notes||'',_p:p});}));return rows;}
-// Quote a CSV field when it contains a quote, comma or newline (RFC 4180 style).
-const csvq=v=>/[",\n]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':v;
-function exportCSV(){const r=invRows();const H=['Page','Label','Type','Hostname','IP','VLAN','OS','Owner','Criticality','ATT&CK','STRIDE','Notes'];return[H.join(','),...r.map(x=>[x.page,x.label,x.type,x.host,x.ip,x.vlan,x.os,x.owner,x.crit,x.attack,x.stride,x.notes].map(v=>csvq(String(v))).join(','))].join('\n');}
+let csvq,exportCSV;   // defined in jb_import.js, next to the importer that reads the file back
 // Mermaid flowchart of a page. Each shape is assigned to the smallest container whose box holds
 // its centre, and containers become subgraphs. Shape types map to the closest Mermaid node shapes;
 // dashed connectors become dotted arrows and connectors without an end arrow become plain links.
@@ -3158,7 +3227,7 @@ function openReports(tab='inv'){
   const rows=invRows();const st=rows.filter(r=>r._p.nodes.find(n=>n.id===r.id)?.kind==='shape'&&['process','datastore','external','rect'].includes(r._p.nodes.find(n=>n.id===r.id).type)||r.stride);
   const counts={S:0,T:0,R:0,I:0,D:0,E:0};rows.forEach(r=>r.stride.split('').forEach(c=>counts[c]++));const at=attackMap();
   const tabs=[['inv','Inventory ('+rows.length+')'],['stride','STRIDE'],['attack','ATT&CK ('+at.length+')']];
-  const inv=`<div class="tbl-wrap"><table><thead><tr><th>Label</th><th>Type</th><th>Host</th><th>IP</th><th>VLAN</th><th>Criticality</th><th>Page</th></tr></thead><tbody>${rows.map((r,i)=>`<tr class="click" data-goto="${i}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${esc(r.host)}</td><td class="mono">${esc(r.ip)}</td><td class="mono">${esc(r.vlan)}</td><td>${r.crit?`<span class="pill c-${r.crit}">${r.crit}</span>`:''}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">No assets yet. Add shapes and fill in their Data tab.</td></tr>'}</tbody></table></div>`;
+  const inv=`<div class="tbl-wrap"><table><thead><tr><th>Label</th><th>Type</th><th>Host</th><th>IP</th><th>VLAN</th><th>Criticality</th><th>Page</th></tr></thead><tbody>${rows.map((r,i)=>`<tr class="click" data-goto="${i}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${esc(r.host)}</td><td class="mono">${esc(r.ip)}</td><td class="mono">${esc(r.vlan)}</td><td>${r.crit?`<span class="pill${CRIT[r.crit]?' c-'+r.crit:''}">${esc(r.crit)}</span>`:''}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">No assets yet. Add shapes and fill in their Data tab.</td></tr>'}</tbody></table></div>`;
   const NAMES={S:'Spoofing',T:'Tampering',R:'Repudiation',I:'Information disclosure',D:'Denial of service',E:'Elevation of privilege'};
   const str=`<div class="exgrid">${Object.entries(counts).map(([k,v])=>`<div class="excard"><b class="mono">${k} · ${v}</b><p>${NAMES[k]}</p></div>`).join('')}</div><div class="tbl-wrap"><table><thead><tr><th>Element</th><th>Type</th><th>Flags</th><th>Page</th></tr></thead><tbody>${rows.filter(r=>r.stride).map(r=>`<tr class="click" data-goto="${rows.indexOf(r)}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${r.stride}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">No elements flagged. Select a shape and tick S, T, R, I, D or E in its Data tab.</td></tr>'}</tbody></table></div>`;
   const att=`<div class="tbl-wrap"><table><thead><tr><th>Technique</th><th>Mapped elements</th></tr></thead><tbody>${at.map(([t,els])=>`<tr><td class="mono"><a href="${attackURL(t)}" target="_blank" rel="noopener">${t}</a></td><td>${esc(els.join(', '))}</td></tr>`).join('')||'<tr><td colspan="2" class="muted">No technique IDs yet. Add IDs like T1059.001 in a shape’s or connector’s Data tab.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Links open the technique page on attack.mitre.org.</p>`;
@@ -3176,56 +3245,25 @@ function openTemplates(){
   openDialog('Templates',`<div class="tgrid">${TEMPLATES.map(t=>`<div class="tcard"><div class="thumb">${thumb(t)}</div><div class="meta"><b>${esc(t.name)}</b><p>${esc(t.desc)}</p></div><div class="acts"><button class="btn primary" data-tp="${t.id}" data-mode="new">Add as new page</button><button class="btn" data-tp="${t.id}" data-mode="replace">Replace page</button></div></div>`).join('')}</div>`,'');
   $('.tgrid').addEventListener('click',e=>{const b=e.target.closest('[data-tp]');if(!b)return;const t=TEMPLATES.find(x=>x.id===b.dataset.tp);const p=t.build();closeDialog();
     if(b.dataset.mode==='replace'){p.id=pg().id;p.view=pg().view;doc.pages[doc.active]=p;sel.clear();commit();refreshAll();}else{doc.pages.push(p);commit();switchPage(doc.pages.length-1);}requestAnimationFrame(()=>fit());toast(t.name+' added');});}
-// Name patterns -> library icon, for "import from text": the first pattern that matches a
-// node's name picks its icon (fw / opnsense -> firewall, pve / proxmox -> hypervisor…), so
-// order matters: "core-sw" must be tested before the generic "sw".
-const GUESS=[[/attacker|actor|apt|adversar/,'i_threat_attacker'],[/\bc2\b|beacon/,'i_threat_c2_target'],[/fw|firewall|opnsense|pfsense|palo|forti|asa/,'i_net_firewall'],[/waf/,'i_sec_firewall_globe'],[/core.?sw|l3/,'i_net_coreswitch'],[/sw|switch/,'i_net_switch'],[/rtr|router|gw|gateway/,'i_net_router'],[/\bap\b|wifi|wap|wlan/,'i_net_ap'],
-  [/lb|load.?bal|haproxy|f5/,'i_net_lb'],[/vpn|wireguard|tailscale|ipsec/,'i_net_vpn'],[/dns|pihole|adguard|bind/,'i_net_dns'],[/proxy|nginx|traefik|caddy/,'i_net_proxy'],[/internet|wan|isp/,'i_net_globe'],[/cloud|aws|azure|gcp/,'i_net_cloud'],
-  [/siem|splunk|sentinel|panther|elastic|qradar/,'i_soc_siem'],[/soar|xsoar|tines/,'i_soc_soar'],[/edr|crowdstrike|defender|sentinelone/,'i_sec_edr_shield'],[/ids|ips|zeek|suricata|snort/,'i_sec_ids'],[/cribl|vector|pipeline|logstash|fluent/,'i_soc_pipeline'],
-  [/idp|okta|entra|\bad\b|ldap|sso|keycloak/,'i_ident_idp'],[/vault|pam|cyberark/,'i_ident_vault'],[/db|sql|postgres|mysql|mongo|redis/,'i_data_db'],[/nas|truenas|synology|storage/,'i_data_nas'],[/s3|bucket|blob/,'i_data_bucket'],
-  [/proxmox|esxi|hyper|pve/,'i_compute_hypervisor'],[/docker|podman|compose/,'i_homelab_containers'],[/k8s|kube|cluster/,'i_cloud_cluster'],[/\bpi\b|raspberry|sbc/,'i_homelab_sbc'],[/nuc|mini/,'i_homelab_minipc'],[/home.?assistant|hass|hub/,'i_homelab_smarthub'],
-  [/cam|nvr|frigate/,'i_compute_camera'],[/phone|mobile|iphone|android/,'i_compute_phone'],[/laptop|macbook/,'i_compute_laptop'],[/user|client|employee/,'i_ident_user'],[/pc|desktop|workstation|ws\d/,'i_compute_desktop'],
-  [/web|www|site|app/,'i_cloud_web'],[/api/,'i_cloud_api'],[/ups/,'i_homelab_ups'],[/printer/,'i_compute_printer'],[/iot|sensor|plug/,'i_compute_iot'],[/plex|jellyfin|media/,'i_homelab_media'],[/git/,'i_cloud_git'],[/jump|bastion/,'i_compute_terminal']];
-// Pick the library item for an imported node: an explicit [type] first (glyph name, item name,
-// then any item whose name contains it), then the GUESS patterns, then a generic server.
-function guessItem(name,type){if(type){const t=type.toLowerCase();const it=LIB.find(i=>i.kind==='icon'&&(i.type===t||i.name.toLowerCase()===t))||LIB.find(i=>i.name.toLowerCase().includes(t));if(it)return it;}
-  const n=name.toLowerCase();for(const[re,id]of GUESS)if(re.test(n))return LIB.find(i=>i.id===id);return LIB.find(i=>i.id==='i_compute_server');}
 // Import from text: a dialog with an example topology. Keys typed in the box stay in the box
 // (except Escape), so editor shortcuts do not fire while typing.
 function openFromText(){
-  const ex=`# One link per line:  source -> target : label
-# Optional  name [type] ip  to declare a node first
+  const ex=`# One link per line:  source -> target : label   (chains work too)
+# Optional:  name [type] address   and   zone Name CIDR: member, member
 fw01 [firewall] 192.168.1.1
 internet -> fw01 : WAN
 fw01 -> core-sw : trunk
 core-sw -> pve01 : 10GbE
-core-sw -> nas01
-core-sw -> wifi-ap
-pve01 -> docker01
-docker01 -> splunk : syslog
-attacker -> internet`;
-  openDialog('Import from text',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>. Use <span class="mono">--</span> for an undirected link. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
+core-sw -- nas01
+core-sw -- wifi-ap
+pve01 -> docker01 -> splunk : syslog
+zone Servers 192.168.10.0/24: pve01, nas01, docker01
+zone SOC: splunk`;
+  openDialog('Import from text',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>, or paste a Mermaid flowchart. Use <span class="mono">--</span> for a link without an arrow. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
   $('#ftIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});
   $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;closeDialog();buildFromText(txt,newPg);};}
-// Build shapes and connectors from lines of text:
-//   a -> b : label     arrow from a to b      a <- b    arrow from b to a
-//   a <-> b            arrows at both ends    a -- b    plain link
-//   name [type] ip     declare a node (type and IP / CIDR optional)
-// Names are matched case-insensitively, so each name becomes one shape however often it appears.
-// The new shapes are then arranged with the layered auto layout. j_more.js wraps this function.
-function buildFromText(txt,newPg){
-  if(newPg){doc.pages.push(newPage('Imported topology'));doc.active=doc.pages.length-1;sel.clear();renderPages();}
-  const p=pg();const byName={};const made=[];const c=viewCenter();
-  const node=(name,type,ipv)=>{const key=name.trim().toLowerCase();if(byName[key])return byName[key];const it=guessItem(name,type);const n=makeNode(it,c.x,c.y);n.label=name.trim();if(ipv)n.data={ip:ipv,show:true,host:name.trim()};p.nodes.push(n);byName[key]=n;made.push(n);return n;};
-  for(let raw of txt.split('\n')){const line=raw.replace(/#.*/,'').trim();if(!line)continue;
-    const m=line.match(/^(.+?)\s*(<->|->|--|<-)\s*(.+?)(?:\s*:\s*(.*))?$/);
-    if(m){let[,a,op_,b,l]=m;const pa=a.match(/^(.*?)(?:\s*\[(.+?)\])?(?:\s+(\d+\.\d+\.\d+\.\d+(?:\/\d+)?))?$/),pb=b.match(/^(.*?)(?:\s*\[(.+?)\])?(?:\s+(\d+\.\d+\.\d+\.\d+(?:\/\d+)?))?$/);
-      let A=node(pa[1],pa[2],pa[3]),B=node(pb[1],pb[2],pb[3]);if(op_==='<-')[A,B]=[B,A];const e=makeEdge({id:A.id,port:'auto'},{id:B.id,port:'auto'},{label:l||''});e.style.end=op_==='--'?'none':'arrow';if(op_==='<->')e.style.start='arrow';p.edges.push(e);continue;}
-    const d=line.match(/^(.*?)(?:\s*\[(.+?)\])?(?:\s+(\d+\.\d+\.\d+\.\d+(?:\/\d+)?))?$/);if(d&&d[1])node(d[1],d[2],d[3]);}
-  if(!made.length){toast('Nothing to build. Use lines like  a -> b : label');return;}
-  sel=new Set(made.map(n=>n.id));autoLayout('layered','LR');sel.clear();selChanged();refreshAll();toast(`Built ${made.length} shapes`);}
-
-
+// Text to shapes and icon guessing: defined in jb_import.js.
+let guessItem,buildFromText;
 /*
  * h_ctx.js — the floating selection toolbar and its popovers, format painter, connect in
  * sequence, page legend and presentation mode
@@ -3676,23 +3714,25 @@ function inNet(ip,net){const mask=net.p===0?0:(0xFFFFFFFF<<(32-net.p))>>>0;retur
 // and blocks with no connectors, and high or critical assets without an owner.
 // Each finding carries the page index and the ids involved, so the dialog can select them.
 function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const ipSeen={},hostSeen={};
-  doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);
+  doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);const wired=new Set();for(const e of p.edges){wired.add(e.s.id);wired.add(e.t.id);}
     for(const n of p.nodes){const d=n.data||{};
       if(d.ip&&String(d.ip).trim()){if(looksIPv4(d.ip)){const ip=ipv4(d.ip);if(!ip)add('error',`${nm(n)}: “${d.ip}” is not a valid IPv4 address`,pi,[n.id]);
           else{if(ip.p==null||ip.p===32){(ipSeen[ip.str]=ipSeen[ip.str]||[]).push({pi,id:n.id,name:nm(n)});}
-            const c=center(n);const zs=zones.filter(z=>z!==n&&zoneNet(z)&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h);
+            const c=center(n);const zs=zones.filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h);
             if(zs[0]&&ip.p==null&&!inNet(ip,zoneNet(zs[0])))add('warn',`${nm(n)} (${ip.str}) sits in “${zs[0].label}” but is outside ${zoneNet(zs[0]).cidr}`,pi,[n.id,zs[0].id]);}}}
       if(d.host){const k=d.host.trim().toLowerCase();(hostSeen[k]=hostSeen[k]||[]).push({pi,id:n.id,name:nm(n)});}
       if((d.crit==='high'||d.crit==='critical')&&!d.owner)add('info',`${nm(n)} is ${d.crit} but has no owner`,pi,[n.id]);
       if(d.link&&!doc.pages.some(q=>q.id===d.link))add('warn',`${nm(n)} links to a page that no longer exists`,pi,[n.id]);
-      if(['icon','iso'].includes(n.kind)&&!p.edges.some(e=>e.s.id===n.id||e.t.id===n.id))add('info',`${nm(n)} isn’t connected to anything`,pi,[n.id]);}
+      if(['icon','iso'].includes(n.kind)&&!wired.has(n.id))add('info',`${nm(n)} isn’t connected to anything`,pi,[n.id]);}
     for(const e of p.edges){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);
       if((e.s.id&&!a)||(e.t.id&&!b))add('error','A connector points at a shape that no longer exists',pi,[e.id]);
       else if(!e.s.id||!e.t.id)add('warn',`Connector ${e.label?`“${e.label}” `:''}has a loose end`,pi,[e.id]);
       else for(const z of bounds){const zb=nodeBox(z),ca=center(a),cb=center(b);const ia=inside({...ca,w:0,h:0},zb),ib=inside({...cb,w:0,h:0},zb);
         if(ia!==ib&&!e.data?.proto)add('warn',`Flow ${nm(a)} → ${nm(b)} crosses “${z.label}” with no protocol/port recorded (check authentication and encryption)`,pi,[e.id]);}}});
-  for(const[ip,l]of Object.entries(ipSeen))if(l.length>1)l.forEach(x=>add('error',`Duplicate IP ${ip}: ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
-  for(const[h,l]of Object.entries(hostSeen))if(l.length>1)add('warn',`Hostname “${h}” is used ${l.length} times`,l[0].pi,l.filter(x=>x.pi===l[0].pi).map(x=>x.id));
+  // The same device drawn on an overview page and again on a detail page is not a duplicate.
+  const clash=l=>l.length>1&&(new Set(l.map(x=>x.name.trim().toLowerCase())).size>1||new Set(l.map(x=>x.pi)).size<l.length);
+  for(const[ip,l]of Object.entries(ipSeen))if(clash(l))l.forEach(x=>add('error',`Duplicate IP ${ip}: ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
+  for(const[h,l]of Object.entries(hostSeen))if(clash(l))add('warn',`Hostname “${h}” is used ${l.length} times`,l[0].pi,l.filter(x=>x.pi===l[0].pi).map(x=>x.id));
   const seen=new Set();return out.filter(i=>{const k=i.sev+i.msg+i.pi;if(seen.has(k))return false;seen.add(k);return true;});}
 // Check dialog: counts per severity, then the findings (errors first); clicking a row switches
 // to its page, selects the objects involved and zooms to them.
@@ -3713,19 +3753,12 @@ function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div c
   d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{openDoc(JSON.parse(it.doc));toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
     if(x){LS.set('patchbay.library',JSON.stringify(libDocs().filter(q=>q.id!==x.dataset.del)));openSaved();toast('Copy deleted');}});}
 
-/* ---------- import: files (JSON, draw.io, CSV) ---------- */
+/* ---------- import: files (jb_import.js decides what a file is) ---------- */
 // One hidden file input for File > Open: VisionChart JSON, draw.io / XML, CSV, Mermaid or text.
 const fileAny=document.createElement('input');fileAny.type='file';fileAny.id='fileAny';fileAny.hidden=true;fileAny.accept='.json,.drawio,.xml,.csv,.txt,.mmd,application/json,text/csv,text/xml';document.body.appendChild(fileAny);
 fileAny.addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let t;try{t=await f.text();}catch(_){return toast('Couldn’t read that file');}await importText(t,f.name);});
-// Detect the format of an opened or dropped file and import it: VisionChart JSON (or a copied
-// fragment), draw.io XML, Mermaid (starts with flowchart / graph), CSV (by extension or a comma
-// on the first line), otherwise the "a -> b" text format.
-async function importText(t,name=''){const nm=name.toLowerCase(),s=t.trim();
-  try{if(nm.endsWith('.json')||s.startsWith('{')){const o=JSON.parse(s);if(o.app==='patchbay'){openDoc(o);toast('Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}throw new Error('json');}
-    if(nm.endsWith('.drawio')||nm.endsWith('.xml')||s.startsWith('<')){await importDrawio(s,name.replace(/\.(drawio|xml)$/i,''));return;}
-    if(/^\s*(flowchart|graph)\b/m.test(s)){buildFromMermaid(s,true);return;}
-    if(nm.endsWith('.csv')||/^[^\n]*,[^\n]*\n/.test(s)){importCSV(s,name.replace(/\.csv$/i,''));return;}
-    buildFromText(s,true);}catch(err){toast('Couldn’t import '+(name||'that file')+': '+(err.message==='json'?'not a VisionChart or draw.io file':err.message||err));}}
+// Reads any supported file and hands it to the right importer; defined in jb_import.js.
+let importText,importCSV,parseCSV,openImportCSV,buildFromMermaid;
 /* raw DEFLATE (RFC 1951) decoder, used when the browser has no DecompressionStream('deflate-raw')
    (Safari before 16.4, Chrome before 103). Canonical-Huffman decoding after zlib's puff.c. */
 const INF={lb:[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],le:[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0],
@@ -3771,18 +3804,24 @@ function htmlText(v){if(!v)return'';if(!/[<&]/.test(v))return v;const d=new DOMP
 // draw.io shape names -> VisionChart shape types.
 const DIO_SHAPE={ellipse:'ellipse',doubleEllipse:'ellipse',rhombus:'diamond',triangle:'triangle',hexagon:'hexagon',cylinder:'cylinder',cylinder3:'cylinder',datastore:'cylinder',cloud:'cloud',document:'document',parallelogram:'parallelogram',trapezoid:'trapezoid',process:'predefined',note:'note',card:'card',step:'chevron',callout:'callout',singleArrow:'arrowR',flexArrow:'arrowR',actor:'actor',umlActor:'actor',cube:'cube',cross:'plus',manualInput:'manual',delay:'delay',offPageConnector:'offpage',
   'mxgraph.flowchart.terminator':'terminator','mxgraph.flowchart.decision':'diamond','mxgraph.flowchart.database':'cylinder','mxgraph.flowchart.document':'document','mxgraph.flowchart.process':'rect','mxgraph.flowchart.start_1':'ellipse','mxgraph.basic.star':'star'};
+// Stencil names whose words do not give the device away -> a library icon name.
+const DIO_NET={ec2:'server',virtual_machine:'server',instance2:'server',lambda:'serverless',lambda_function:'serverless',elastic_load_balancing:'load balancer',application_load_balancer:'load balancer',rds:'database',dynamodb:'database',aurora:'database',s3:'bucket',simple_storage_service:'bucket',internet_gateway:'router',vpc:'cloud',route_53:'dns',wlc:'access point',layer_3_switch:'switch',workgroup_switch:'switch'};
 // draw.io arrow names -> VisionChart arrow ends.
 const DIO_ARROW={none:'none',classic:'arrow',classicThin:'arrow',block:'arrow',blockThin:'arrow',open:'open',openThin:'open',diamond:'diamond',diamondThin:'diamond',oval:'circle',dash:'bar',ERmany:'crow',ERmandOne:'one',ERone:'bar',ERzeroToMany:'crow',ERoneToMany:'crow'};
-// draw.io colour -> VisionChart colour ('default' becomes auto, #rgb is expanded).
-const dioCol=(v,dflt)=>!v||v==='default'?dflt:v==='none'?'none':/^#[0-9a-f]{3,8}$/i.test(v)?(v.length===4?'#'+v[1]+v[1]+v[2]+v[2]+v[3]+v[3]:v.slice(0,7).toLowerCase()):dflt;
+// draw.io colour -> VisionChart colour ('default' becomes auto, #rgb is expanded, light-dark(a,b) as
+// written by draw.io 26 and later uses the light colour, rgb() becomes hex).
+const dioCol=(v,dflt)=>{if(v&&/^light-dark\(/i.test(v))v=(v.match(/^light-dark\(\s*((?:rgba?\([^)]*\)|[^,)]+))/i)||[])[1]||'';const c=v&&v.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i);if(c)v='#'+c.slice(1,4).map(x=>Math.min(255,+x).toString(16).padStart(2,'0')).join('');return!v||v==='default'?dflt:v==='none'?'none':/^#[0-9a-f]{3,8}$/i.test(v)?(v.length===4?'#'+v[1]+v[1]+v[2]+v[2]+v[3]+v[3]:v.slice(0,7).toLowerCase()):dflt;};
 // Import a .drawio / .xml file: every <diagram> becomes a page; pages may be plain XML or
 // compressed. The pages are added after the existing ones.
-async function importDrawio(text,name){const xml=new DOMParser().parseFromString(text,'text/xml');if(xml.querySelector('parsererror'))throw new Error('the XML is malformed');
+async function importDrawio(text,name){let xml=new DOMParser().parseFromString(text,'text/xml');if(xml.querySelector('parsererror'))throw new Error('the XML is malformed');
+  // An SVG exported from draw.io with "include a copy of my diagram" carries the file in its content attribute.
+  if(xml.documentElement.nodeName.toLowerCase()==='svg'){const inner=xml.documentElement.getAttribute('content');if(!inner||!/^\s*<mxfile/.test(inner))throw new Error('this SVG has no draw.io diagram inside. Use File › Import image to place it as a picture');xml=new DOMParser().parseFromString(inner,'text/xml');}
   const models=[];const mf=xml.querySelector('mxfile');
   if(mf){for(const d of mf.querySelectorAll('diagram')){let gm=d.querySelector('mxGraphModel');if(!gm){const t=d.textContent.trim();if(t){const x=await inflateRaw(t);gm=new DOMParser().parseFromString(x,'text/xml').querySelector('mxGraphModel');}}if(gm)models.push([d.getAttribute('name')||'Page',gm]);}}
   else{const gm=xml.querySelector('mxGraphModel');if(gm)models.push([name||'Imported',gm]);}
   if(!models.length)throw new Error('no draw.io diagrams found');
-  const pages=models.map(([nm,gm])=>dioPage(nm,gm));pages.forEach(p=>doc.pages.push(p));switchPage(doc.pages.length-pages.length);commit();requestAnimationFrame(()=>fit());
+  // The file is untrusted, so its pages are cleaned like an opened VisionChart file before they are drawn.
+  const pages=models.map(([nm,gm])=>dioPage(nm,gm));for(const p of pages){const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;p.name=uniquePageName(p.name);}pages.forEach(p=>doc.pages.push(p));switchPage(doc.pages.length-pages.length);commit();requestAnimationFrame(()=>fit());
   toast(`Imported ${pages.length} page${pages.length>1?'s':''} from draw.io`);}
 // Convert one mxGraphModel into a page. draw.io layers become layers; vertices become shapes,
 // containers (swimlanes and container cells), images or icons (network, cloud and rack stencils
@@ -3790,10 +3829,13 @@ async function importDrawio(text,name){const xml=new DOMParser().parseFromString
 // connectors with their ports, waypoints and routing. Images are kept only when embedded as data
 // URIs; a linked image becomes a dashed placeholder, so importing never fetches anything.
 // Containers are moved to the back.
-function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.querySelector('root');const cells={},order=[];
+function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.querySelector('root');if(!root)throw new Error('the diagram “'+name+'” is empty');const cells=Object.create(null),order=[];
   for(const el of root.children){let c=el,wrap=null;if(el.tagName!=='mxCell'){wrap=el;c=el.querySelector('mxCell');if(!c)continue;}const id=(wrap||c).getAttribute('id');
     const geo=c.querySelector(':scope > mxGeometry');const g=geo?{x:+geo.getAttribute('x')||0,y:+geo.getAttribute('y')||0,w:+geo.getAttribute('width')||0,h:+geo.getAttribute('height')||0,rel:geo.getAttribute('relative')==='1',el:geo}:null;
     cells[id]={id,value:wrap?(wrap.getAttribute('label')||''):(c.getAttribute('value')||''),style:parseStyle(c.getAttribute('style')),vertex:c.getAttribute('vertex')==='1',edge:c.getAttribute('edge')==='1',parent:c.getAttribute('parent'),source:c.getAttribute('source'),target:c.getAttribute('target'),g,tip:wrap?(wrap.getAttribute('tooltip')||''):''};order.push(id);}
+  // Children by parent: edge labels and the contents of containers are looked up from here.
+  const kidsOf=new Map();for(const id of order){const k=cells[id];if(!kidsOf.has(k.parent))kidsOf.set(k.parent,[]);kidsOf.get(k.parent).push(k);}
+  const holds=c=>(kidsOf.get(c.id)||[]).some(k=>k.vertex&&k.g&&!k.g.rel&&k.g.w>0&&k.g.h>0);
   const layerOfCell={};const isLayer=c=>c&&c.parent==='0'&&!c.vertex&&!c.edge;
   for(const id of order){const c=cells[id];if(isLayer(c)){const L={id:'L'+uid(),name:htmlText(c.value)||(p.layers.length?'Layer '+(p.layers.length+1):'Base'),visible:c.style.visible!=='0',locked:false};p.layers.push(L);layerOfCell[id]=L.id;}}
   if(!p.layers.length)p.layers.push({id:'L1',name:'Base',visible:true,locked:false});p.activeLayer=p.layers[0].id;
@@ -3804,12 +3846,13 @@ function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.queryS
     if((st._group||st.group)&&!label){groups.add(id);continue;}
     const shp=st.shape||st._first||'';let n;const base={id:uid(),x:Math.round(a.x),y:Math.round(a.y),w:Math.round(c.g.w)||80,h:Math.round(c.g.h)||40,rot:+st.rotation||0,label,data:{},layer:topLayer(id)};
     if(c.tip)base.data.notes=htmlText(c.tip);
-    if(st._swimlane||st.swimlane||st.container==='1'||shp==='swimlane'){const nl=base.label.indexOf('\n');const ztag=nl>0?base.label.slice(nl+1).trim():'';if(nl>0)base.label=base.label.slice(0,nl).trim();n=Object.assign(base,{kind:'container',type:st.dashed==='1'?'group':'zone',style:Object.assign(defaultStyle('container'),{color:dioCol(st.strokeColor,'#64748b')==='none'?'#64748b':dioCol(st.strokeColor,'#64748b'),dash:st.dashed==='1'?'8 6':''},ztag?{tag:ztag}:{})});}
+    if(st._swimlane||st.swimlane||st.container==='1'||shp==='swimlane'||/\.group(Center)?$/i.test(shp)||(holds(c)&&!/^(image|table)/.test(shp)&&!st._text)){const nl=base.label.indexOf('\n');const ztag=nl>0?base.label.slice(nl+1).trim():'';if(nl>0)base.label=base.label.slice(0,nl).trim();n=Object.assign(base,{kind:'container',type:st.dashed==='1'?'group':'zone',style:Object.assign(defaultStyle('container'),{color:dioCol(st.strokeColor,'#64748b')==='none'?'#64748b':dioCol(st.strokeColor,'#64748b'),dash:st.dashed==='1'?'8 6':''},ztag?{tag:ztag}:{})});}
     else if(shp==='image'||st.image){const src=st.image||'';if(/^data:image\//.test(src)){n=Object.assign(base,{kind:'image',type:'image',src:src.includes(';base64')?src:src.replace(/^data:(image\/[\w.+-]+),(?!%3C|%3c|<)/,'data:$1;base64,'),style:defaultStyle('image')});}
       else n=Object.assign(base,{kind:'shape',type:'rect',label:label||'image',style:Object.assign(defaultStyle('shape'),{dash:'4 4'})});}
     else{const sname=DIO_SHAPE[shp]||DIO_SHAPE[st._first]||(st._ellipse?'ellipse':st._rhombus?'diamond':st._text||shp==='text'?'text':st._triangle?'triangle':null);
-      const netHint=!sname&&/mxgraph\.(cisco|network|aws|azure|gcp|veeam|citrix|kubernetes|rack|office|mscae)/i.test(shp)?shp.split('.').pop():null;
-      const gi=netHint?guessItem(netHint.replace(/_/g,' ')):null;
+      // Vendor icon sets keep the actual icon in resIcon / prIcon; the shape itself is a generic tile.
+      const sten=st.resIcon||st.prIcon||shp;const netHint=!sname&&/mxgraph\.(cisco|network|aws|azure|gcp|veeam|citrix|kubernetes|rack|office|mscae|ibm|alibaba)/i.test(sten)?sten.split('.').pop():null;
+      const gi=netHint?guessItem(netHint.replace(/_/g,' '),DIO_NET[netHint]):null;
       if(gi&&gi.id!=='i_compute_server'||netHint&&/server/i.test(netHint)){const sz=Math.max(40,Math.min(base.w,base.h,96));n=Object.assign(base,{kind:'icon',type:gi.type,w:sz,h:sz,x:Math.round(a.x+(base.w-sz)/2),y:Math.round(a.y+(base.h-sz)/2),style:Object.assign(defaultStyle('icon'),clone(gi.style))});}
       else{const t=sname||(st.rounded==='1'?'rounded':'rect');n=Object.assign(base,{kind:'shape',type:t,style:Object.assign(defaultStyle('shape'),{
         fill:t==='text'?'none':dioCol(st.fillColor,'auto'),stroke:t==='text'?'none':dioCol(st.strokeColor,'auto'),text:dioCol(st.fontColor,'auto'),fs:+st.fontSize||13,sw:st.strokeWidth?+st.strokeWidth:1.5,dash:st.dashed==='1'?'8 6':'',
@@ -3822,7 +3865,7 @@ function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.queryS
     const s=map[c.source]?{id:map[c.source].id,port:side(st.exitX,st.exitY)}:pt('sourcePoint'),t=map[c.target]?{id:map[c.target].id,port:side(st.entryX,st.entryY)}:pt('targetPoint');
     const pts=g?[...g.el.querySelectorAll(':scope > Array[as="points"] > mxPoint')].map(m=>({x:Math.round(+m.getAttribute('x')+off.x),y:Math.round(+m.getAttribute('y')+off.y)})):[];
     const route=/orthogonal|elbow|entityRelation|isometric/.test(st.edgeStyle||'')?'ortho':st.curved==='1'?'curved':'straight';
-    const kids=order.map(k=>cells[k]).filter(k=>k.parent===id&&k.vertex).map(k=>htmlText(k.value)).filter(Boolean);
+    const kids=(kidsOf.get(id)||[]).filter(k=>k.vertex).map(k=>htmlText(k.value)).filter(Boolean);
     p.edges.push({id:uid(),s,t,route,pts,label:[htmlText(c.value),...kids].filter(Boolean).join('\n'),style:{stroke:dioCol(st.strokeColor,'auto'),sw:st.strokeWidth?+st.strokeWidth:1.75,dash:st.dashed==='1'?(st.dashPattern?st.dashPattern.replace(/\s+/g,' '):'8 6'):'',start:DIO_ARROW[st.startArrow]??'none',end:st.endArrow?(DIO_ARROW[st.endArrow]??'arrow'):'arrow',flow:st.flowAnimation==='1',fs:+st.fontSize||11,text:dioCol(st.fontColor,'auto')},data:{},layer:topLayer(id)});
     const e=p.edges[p.edges.length-1];if(st.endFill==='0'&&e.style.end==='diamond')e.style.end='odiamond';if(st.endFill==='0'&&e.style.end==='arrow')e.style.end='triangle';}
   return p;}
@@ -3855,81 +3898,6 @@ function exportDrawio(){const cs=getComputedStyle(document.documentElement);cons
       x+=`<mxCell id="${xa(e.id)}" value="${xa(lbl)}" style="${xa(st)}" edge="1" parent="${lid(e.layer)}"${e.s.id?` source="${xa(e.s.id)}"`:''}${e.t.id?` target="${xa(e.t.id)}"`:''}><mxGeometry relative="1" as="geometry">${!e.s.id?`<mxPoint x="${e.s.x}" y="${e.s.y}" as="sourcePoint"/>`:''}${!e.t.id?`<mxPoint x="${e.t.x}" y="${e.t.y}" as="targetPoint"/>`:''}${e.pts.length?`<Array as="points">${e.pts.map(q=>`<mxPoint x="${Math.round(q.x)}" y="${Math.round(q.y)}"/>`).join('')}</Array>`:''}</mxGeometry></mxCell>`;}
     return x+`</root></mxGraphModel></diagram>`;});
   return`<mxfile host="VisionChart" type="device">${pages.join('')}</mxfile>`;}
-
-/* CSV inventory import */
-// RFC 4180 CSV parser: quoted fields, doubled quotes and newlines inside quotes.
-function parseCSV(t){const rows=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}else if(c==='"')q=true;else if(c===','){row.push(f);f='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f='';}else f+=c;}if(f||row.length){row.push(f);rows.push(row);}return rows.filter(r=>r.some(x=>x.trim()));}
-// Asset inventory CSV -> new page. Columns are matched by name with common synonyms (Name /
-// Device, Hostname / FQDN, OS / Model…). Rows are grouped into one zone per Zone value (or per
-// VLAN), zones are laid out in rows of three, and "Connects to" (names or hostnames separated by
-// ; or |) becomes plain links. A zone name that contains a CIDR also sets the zone's tag.
-function importCSV(text,name){const rows=parseCSV(text);if(rows.length<2)throw new Error('the CSV needs a header row and at least one data row');const H=rows[0].map(h=>h.trim().toLowerCase());
-  const col=(...ks)=>{for(const k of ks){const i=H.indexOf(k);if(i>=0)return i;}for(const k of ks){const i=H.findIndex(h=>h.includes(k));if(i>=0)return i;}return -1;};
-  const C={label:col('label','name','device','asset'),type:col('type','kind','role','category'),host:col('hostname','host','fqdn'),ip:col('ip','ip address','address'),vlan:col('vlan'),os:col('os','os / model','model','platform'),owner:col('owner','team'),crit:col('criticality','crit','priority'),zone:col('zone','segment','subnet','network','site'),links:col('connects to','connections','links','uplink','peers'),notes:col('notes','description','comment'),attack:col('att&ck','attack','technique')};
-  if(C.label<0&&C.host<0)throw new Error('no Label/Name or Hostname column');
-  const p=newPage(name||'Imported inventory');doc.pages.push(p);doc.active=doc.pages.length-1;sel.clear();
-  const v=(r,k)=>C[k]>=0?(r[C[k]]||'').trim():'';const groups={};const nodes=[];
-  rows.slice(1).forEach(r=>{const label=v(r,'label')||v(r,'host');if(!label)return;const it=guessItem(label+' '+v(r,'type'),v(r,'type'));const n=makeNode(it,0,0);n.layer=p.activeLayer;n.label=label;
-    const cr=v(r,'crit').toLowerCase();n.data={host:v(r,'host'),ip:v(r,'ip'),vlan:v(r,'vlan'),os:v(r,'os'),owner:v(r,'owner'),crit:['low','medium','high','critical'].includes(cr)?cr:'',notes:v(r,'notes'),attack:v(r,'attack'),show:!!(v(r,'host')||v(r,'ip'))};
-    n._links=v(r,'links');const z=v(r,'zone')||(v(r,'vlan')?'VLAN '+v(r,'vlan'):'Unzoned');(groups[z]=groups[z]||[]).push(n);nodes.push(n);});
-  if(!nodes.length)throw new Error('no rows with a name');
-  const zk=Object.keys(groups);let gx=40,gy=40,rowH=0,col_=0;const perRow=Math.min(3,zk.length);
-  zk.forEach((z,zi)=>{const ns=groups[z];const cols=Math.min(4,ns.length),rws=Math.ceil(ns.length/cols);const W=cols*130+40,Hh=rws*130+60;
-    const zn=makeNode(LIB.find(i=>i.id==='z_zone'),0,0);Object.assign(zn,{x:gx,y:gy,w:W,h:Hh,label:z,layer:p.activeLayer});zn.style.color=CB_PAL[zi%CB_PAL.length];const c=cidrOf(z);if(c){zn.style.tag=z.match(/\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}/)[0];zn.data={cidr:zn.style.tag};}
-    p.nodes.unshift(zn);ns.forEach((n,i)=>{n.x=gx+20+(i%cols)*130+33;n.y=gy+50+Math.floor(i/cols)*130;});
-    rowH=Math.max(rowH,Hh);col_++;gx+=W+60;if(col_>=perRow){col_=0;gx=40;gy+=rowH+60;rowH=0;}});
-  const byName={};nodes.forEach(n=>{byName[n.label.toLowerCase()]=n;if(n.data.host)byName[n.data.host.toLowerCase()]=n;});
-  nodes.forEach(n=>{String(n._links||'').split(/[;|]/).map(s=>s.trim().toLowerCase()).filter(Boolean).forEach(k=>{const t=byName[k];if(t&&t!==n&&!p.edges.some(e=>(e.s.id===n.id&&e.t.id===t.id)||(e.s.id===t.id&&e.t.id===n.id))){const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}});delete n._links;p.nodes.push(n);});
-  commit();refreshAll();requestAnimationFrame(()=>fit());toast(`Imported ${nodes.length} assets into ${zk.length} zone${zk.length>1?'s':''}`);}
-function openImportCSV(){openDialog('Import asset inventory (CSV)',`<p class="muted" style="margin:0">One row per asset. Recognised columns: <span class="mono">Name, Type, Hostname, IP, VLAN, OS, Owner, Criticality, Zone, Connects to, Notes</span>. Rows are grouped into zones and “Connects to” (separate names with <span class="mono">;</span>) becomes links. VisionChart’s own inventory export imports as-is.</p>
-  <textarea id="csvIn" class="mono" rows="10" aria-label="CSV text">Name,Type,Hostname,IP,VLAN,Zone,Criticality,Owner,Connects to
-Edge firewall,firewall,fw01,10.0.0.1,,Perimeter 10.0.0.0/24,critical,NetOps,core-sw
-core-sw,switch,core-sw,10.0.10.2,10,Core 10.0.10.0/24,high,NetOps,pve01;nas01
-pve01,hypervisor,pve01,10.0.10.11,10,Core 10.0.10.0/24,high,Lab,
-nas01,nas,nas01,10.0.10.20,10,Core 10.0.10.0/24,high,Lab,
-SIEM,siem,siem01,10.0.20.5,20,Security 10.0.20.0/24,critical,SecOps,pve01</textarea>`,`<button class="btn" id="csvFile">Choose file…</button><button class="btn" data-x>Cancel</button><button class="btn primary" id="csvGo">Import</button>`);
-  $('#csvIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});$('#csvFile').onclick=()=>{closeDialog();fileAny.click();};$('#csvGo').onclick=()=>{const t=$('#csvIn').value;closeDialog();try{importCSV(t,'Imported inventory');}catch(err){toast('Couldn’t import: '+err.message);}};}
-
-/* Mermaid flowchart import */
-// Mermaid flowchart -> shapes and connectors. Supports node shapes ([ ] ( ) (( )) {{ }} [( )] …),
-// the common link operators (--> --- -.-> ==> <--> --o --x) with |labels|, and subgraphs, which
-// become zones around their members after the layered auto layout. Styling lines (classDef,
-// style, click…) are ignored. Nodes written without a shape bracket whose names look like
-// infrastructure become icons (GUESS patterns).
-function buildFromMermaid(txt,newPg){if(newPg){doc.pages.push(newPage('Imported Mermaid'));doc.active=doc.pages.length-1;sel.clear();renderPages();}
-  const p=pg();const nodes={},made=[],subs=[];let cur=null;const c=viewCenter();
-  const shapeFor=o=>({'((':'circle','([':'terminator','[(':'cylinder','{{':'hexagon','{':'diamond','(':'rounded','[/':'parallelogram','[\\':'parallelogram','>':'callout','[':'rect'})[o]||'rect';
-  const node=(id,open,label)=>{let n=nodes[id];if(!n){const lab=(label??id).replace(/^"|"$/g,'').replace(/<br\s*\/?>/g,'\n');const gi=guessItem(lab,null);const iconish=GUESS.some(([re])=>re.test(lab.toLowerCase()));
-      n=iconish&&!open?makeNode(gi,c.x,c.y):makeNode(LIB.find(i=>i.id==='s_rect_basic'),c.x,c.y);if(open&&n.kind==='shape')n.type=shapeFor(open);n.label=lab;nodes[id]=n;made.push(n);p.nodes.push(n);}
-    else if(label!=null){n.label=label.replace(/^"|"$/g,'').replace(/<br\s*\/?>/g,'\n');if(open&&n.kind==='shape')n.type=shapeFor(open);}if(cur)cur.ids.add(n.id);return n;};
-  const NODE=String.raw`([A-Za-z0-9_\-.]+)\s*(?:(\(\(|\(\[|\[\(|\{\{|\[\/|\[\\|\{|\(|\[|>)\s*(.*?)\s*(?:\)\)|\]\)|\)\]|\}\}|\/\]|\\\]|\}|\)|\]))?`;
-  const EDGE=new RegExp('^'+NODE+String.raw`\s*(-->|---|-\.->|-\.-|==>|===|--o|--x|<-->)\s*(?:\|([^|]*)\|\s*)?`+NODE+'\\s*;?$');const NDEF=new RegExp('^'+NODE+'\\s*;?$');
-  for(let raw of txt.split('\n')){let l=raw.replace(/%%.*$/,'').trim();if(!l||/^(flowchart|graph)\b/.test(l)||/^(classDef|class|style|linkStyle|click)\b/.test(l))continue;
-    let m=l.match(/^subgraph\s+([^\[\s]+)(?:\s*\[\s*"?(.*?)"?\s*\])?/);if(m){cur={id:m[1],label:(m[2]||m[1]).replace(/^"|"$/g,''),ids:new Set()};subs.push(cur);continue;}if(l==='end'){cur=null;continue;}
-    m=l.match(EDGE);if(m){const a=node(m[1],m[2],m[3]||null),b=node(m[6],m[7],m[8]||null);const e=makeEdge({id:a.id,port:'auto'},{id:b.id,port:'auto'},{label:m[5]?m[5].replace(/^"|"$/g,''):''});const op_=m[4];
-      e.style.end=/>|o|x/.test(op_.slice(-1))?'arrow':'none';if(op_==='<-->')e.style.start='arrow';if(op_.includes('.'))e.style.dash='4 4';if(op_.startsWith('=='))e.style.sw=3;p.edges.push(e);continue;}
-    m=l.match(NDEF);if(m&&(m[2]||!/^(direction|end|subgraph)\b/.test(l)))node(m[1],m[2],m[3]||null);}
-  if(!made.length){toast('No Mermaid nodes found');return;}
-  sel=new Set(made.map(n=>n.id));autoLayout('layered','LR');
-  subs.forEach((s,i)=>{const ns=made.filter(n=>s.ids.has(n.id));if(!ns.length)return;const b=unionBox(ns.map(labelBox));const z=makeNode(LIB.find(x=>x.id==='z_zone'),0,0);Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:s.label});z.style.color=CB_PAL[i%CB_PAL.length];p.nodes.unshift(z);});
-  sel.clear();commit();refreshAll();requestAnimationFrame(()=>fit());toast(`Built ${made.length} shapes from Mermaid`);}
-// Text import also accepts Mermaid: anything that starts with flowchart / graph goes to
-// buildFromMermaid.
-const _bft0=buildFromText;buildFromText=function(txt,newPg){if(/^\s*(flowchart|graph)\b/m.test(txt))return buildFromMermaid(txt,newPg);return _bft0(txt,newPg);};
-
-/* ---------- find & replace ---------- */
-// Find & replace (replaces f_ui.js's find dialog). Replace works on labels only (shape, table cell
-// and connector labels), literally (the query is escaped, not a regular expression), on this page
-// or all pages, optionally case-sensitive, as one undo step.
-openFind=function(){const d=openDialog('Find & replace',`<div class="fld"><span>Find</span><input id="findD" type="text" placeholder="Hostname, IP, label, ATT&CK ID" aria-label="Find"></div><div class="fld"><span>Replace labels with</span><input id="replD" type="text" placeholder="Leave empty to only find" aria-label="Replace with"></div>
-  <label class="chk"><input type="checkbox" id="replAll"> All pages</label><label class="chk"><input type="checkbox" id="replCase"> Match case</label><p class="muted" style="margin:0" id="findMsg">Find searches labels, hostnames, IPs, VLANs, owners, notes and technique IDs. Replace changes shape, table cell and connector labels.</p>`,
-  `<button class="btn" data-x>Close</button><button class="btn" id="replGo">Replace all</button><button class="btn primary" id="findGo">Find next</button>`,'sm');
-  const i=$('#findD'),r=$('#replD');i.focus();[i,r].forEach(x=>x.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')$('#findGo').click();if(e.key==='Escape')closeDialog();}));
-  $('#findGo').onclick=()=>findNext(i.value);
-  $('#replGo').onclick=()=>{const q=i.value;if(!q)return;const cs=$('#replCase').checked;const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),cs?'g':'gi');let k=0;const pages=$('#replAll').checked?doc.pages:[pg()];
-    const rep=s=>{if(!s)return s;const t=String(s).replace(re,()=>{k++;return r.value;});return t;};
-    for(const p of pages){for(const n of p.nodes){n.label=rep(n.label);if(n.cells)n.cells=n.cells.map(row=>row.map(rep));}for(const e of p.edges)e.label=rep(e.label);}
-    if(k){commit();refreshAll();}$('#findMsg').textContent=k?`Replaced ${k} occurrence${k>1?'s':''}.`:'No matches in labels.';toast(k?`Replaced ${k}`:'No matches');};};
 
 /* ---------- export extensions ---------- */
 // A copy of page p holding only the selection and the connectors between selected shapes, for
@@ -4004,6 +3972,419 @@ stage.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Fil
 // Dropped images become image nodes; any other file goes through importText.
 stage.addEventListener('drop',async e=>{const f=e.dataTransfer.files[0];if(!f)return;e.preventDefault();if(f.type.startsWith('image/'))readImage(f);else await importText(await f.text(),f.name);});
 
+/*
+ * ja_layout.js — automatic layout that keeps zones together
+ *
+ * Used by the importers (jb_import.js) and by Arrange > Auto layout. It works in three steps:
+ *
+ *   1. compoundLayout() treats each zone as a box: the contents of the innermost zones are laid out
+ *      first, then each zone takes part in its parent's layout as a single item of known size.
+ *   2. Within one level, connected items are placed in layers (layerItems) and unconnected items in
+ *      a grid; the resulting blocks are packed next to each other.
+ *   3. Positions within a layer come from an exact least-squares fit (spreadRow), so parents sit
+ *      centred over their children instead of everything being left-aligned.
+ *
+ * All steps are iterative and close to linear, so a few thousand shapes take well under a second.
+ */
+/* ============================== AUTO LAYOUT ============================== */
+// Space between neighbours in a layer, between layers, and around a zone's contents.
+const LAY={sib:36,rank:96,padX:30,padTop:46,padBottom:30,block:70};
+
+// Positions for one row: as close as possible to the wanted centres while keeping the order and the
+// minimum spacing. Substituting q[i] = p[i] - (sum of spacings before i) turns the spacing rule into
+// "q never decreases", which pooling adjacent violators solves exactly in linear time.
+function spreadRow(want,size,gap){
+  const n=want.length,off=new Array(n).fill(0);
+  for(let i=1;i<n;i++)off[i]=off[i-1]+size[i-1]/2+gap+size[i]/2;
+  const blocks=[];
+  for(let i=0;i<n;i++){
+    let b={sum:want[i]-off[i],n:1};
+    while(blocks.length&&blocks[blocks.length-1].sum/blocks[blocks.length-1].n>b.sum/b.n){const a=blocks.pop();b={sum:a.sum+b.sum,n:a.n+b.n};}
+    blocks.push(b);}
+  const out=[];for(const b of blocks)for(let k=0;k<b.n;k++)out.push(b.sum/b.n+off[out.length]);
+  return out;}
+
+// Layered placement of one connected set of items. items: [{id,w,h}], links: [[from,to]].
+// Everything is computed for "top to bottom"; LR swaps the axes. Returns { pos: Map id -> {x,y} of
+// the item's top-left corner, w, h }.
+function layerItems(items,links,dir,rankGap=LAY.rank){
+  const LR=dir==='LR'||dir==='RL';const along=o=>LR?o.w:o.h,across=o=>LR?o.h:o.w;
+  const byId=new Map(items.map(o=>[o.id,o])),out=new Map(items.map(o=>[o.id,[]])),inn=new Map(items.map(o=>[o.id,[]]));
+  // Break cycles: an edge back to an item still on the depth-first stack is turned around.
+  const seenPair=new Set(),adj=new Map(items.map(o=>[o.id,[]]));
+  for(const[a,b]of links){if(a===b||!byId.has(a)||!byId.has(b)||seenPair.has(a+'\n'+b))continue;seenPair.add(a+'\n'+b);adj.get(a).push(b);}
+  const indeg=new Map(items.map(o=>[o.id,0]));for(const l of adj.values())for(const b of l)indeg.set(b,indeg.get(b)+1);
+  const state=new Map();const roots=[...items].sort((a,b)=>(indeg.get(a.id)?1:0)-(indeg.get(b.id)?1:0));
+  for(const r of roots){if(state.get(r.id))continue;const stack=[[r.id,0]];state.set(r.id,1);
+    while(stack.length){const top=stack[stack.length-1],next=adj.get(top[0])[top[1]++];
+      if(next===undefined){state.set(top[0],2);stack.pop();continue;}
+      const s=state.get(next);if(s===1){out.get(next).push(top[0]);inn.get(top[0]).push(next);}else{out.get(top[0]).push(next);inn.get(next).push(top[0]);if(!s){state.set(next,1);stack.push([next,0]);}}}}
+  // Rank = longest path from a source (Kahn's algorithm).
+  const rank=new Map(),left=new Map(items.map(o=>[o.id,inn.get(o.id).length]));let queue=items.filter(o=>!left.get(o.id)).map(o=>o.id);queue.forEach(id=>rank.set(id,0));
+  for(let i=0;i<queue.length;i++){const id=queue[i];for(const b of out.get(id)){rank.set(b,Math.max(rank.get(b)||0,rank.get(id)+1));left.set(b,left.get(b)-1);if(!left.get(b))queue.push(b);}}
+  for(const o of items)if(!rank.has(o.id))rank.set(o.id,0);
+  // Pull sources next to their first child, so a late joiner is not stranded on the first layer.
+  for(const o of items)if(!inn.get(o.id).length&&out.get(o.id).length)rank.set(o.id,Math.max(0,Math.min(...out.get(o.id).map(b=>rank.get(b)))-1));
+  const rows=[];for(const o of items)(rows[rank.get(o.id)]=rows[rank.get(o.id)]||[]).push(o);
+  let layers=rows.filter(Boolean);
+  // Order inside layers: barycentre sweeps down and up.
+  const at=new Map();const index=()=>layers.forEach(L=>L.forEach((o,i)=>at.set(o.id,i)));index();
+  const sweep=(L,nb)=>{const key=new Map(L.map((o,i)=>{const ns=nb.get(o.id);return[o.id,ns.length?ns.reduce((a,id)=>a+at.get(id)/Math.max(1,layers[layerOf_.get(id)].length-1||1),0)/ns.length:i/Math.max(1,L.length-1||1)];}));L.sort((a,b)=>key.get(a.id)-key.get(b.id));L.forEach((o,i)=>at.set(o.id,i));};
+  const layerOf_=new Map();layers.forEach((L,i)=>L.forEach(o=>layerOf_.set(o.id,i)));
+  for(let k=0;k<4;k++){for(let i=1;i<layers.length;i++)sweep(layers[i],inn);for(let i=layers.length-2;i>=0;i--)sweep(layers[i],out);}
+  // A wide layer made only of leaves (24 desks on one switch) is folded into staggered rows, so
+  // cables to the second row pass between the shapes of the first.
+  const limit=Math.max(6,Math.ceil(Math.sqrt(items.length)*1.5));const folded=[];
+  layers.forEach(L=>{if(L.length<=limit||!L.every(o=>!out.get(o.id).length)){folded.push({L,sub:0});return;}
+    const nRows=Math.ceil(L.length/limit);for(let r=0;r<nRows;r++)folded.push({L:L.filter((_,i)=>i%nRows===r),sub:r});});
+  // Coordinates across each layer: start packed, then let neighbours pull (down, up, down).
+  const cx=new Map();folded.forEach(({L})=>{let x=0;L.forEach(o=>{cx.set(o.id,x+across(o)/2);x+=across(o)+LAY.sib;});const m=(x-LAY.sib)/2;L.forEach(o=>cx.set(o.id,cx.get(o.id)-m));});
+  const pull=(F,nb)=>{const want=F.L.map(o=>{const ns=nb.get(o.id);return ns.length?ns.reduce((a,id)=>a+cx.get(id),0)/ns.length:cx.get(o.id);});
+    const fit_=spreadRow(want,F.L.map(across),LAY.sib);const sh=F.sub%2?(across(F.L[0])+LAY.sib)/2:0;F.L.forEach((o,i)=>cx.set(o.id,fit_[i]+sh));};
+  for(let k=0;k<3;k++){for(let i=1;i<folded.length;i++)pull(folded[i],inn);if(k<2)for(let i=folded.length-2;i>=0;i--)pull(folded[i],out);}
+  const pos=new Map();let y=0;folded.forEach(({L,sub},i)=>{const th=Math.max(...L.map(along));L.forEach(o=>pos.set(o.id,{a:y+(th-along(o))/2,c:cx.get(o.id)-across(o)/2}));y+=th+(folded[i+1]&&folded[i+1].sub?LAY.sib+14:rankGap);});
+  const minC=Math.min(...items.map(o=>pos.get(o.id).c)),maxC=Math.max(...items.map(o=>pos.get(o.id).c+across(o)));const depth=y-rankGap;
+  const res=new Map();for(const o of items){const q=pos.get(o.id);const a=dir==='RL'||dir==='BT'?depth-q.a-along(o):q.a;res.set(o.id,LR?{x:a,y:q.c-minC}:{x:q.c-minC,y:a});}
+  return LR?{pos:res,w:depth,h:maxC-minC}:{pos:res,w:maxC-minC,h:depth};}
+
+// One level of the layout: split into connected components, lay each out in layers, put unconnected
+// items in a grid, then pack the blocks into rows of roughly screen-shaped width.
+function layoutLevel(items,links,dir,rankGap){
+  if(!items.length)return{pos:new Map(),w:0,h:0};
+  const parent=new Map(items.map(o=>[o.id,o.id]));const root=id=>{while(parent.get(id)!==id){parent.set(id,parent.get(parent.get(id)));id=parent.get(id);}return id;};
+  for(const[a,b]of links)if(parent.has(a)&&parent.has(b))parent.set(root(a),root(b));
+  const comps=new Map();for(const o of items){const r=root(o.id);if(!comps.has(r))comps.set(r,[]);comps.get(r).push(o);}
+  const blocks=[],single=[];for(const c of comps.values()){if(c.length===1){single.push(c[0]);continue;}const ids=new Set(c.map(o=>o.id));blocks.push(layerItems(c,links.filter(l=>ids.has(l[0])),dir,rankGap));}
+  blocks.sort((a,b)=>b.w*b.h-a.w*a.h);
+  if(single.length){
+    // Grid of the unconnected items: about 1.6 times as wide as it is tall.
+    const cw=Math.max(...single.map(o=>o.w))+LAY.sib,ch=Math.max(...single.map(o=>o.h))+LAY.sib;const cols=Math.max(1,Math.min(single.length,Math.round(Math.sqrt(single.length*1.6*ch/cw))||1));
+    // Every second row is shifted by half a cell: a cable from above to the second row then passes
+    // between two shapes of the first row instead of through one.
+    const rows=Math.ceil(single.length/cols),shift=rows>1&&cols>1?cw/2:0;
+    const pos=new Map();single.forEach((o,i)=>pos.set(o.id,{x:(i%cols)*cw+(cw-LAY.sib-o.w)/2+(Math.floor(i/cols)%2?shift:0),y:Math.floor(i/cols)*ch+(ch-LAY.sib-o.h)/2}));
+    blocks.push({pos,w:Math.min(cols,single.length)*cw-LAY.sib+(shift&&single.length>=cols*2?shift:0),h:Math.ceil(single.length/cols)*ch-LAY.sib});}
+  if(blocks.length===1)return blocks[0];
+  const area=blocks.reduce((a,b)=>a+(b.w+LAY.block)*(b.h+LAY.block),0),maxW=Math.max(Math.max(...blocks.map(b=>b.w)),Math.sqrt(area*1.7));
+  const pos=new Map();let x=0,y=0,rowH=0,W=0;
+  for(const b of blocks){if(x>0&&x+b.w>maxW){x=0;y+=rowH+LAY.block;rowH=0;}for(const[id,q]of b.pos)pos.set(id,{x:q.x+x,y:q.y+y});x+=b.w+LAY.block;W=Math.max(W,x-LAY.block);rowH=Math.max(rowH,b.h);}
+  return{pos,w:W,h:y+rowH};}
+
+// Two shapes that are a redundant pair: names that differ only in a trailing number or letter
+// (core-sw-1 / core-sw-2, fw-a / fw-b) joined by a link without arrows. They are placed side by side
+// instead of one above the other.
+const pairStem=n=>String(n&&n.label||'').split('\n')[0].trim().toLowerCase().replace(/[-_ .]?(\d+|[a-d])$/,'');
+const isPair=(e,a,b)=>a&&b&&a.kind!=='container'&&b.kind!=='container'&&(e.style.start||'none')==='none'&&(e.style.end||'none')==='none'&&pairStem(a).length>1&&pairStem(a)===pairStem(b)&&a.label!==b.label;
+
+// Lay out nodes and zones together. nodes: shapes to place; zones: containers that may be resized
+// around their members; parentOf: Map id -> id of the zone it belongs to (missing = top level).
+// Mutates x / y (and w / h of zones), with the whole result starting at (x0, y0).
+function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40){
+  const zoneIds=new Set(zones.map(z=>z.id)),kids=new Map([[null,[]]]);zones.forEach(z=>kids.set(z.id,[]));
+  const par=id=>{const q=parentOf.get(id);return q&&zoneIds.has(q)&&q!==id?q:null;};
+  for(const o of[...zones,...nodes])kids.get(par(o.id)).push(o);
+  const known=new Set([...zones,...nodes].map(o=>o.id)),byId=new Map([...zones,...nodes].map(o=>[o.id,o]));
+  // The chain from an item up to the top level, used to lift a link to the level where its ends part.
+  const chain=id=>{const c=[id];let q=par(id);while(q&&c.length<60){c.push(q);q=par(q);}return c;};
+  const linksAt=new Map([[null,[]]]);zones.forEach(z=>linksAt.set(z.id,[]));let labelW=0;
+  for(const e of p.edges){if(!e.s.id||!e.t.id||!known.has(e.s.id)||!known.has(e.t.id)||e.s.id===e.t.id)continue;
+    if(isPair(e,byId.get(e.s.id),byId.get(e.t.id)))continue;
+    const A=chain(e.s.id),B=chain(e.t.id),inB=new Map(B.map((id,i)=>[id,i]));let i=0;while(i<A.length&&!inB.has(A[i]))i++;
+    const j=i<A.length?inB.get(A[i]):B.length;if(i===0||j===0)continue;linksAt.get(i<A.length?A[i]:null).push([A[i-1],B[j-1]]);
+    if(e.label)labelW=Math.max(labelW,Math.min(110,measure(String(e.label).split('\n')[0],11,true)));}
+  const rankGap=LAY.rank+(dir==='LR'||dir==='RL'?Math.max(0,labelW-30):0);
+  const box=new Map(nodes.map(n=>{const b=labelBox(n);return[n.id,{id:n.id,w:b.w,h:b.h,dx:n.x-b.x,dy:n.y-b.y}];}));
+  const placed=new Map();
+  const solve=zid=>{for(const o of kids.get(zid))if(zoneIds.has(o.id)&&kids.get(o.id).length)solve(o.id);
+    const items=kids.get(zid).map(o=>box.get(o.id)||{id:o.id,w:o.w,h:o.h,dx:0,dy:0});const r=layoutLevel(items,linksAt.get(zid),dir,rankGap);placed.set(zid,r);
+    if(zid){const z=byId.get(zid);const title=measure(z.label||'',z.style.fs||13,true)+(z.style.tag?z.style.tag.length*6.6+40:0)+40;
+      const w=Math.max(r.w+LAY.padX*2,title,120);box.set(zid,{id:zid,w,h:r.h+LAY.padTop+LAY.padBottom,dx:0,dy:0,inset:(w-r.w)/2});}};
+  solve(null);
+  const put=(zid,ox,oy)=>{const r=placed.get(zid);if(!r)return;for(const o of kids.get(zid)){const q=r.pos.get(o.id),b=box.get(o.id)||{dx:0,dy:0};o.x=Math.round(ox+q.x+b.dx);o.y=Math.round(oy+q.y+b.dy);
+      if(zoneIds.has(o.id)&&placed.has(o.id)){o.w=Math.round(b.w);o.h=Math.round(b.h);put(o.id,o.x+b.inset,o.y+LAY.padTop);}}};
+  put(null,x0,y0);
+  // Waypoints were drawn for the old positions.
+  for(const e of p.edges)if((e.s.id&&known.has(e.s.id))||(e.t.id&&known.has(e.t.id)))e.pts=[];}
+
+// Which zone each shape or zone sits in: the smallest container (racks and swimlanes excluded)
+// around its centre that is larger than itself.
+function zoneParents(items,zones){const m=new Map();const boxes=zones.map(z=>({z,b:nodeBox(z)})).sort((a,b)=>a.b.w*a.b.h-b.b.w*b.b.h);
+  for(const n of items){const c=center(n),area=n.w*n.h;const hit=boxes.find(({z,b})=>z!==n&&(n.kind!=='container'||b.w*b.h>area)&&c.x>=b.x&&c.x<=b.x+b.w&&c.y>=b.y&&c.y<=b.y+b.h);if(hit)m.set(n.id,hit.z.id);}return m;}
+
+// Arrange > Auto layout > layered. With a selection, only the selected shapes move. Without one, the
+// whole page is laid out and zones move with, and are fitted to, their contents. Grid and circle keep
+// the original behaviour in e_app.js.
+const _alJ0=autoLayout;autoLayout=function(kind,dir='LR'){
+  if(kind==='grid'||kind==='circle')return _alJ0.apply(this,arguments);
+  const p=pg(),free=n=>editable(n)&&!n.locked;const picked=selNodes().filter(n=>n.kind!=='container'&&free(n));const whole=picked.length<2;
+  // Rack devices belong to their rack: the rack moves as one item and takes them along.
+  const racks=p.nodes.filter(n=>n.kind==='container'&&n.type==='rack'&&free(n)),inRack=zoneParents(p.nodes.filter(n=>n.kind==='rackdev'),racks);
+  const nodes=whole?p.nodes.filter(n=>free(n)&&n.kind!=='container'&&!inRack.has(n.id)).concat(racks):picked;
+  if(nodes.length<2)return toast('Need at least two shapes');
+  const zones=whole?p.nodes.filter(n=>n.kind==='container'&&free(n)&&!['rack','swimlane','column'].includes(n.type)):[];
+  const from=new Map(racks.map(r=>[r.id,{x:r.x,y:r.y}]));const b=unionBox(nodes.map(nodeBox));
+  compoundLayout(p,nodes,zones,zoneParents([...nodes,...zones],zones),dir,b.x,b.y);
+  for(const n of p.nodes){const r=inRack.get(n.id);if(!r)continue;const now=p.nodes.find(z=>z.id===r),o=from.get(r);n.x+=now.x-o.x;n.y+=now.y-o.y;}
+  commit();requestRender();fit();toast('Layout applied');};
+/*
+ * jb_import.js — importers for text, Mermaid, CSV and draw.io entry points, and the CSV inventory
+ * export that reads back in
+ *
+ * Every importer builds ordinary nodes and connectors, runs them through cleanItems()
+ * (zs_sanitize.js) like an opened file, and places them with compoundLayout() (ja_layout.js), so
+ * the result is a normal editable page: connectors stay attached when shapes move, zones carry their
+ * contents, and one undo removes the whole import.
+ */
+/* ============================== IMPORT ============================== */
+/* ---------- picking an icon from a name ---------- */
+// Infrastructure words -> library icon: [icon id, short words, distinctive text]. Short words must match
+// a whole word of the name (digits at the end are ignored, so "fw01" and "core-sw2" match but "answer"
+// and "feedback" do not); distinctive text may appear anywhere. The first match wins, so specific
+// entries come first.
+const GUESS_WORDS=[
+  ['i_threat_attacker','attacker adversary apt',[]],['i_threat_c2_target','c2 beacon',[]],
+  ['i_net_firewall','fw ngfw asa utm palo pan',['firewall','opnsense','pfsense','fortigate','fortinet','checkpoint']],['i_sec_firewall_globe','waf',[]],
+  ['i_net_coreswitch','coresw l3sw',['core switch','coreswitch','core-switch','core-sw','core_sw','core sw']],['i_net_switch','sw tor leaf spine distsw accesssw',['switch','catalyst','nexus']],
+  ['i_net_router','rtr gw udm',['router','gateway']],['i_net_ap','ap wap wlan wifi',['access point','accesspoint','wireless ap']],['i_net_lb','lb f5 nlb alb elb',['load balancer','loadbalancer','haproxy']],
+  ['i_net_vpn','vpn wg',['wireguard','tailscale','ipsec','openvpn']],['i_net_dns','dns unbound',['pihole','pi-hole','adguard','bind9']],['i_net_proxy','proxy nginx caddy',['traefik']],
+  ['i_net_globe','internet wan isp',[]],['i_net_cloud','aws azure gcp cloud',['cloudflare']],['i_soc_siem','siem wazuh',['splunk','sentinel','elastic siem','qradar','chronicle']],['i_soc_soar','soar tines',['xsoar']],
+  ['i_sec_edr_shield','edr xdr mde',['crowdstrike','sentinelone','defender for']],['i_sec_ids','ids ips nids',['suricata','zeek','snort']],['i_soc_pipeline','cribl',['logstash','fluentd','fluent bit','syslog']],
+  ['i_ident_idp','idp ad dc ldap sso adfs okta entra',['keycloak','authentik','authelia','active directory','domain controller']],['i_ident_vault','pam vault',['cyberark','vaultwarden','bitwarden']],
+  ['i_data_db','db sql rds mysql mariadb mongo redis valkey',['database','postgres','mongodb','elasticsearch']],['i_data_nas','nas san nfs smb',['truenas','synology','qnap','file server','fileserver']],['i_data_bucket','s3 bucket minio',[]],
+  ['i_compute_hypervisor','pve esxi hyperv hypervisor vmhost xcp',['proxmox','vmware','vsphere','hyper-v']],['i_homelab_containers','docker podman',['portainer']],['i_cloud_cluster','k8s kube k3s',['kubernetes','openshift']],
+  ['i_homelab_sbc','rpi',['raspberry']],['i_homelab_minipc','nuc',['mini pc','minipc']],['i_homelab_smarthub','hass haos',['homeassistant','home assistant','home-assistant']],
+  ['i_compute_camera','cam camera nvr cctv',['frigate']],['i_compute_phone','phone mobile iphone android tablet ipad',['smartphone']],['i_compute_laptop','laptop macbook notebook',[]],
+  ['i_ident_user','user users employee visitor',[]],['i_compute_desktop','pc desktop ws',['workstation']],['i_compute_terminal','jump jumphost',['bastion']],['i_homelab_ups','ups',[]],['i_homelab_pdu','pdu',[]],
+  ['i_compute_printer','mfp',['printer']],['i_compute_iot','iot sensor plc rtu',['smart plug','smartplug']],['i_homelab_media','plex media',['jellyfin']],['i_cloud_git','git gitea',['github','gitlab']],
+  ['i_cloud_api','api',[]],['i_cloud_web','web site',['webserver','website']],['i_compute_server','srv server host node vm app',[]]
+].map(([id,words,parts])=>({id,words:new Set(words.split(' ')),parts}));
+// The icon id for a name, or '' when nothing in it looks like infrastructure.
+function guessIcon(name){const n=String(name||'').toLowerCase();const ws=n.split(/[^a-z0-9]+/).filter(Boolean);const all=new Set(ws.concat(ws.map(w=>w.replace(/\d+$/,'')).filter(Boolean)));
+  for(const g of GUESS_WORDS){for(const w of all)if(g.words.has(w))return g.id;if(g.parts.some(x=>n.includes(x)))return g.id;}return'';}
+// Library item for an imported node: an explicit type first (icon name, library name, then the same
+// word list), then the name, then a generic server.
+guessItem=function(name,type){if(type){const t=String(type).toLowerCase().trim();const it=LIB.find(i=>i.kind==='icon'&&(i.type===t||i.name.toLowerCase()===t));if(it)return it;const g=guessIcon(t);if(g)return LIB.find(i=>i.id===g);
+    const near=t.length>2&&LIB.find(i=>i.kind==='icon'&&i.name.toLowerCase().includes(t));if(near)return near;}
+  return LIB.find(i=>i.id===(guessIcon(name)||'i_compute_server'));};
+
+/* ---------- shared helpers ---------- */
+// IPv4 (optionally with a prefix) or IPv6 address as the whole string.
+const isAddr=s=>{s=String(s||'').trim();return!!ipv4(s)||(/^[0-9a-f:.]+(\/\d{1,3})?$/i.test(s)&&(s.match(/:/g)||[]).length>1);};
+const zoneItem=()=>LIB.find(i=>i.id==='z_zone');
+// A page being built by an importer. The page joins the document only in finishImport, so an error
+// half way through an import leaves the document untouched.
+function startImport(name,newPg){return newPg?newPage(uniquePageName(name)):pg();}
+function addZone(p,label,k,cidr){const z=makeNode(zoneItem(),0,0);z.label=label;z.layer=p.activeLayer;z.style.color=CB_PAL[k%CB_PAL.length];if(cidr){z.style.tag=cidr;z.data={cidr};}return z;}
+// Clean the new items, lay them out, add the page and commit once. made: shapes, zones: containers,
+// parentOf: Map id -> zone id.
+function finishImport(p,made,zones,parentOf,dir,msg){
+  const isNew=!doc.pages.includes(p),old=new Set([...made,...zones].map(o=>o.id));
+  if(isNew){p.nodes=[...zones,...made];}else{p.nodes=[...p.nodes.filter(n=>n.kind==='container'&&!old.has(n.id)),...zones,...p.nodes.filter(n=>n.kind!=='container'&&!old.has(n.id)),...made];}
+  const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;
+  const others=isNew?[]:p.nodes.filter(n=>!old.has(n.id));const b=others.length?unionBox(others.map(labelBox)):null;
+  compoundLayout(p,made,zones,parentOf,dir,b?b.x:40,b?b.y+b.h+80:40);
+  if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
+  sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
+
+/* ---------- plain text topology ---------- */
+// One statement per line:
+//   a -> b : label        arrow; also <- , <-> and -- (no arrow); chains work: a -> b -> c
+//   name [type] address   declares a shape (type and IPv4 / IPv6 / CIDR optional)
+//   zone Name CIDR: a, b  puts shapes in a zone (CIDR optional)
+//   # comment             at the start of a line or after a space
+function parseTopology(txt){const nodes=new Map(),links=[],zones=[],skipped=[];
+  const decl=s=>{let t=s.trim(),type='',ip='';let m=t.match(/\s+(\S+)$/);if(m&&isAddr(m[1])){ip=m[1];t=t.slice(0,m.index).trim();}m=t.match(/\s*\[([^\]]+)\]$/);if(m){type=m[1].trim();t=t.slice(0,m.index).trim();}
+    if(!t)return null;const k=t.toLowerCase();let n=nodes.get(k);if(!n){n={name:t,type:'',ip:''};nodes.set(k,n);}if(type)n.type=type;if(ip)n.ip=ip;return k;};
+  for(const raw of txt.split(/\r?\n/)){const line=raw.replace(/(^|\s)#.*$/,'').trim();if(!line)continue;
+    const z=line.match(/^zone\s+(.+?)\s*:\s*(.*)$/i);if(z&&!/->|<-|\s--\s/.test(line)){let name=z[1],cidr='';const c=name.match(/\s*\(?(\d+\.\d+\.\d+\.\d+\/\d+)\)?$/);if(c&&ipv4(c[1])){cidr=c[1];name=name.slice(0,c.index).trim()||cidr;}
+      zones.push({name,cidr,members:z[2].split(/[,;]/).map(decl).filter(Boolean)});continue;}
+    // Split on link operators. "--" between two words counts even without spaces; a single "-" is part
+    // of a name. (No lookbehind here: Safari before 16.4 cannot parse it and would not load the app.)
+    let L=line;for(let k=0;k<2;k++)L=L.replace(/(\w)--(\w)/g,'$1 -- $2');const parts=L.split(/\s*(<->|->|<-|\s--\s)\s*/);
+    if(parts.length>=3){let label='';const last=parts[parts.length-1];
+      // The label follows the first ": " (or a colon after a space); an IPv6 address keeps its colons.
+      const m=last.match(/^(.*?)(?:\s+:\s*|:\s+)(.*)$/);if(m){parts[parts.length-1]=m[1];label=m[2].trim();}
+      const ks=[];for(let i=0;i<parts.length;i+=2)ks.push(decl(parts[i]));
+      for(let i=1;i<parts.length;i+=2){const op_=parts[i].trim(),a=ks[(i-1)/2],b=ks[(i+1)/2];if(!a||!b){skipped.push(line);continue;}
+        links.push(op_==='<-'?{a:b,b:a,end:'arrow',start:'none',label}:{a,b,end:op_==='--'?'none':'arrow',start:op_==='<->'?'arrow':'none',label});}continue;}
+    decl(line);}
+  return{nodes,links,zones,skipped};}
+buildFromText=function(txt,newPg){if(/^\s*(flowchart|graph)\b/m.test(txt))return buildFromMermaid(txt,newPg);
+  const T=parseTopology(txt);if(!T.nodes.size){toast('Nothing to build. Use lines like  a -> b : label');return null;}
+  const p=startImport('Imported topology',newPg),ids=new Map(),made=[],parentOf=new Map();
+  for(const[k,n]of T.nodes){const o=makeNode(guessItem(n.name,n.type),0,0);o.label=n.name;o.layer=p.activeLayer;if(n.ip)o.data={ip:n.ip,show:true};made.push(o);ids.set(k,o.id);}
+  const zones=T.zones.map((z,i)=>{const o=addZone(p,z.name,i,z.cidr);z.members.forEach(k=>parentOf.set(ids.get(k),o.id));return o;});
+  for(const l of T.links){const e=makeEdge({id:ids.get(l.a),port:'auto'},{id:ids.get(l.b),port:'auto'},{label:l.label});e.layer=p.activeLayer;e.style.start=l.start;e.style.end=l.end;p.edges.push(e);}
+  return finishImport(p,made,zones,parentOf,'LR',`Built ${made.length} shape${made.length===1?'':'s'}`+(T.skipped.length?`. ${T.skipped.length} line${T.skipped.length>1?'s':''} could not be read`:''));};
+
+/* ---------- Mermaid flowcharts ---------- */
+// Node brackets, longest first: [open, closers, shape type]. '' = a plain box (or an icon when the
+// diagram is an infrastructure one, see mermaidToPage).
+const MM_BR=[['(((',[')))'],'ellipse'],['([',['])'],'terminator'],['[[',[']]'],'predefined'],['[(',[')]'],'cylinder'],['((',['))'],'circle'],['{{',['}}'],'hexagon'],['[/',['/]','\\]'],'parallelogram'],['[\\',['\\]','/]'],'parallelogram'],['(',[')'],'rounded'],['[',[']'],''],['{',['}'],'diamond'],['>',[']'],'callout']];
+// Names used by the newer  A@{ shape: cyl, label: "x" }  form.
+const MM_SHAPE={rect:'',rounded:'rounded',stadium:'terminator',pill:'terminator',terminal:'terminator',subproc:'predefined',subroutine:'predefined',cyl:'cylinder',cylinder:'cylinder',db:'cylinder',database:'cylinder',circle:'circle',circ:'circle','dbl-circ':'ellipse',diam:'diamond',diamond:'diamond',decision:'diamond',hex:'hexagon',hexagon:'hexagon','lean-r':'parallelogram','lean-l':'parallelogram',doc:'document',document:'document',docs:'multidoc',cloud:'cloud',tri:'triangle',text:'text',delay:'delay','notch-rect':'card',card:'card'};
+// Label text: quotes, Markdown-string backticks, entity codes (#quot; #35;), <br> and Font Awesome
+// prefixes are resolved; other HTML tags are dropped (text only, never parsed as markup).
+function mmText(s){s=String(s??'').trim();if(/^".*"$/s.test(s))s=s.slice(1,-1);if(/^`.*`$/s.test(s))s=s.slice(1,-1).replace(/\*\*|__/g,'');
+  return s.replace(/<br\s*\/?>/gi,'\n').replace(/<\/?[a-z][^>]*>/gi,'').replace(/\bfa[bklrs]?:fa-[\w-]+\s*/g,'').replace(/#(\w+);/g,(m,c)=>/^\d+$/.test(c)?String.fromCodePoint(Math.min(+c,0x10FFFF)):({quot:'"',amp:'&',lt:'<',gt:'>',apos:"'",nbsp:' ',semi:';',colon:':'}[c]??m)).replace(/\\n/g,'\n').trim();}
+// Split the source into statements: newlines and semicolons end one, except inside quotes or
+// brackets (Mermaid allows a label to span lines). Front matter, directives and comments go first.
+function mmStatements(txt){txt=txt.replace(/^\uFEFF/,'').replace(/^\s*---\s*\n[\s\S]*?\n---\s*(\n|$)/,'').replace(/%%\{[\s\S]*?\}%%/g,'').replace(/^\s*```\s*mermaid\s*$|^\s*```\s*$/gm,'');
+  const out=[];let cur='',q=false,depth=0;
+  for(const line of txt.split(/\r?\n/)){if(!q&&/^\s*%%/.test(line))continue;const L=q?line:line.replace(/\s%%(?!\{).*$/,'');
+    for(const c of L){if(c==='"')q=!q;if(!q){if('[({'.includes(c))depth++;else if('])}'.includes(c))depth=Math.max(0,depth-1);if(c===';'&&!depth&&!/#\w+$/.test(cur)){out.push(cur);cur='';continue;}}cur+=c;}
+    if(q){cur+='\n';continue;}out.push(cur);cur='';depth=0;}
+  if(cur)out.push(cur);return out.map(s=>s.trim()).filter(Boolean);}
+// Parse a flowchart into { dir, nodes: Map id -> {label,shape,cls,style}, links, subs, classes,
+// skipped }. A hand-written scanner rather than one regular expression, because chains, "&" lists,
+// inline link text and nested brackets cannot be told apart reliably otherwise.
+function parseMermaid(txt){
+  const R={dir:'LR',nodes:new Map(),links:[],subs:[],classes:{},skipped:[]};const stack=[];
+  const touch=id=>{let n=R.nodes.get(id);if(!n){n={id,label:null,shape:null,cls:[],style:''};R.nodes.set(id,n);}if(stack.length&&!n.sub)n.sub=stack[stack.length-1];return n;};
+  const LINK=/^([<ox])?(?:(-{2,})([->ox])|(={2,})([=>ox])|(-\.+-)([>ox])?|(~{3,}))/u;
+  const OPEN=[[/^([<ox])?--(?![->])\s*/,/(-{2,})([->ox])/,'-'],[/^([<ox])?==(?![=>])\s*/,/(={2,})([=>ox])/,'='],[/^([<ox])?-\.(?![.-])\s*/,/(\.+-)([>ox])?/,'.']];
+  const scan=s=>{let i=0;const ws=()=>{while(i<s.length&&/\s/.test(s[i]))i++;};
+    const node=()=>{ws();const st=i;while(i<s.length){const c=s[i];if(/[\p{L}\p{N}_]/u.test(c)){i++;continue;}
+          if(i>st&&(c==='-'||c==='.'||c==='/')&&/[\p{L}\p{N}_]/u.test(s[i+1]||'')&&!LINK.test(s.slice(i))){i++;continue;}break;}
+        if(i===st)return null;const id=s.slice(st,i);if(['end','subgraph'].includes(id)&&i===s.length)return null;const n=touch(id);
+        if(s.startsWith('@{',i)){const e=s.indexOf('}',i);if(e<0)return null;const body=s.slice(i+2,e);i=e+1;const sh=(body.match(/shape\s*:\s*"?([\w-]+)/)||[])[1],lb=(body.match(/label\s*:\s*("[^"]*"|[^,}]+)/)||[])[1];if(sh&&MM_SHAPE[sh]!==undefined)n.shape=MM_SHAPE[sh];if(lb)n.label=mmText(lb);}
+        else{const at=i;ws();const br=MM_BR.find(b=>s.startsWith(b[0],i));if(!br)i=at;else{let j=i+br[0].length,end=-1,len=0;
+            // A quoted label ends at its closing quote; an unquoted one at the first matching closer.
+            const lead=s.slice(j).match(/^\s*/)[0].length;if(s[j+lead]==='"'){const e=s.indexOf('"',j+lead+1);if(e<0)return null;const rest=s.slice(e+1),t=rest.match(/^\s*/)[0].length;const cl=br[1].find(c=>rest.startsWith(c,t));if(!cl)return null;n.label=mmText(s.slice(j,e+1));n.shape=br[2];i=e+1+t+cl.length;}
+            else{for(const c of br[1]){const e=s.indexOf(c,j);if(e>=0&&(end<0||e<end)){end=e;len=c.length;}}if(end<0)return null;n.label=mmText(s.slice(j,end));n.shape=br[2];i=end+len;}}}
+        const c=s.slice(i).match(/^\s*:::([\w-]+)/);if(c){n.cls.push(c[1]);i+=c[0].length;}return id;};
+    const group=()=>{const ids=[];for(;;){const id=node();if(id==null)return ids.length?ids:null;ids.push(id);ws();if(s[i]==='&'){i++;continue;}return ids;}};
+    const link=()=>{ws();const e=s.slice(i).match(/^[\w-]+@(?=[<ox]?[-=~])/);if(e)i+=e[0].length;const r=s.slice(i);let m=r.match(LINK);
+        // "o" and "x" are link heads only when a dash follows directly and a space came before.
+        const head=(c,end)=>c==='>'||c==='<'?'arrow':c==='o'?'circle':c==='x'?'bar':'none';
+        if(m){i+=m[0].length;const kind=m[2]?'-':m[4]?'=':m[6]?'.':'~';const L={start:head(m[1]),end:head(m[3]||m[5]||m[7]),kind,label:''};ws();if(s[i]==='|'){const j=s.indexOf('|',i+1);if(j<0)return null;L.label=mmText(s.slice(i+1,j));i=j+1;}return L;}
+        for(const[op_,cl,kind]of OPEN){m=r.match(op_);if(!m)continue;const rest=r.slice(m[0].length);let off=0;if(rest[0]==='"'){const q=rest.indexOf('"',1);if(q>0)off=q+1;}const c=rest.slice(off).match(cl);if(!c)continue;
+          i+=m[0].length+off+c.index+c[0].length;return{start:head(m[1]),end:head(c[2]),kind,label:mmText(rest.slice(0,off+c.index))};}
+        return null;};
+    let a=group();if(!a)return false;const links=[];
+    for(;;){ws();if(i>=s.length)break;const l=link();if(!l)return false;const b=group();if(!b)return false;for(const x of a)for(const y of b)links.push(Object.assign({a:x,b:y},l));a=b;}
+    R.links.push(...links);return true;};
+  let seenHead=false;
+  for(const s of mmStatements(txt)){let m;
+    if((m=s.match(/^(?:flowchart|graph)(?:-elk)?\b\s*(TB|TD|BT|RL|LR)?/i))){if(!seenHead&&m[1])R.dir=m[1].toUpperCase()==='TD'?'TB':m[1].toUpperCase();seenHead=true;const rest=s.slice(m[0].length).trim();if(!rest||scan(rest))continue;R.skipped.push(s);continue;}
+    if((m=s.match(/^subgraph\b\s*(.*)$/s))){let id=m[1].trim(),label=id;const t=id.match(/^([^\s\["]+)\s*\[(.*)\]$/s);if(t){id=t[1];label=t[2];}label=mmText(label)||'Zone';const sub={id:mmText(id)||'sub'+R.subs.length,label,parent:stack[stack.length-1]||null};R.subs.push(sub);stack.push(sub);continue;}
+    if(/^end$/i.test(s)){stack.pop();continue;}
+    if(/^direction\s+(TB|TD|BT|RL|LR)$/i.test(s)||/^(linkStyle|click|accTitle|accDescr|title)\b/.test(s))continue;
+    if((m=s.match(/^classDef\s+([\w,-]+)\s+(.+)$/s))){m[1].split(',').forEach(c=>R.classes[c]=m[2]);continue;}
+    if((m=s.match(/^class\s+([\w,\s.-]+?)\s+([\w-]+)$/))){m[1].split(',').forEach(id=>{const n=R.nodes.get(id.trim());if(n)n.cls.push(m[2]);});continue;}
+    if((m=s.match(/^style\s+([\w.-]+)\s+(.+)$/s))){const n=R.nodes.get(m[1]);if(n)n.style=m[2];continue;}
+    if(!scan(s))R.skipped.push(s);}
+  // A subgraph can be used like a node ("A --> dmz"): drop the stand-in node, the link goes to the zone.
+  for(const u of R.subs)if(R.nodes.has(u.id)&&R.nodes.get(u.id).label==null)R.nodes.delete(u.id);
+  return R;}
+// Colours from  fill:#f9f,stroke:#333,color:#fff,stroke-dasharray: 5 5  (plain values only).
+function mmStyle(n,css){for(const kv of String(css||'').split(/[,;]/)){const i=kv.indexOf(':');if(i<0)continue;const k=kv.slice(0,i).trim(),v=kv.slice(i+1).trim();if(k==='stroke-dasharray'){if(dashOf(v))n.style.dash=dashOf(v);continue;}if(!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v))continue;
+    const h=v.length===4?'#'+[...v.slice(1)].map(c=>c+c).join(''):v;if(n.kind==='icon'){if(k==='stroke')n.style.color=n.style.fill=h;}else if(k==='fill')n.style.fill=h;else if(k==='stroke')n.style.stroke=h;else if(k==='color')n.style.text=h;}}
+buildFromMermaid=function(txt,newPg){
+  const kind=(mmStatements(txt)[0]||'').match(/^(sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|journey|mindmap|gitGraph|timeline|quadrantChart|C4\w+|architecture)/);if(kind){toast(`Only Mermaid flowcharts can be imported, not ${kind[1]}`,5000);return null;}
+  const M=parseMermaid(txt);if(!M.nodes.size){toast('No Mermaid nodes found');return null;}
+  // Plain boxes become icons when this is an infrastructure diagram: at least half of them name a
+  // device. In an ordinary flowchart ("Check user", "Send mail") they stay boxes.
+  const plain=[...M.nodes.values()].filter(n=>!n.shape),lab=n=>n.label??n.id;const infra=plain.filter(n=>guessIcon(lab(n).split('\n')[0])).length*2>=plain.length;
+  const p=startImport('Imported Mermaid',newPg),ids=new Map(),made=[],parentOf=new Map();
+  for(const n of M.nodes.values()){let lines=lab(n).split('\n');const ip=!n.shape&&lines.length>1&&isAddr(lines[lines.length-1])?lines.pop().trim():'';const g=!n.shape&&infra?guessIcon(lines[0]):'';
+    const o=makeNode(LIB.find(i=>i.id===(g||'s_rect_basic')),0,0);if(n.shape)o.type=n.shape;o.label=lines.join('\n');o.layer=p.activeLayer;if(ip)o.data={ip,show:true};
+    // Room for the label: boxes grow with their text.
+    if(!g){const w=Math.max(...lines.map(l=>measure(l,13)));const pad=['diamond','hexagon','circle','ellipse','parallelogram'].includes(o.type)?1.7:1.15;o.w=Math.round(clamp(w*pad+26,90,260));o.h=Math.round(Math.max(o.type==='diamond'?80:o.type==='circle'?o.w:o.type==='cylinder'?64:44,wrap(o.label,o.w-14,13).length*17*(pad>1.5?1.6:1)+16));}
+    n.cls.forEach(c=>mmStyle(o,M.classes[c]));if(M.classes.default&&!n.cls.length)mmStyle(o,M.classes.default);mmStyle(o,n.style);made.push(o);ids.set(n.id,o.id);}
+  const zoneOf_=new Map();const zones=M.subs.map((s,i)=>{const c=s.label.match(/^(.*?)\s*[·|(,-]?\s*(\d+\.\d+\.\d+\.\d+\/\d+)\)?\s*$/s);const cidr=c&&ipv4(c[2])?c[2]:'';const z=addZone(p,(cidr?c[1].trim()||cidr:s.label).replace(/\n/g,' '),i,cidr);const v=s.label.match(/\bVLAN\s*(\d{1,4})\b/i);if(v)z.data.vlan=v[1];zoneOf_.set(s,z.id);if(!ids.has(s.id))ids.set(s.id,z.id);return z;});
+  M.subs.forEach(s=>{if(s.parent)parentOf.set(zoneOf_.get(s),zoneOf_.get(s.parent));});for(const n of M.nodes.values())if(n.sub)parentOf.set(ids.get(n.id),zoneOf_.get(n.sub));
+  for(const l of M.links){if(l.kind==='~')continue;const a=ids.get(l.a),b=ids.get(l.b);if(!a||!b||a===b)continue;const e=makeEdge({id:a,port:'auto'},{id:b,port:'auto'},{label:l.label});e.layer=p.activeLayer;e.style.start=l.start;e.style.end=l.end;if(l.kind==='.')e.style.dash='4 4';if(l.kind==='=')e.style.sw=3;p.edges.push(e);}
+  return finishImport(p,made,zones,parentOf,M.dir,`Built ${made.length} shape${made.length===1?'':'s'} from Mermaid`+(M.skipped.length?`. ${M.skipped.length} line${M.skipped.length>1?'s were':' was'} not understood: ${M.skipped[0].slice(0,60)}`:''));};
+
+/* ---------- CSV inventory ---------- */
+// Quote a CSV field when needed (RFC 4180). Text that a spreadsheet would run as a formula (= + - @
+// at the start) gets a leading apostrophe, which the importer takes off again; plain numbers are left
+// alone. Exports carry names from imported files, so this matters when someone opens one in Excel.
+csvq=v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v)&&!/^[+-]?\d+([.,]\d+)?$/.test(v))v="'"+v;return/[",;\n\r\t]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+// The delimiter used most in the first line (outside quotes): comma, semicolon (Excel in many
+// European locales), tab (pasted from a spreadsheet) or pipe.
+function csvDelim(t){const h=(t.split(/\r?\n/).find(l=>l.trim()&&!/^sep=/i.test(l))||'').replace(/"[^"]*"/g,'');const m=t.match(/^sep=(.)\s*$/im);if(m)return m[1];let best=',',n=0;for(const d of[',',';','\t','|']){const k=h.split(d).length-1;if(k>n){n=k;best=d;}}return best;}
+parseCSV=function(t,d){t=String(t).replace(/^\uFEFF/,'');d=d||csvDelim(t);t=t.replace(/^sep=.\r?\n/i,'');const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}else if(c==='"'&&!f.trim()){q=true;f='';}else if(c===d){row.push(f);f='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f='';}else f+=c;}
+  if(f||row.length){row.push(f);rows.push(row);}return rows.filter(r=>r.some(x=>x.trim()));};
+// Column names understood for each field. A header matches when it equals one of these, or contains
+// one of them as whole words ("Mgmt IP" has the word ip; "Description" and "Hostname" do not).
+const CSV_COLS={label:['label','name','device','asset','device name','asset name','title'],type:['type','device type','kind','role','category','class'],host:['hostname','host','fqdn','dns name','computer name','host name'],ip:['ip','ip address','ipv4','ipv4 address','address','management ip','mgmt ip','primary ip','ipv6'],
+  vlan:['vlan','vlan id','vid'],os:['os','operating system','os version','os / model','platform'],model:['model','hardware','product'],owner:['owner','team','responsible','contact'],crit:['criticality','crit','priority','severity','tier'],
+  zone:['zone','segment','site','location','network zone','network','group'],subnet:['subnet','cidr','prefix','network address'],links:['connects to','connected to','connections','links','link','uplink','uplinks','peers','neighbors','neighbours','parent'],
+  mac:['mac','mac address'],gateway:['gateway','default gateway'],notes:['notes','note','description','comment','comments','remarks'],attack:['att&ck','attack','technique','techniques'],page:['page','diagram','sheet']};
+function csvColumns(H){const heads=H.map(h=>h.trim().toLowerCase().replace(/[_\s]+/g,' ')),C={},taken=new Set();
+  for(const pass of[0,1])for(const[k,names]of Object.entries(CSV_COLS)){if(C[k]>=0)continue;let i=-1;
+      if(pass===0)for(const n of names){i=heads.findIndex((h,j)=>!taken.has(j)&&h===n);if(i>=0)break;}
+      else for(const n of names){i=heads.findIndex((h,j)=>!taken.has(j)&&(` ${h.replace(/[^a-z0-9&]+/g,' ')} `).includes(` ${n} `));if(i>=0)break;}
+      if(i>=0){C[k]=i;taken.add(i);}else if(pass)C[k]=-1;}
+  return C;}
+// True when text is probably a CSV inventory: its first line has a delimiter and at least two known
+// column names. Used for files without a .csv extension and for dropped text.
+function looksCSV(s){const first=s.split(/\r?\n/).find(l=>l.trim())||'';const d=csvDelim(first);if(!first.includes(d))return false;const H=parseCSV(first,d)[0]||[];const C=csvColumns(H);return Object.values(C).filter(i=>i>=0).length>=2;}
+importCSV=function(text,name){const rows=parseCSV(text);if(rows.length<2)throw new Error('the CSV needs a header row and at least one data row');const C=csvColumns(rows[0]);if(C.label<0&&C.host<0)throw new Error('no Name or Hostname column. Columns found: '+rows[0].map(h=>h.trim()).filter(Boolean).slice(0,8).join(', '));
+  const v=(r,k)=>C[k]>=0?(r[C[k]]||'').trim().replace(/^'(?=[=+\-@])/,''):'';
+  // One page per value of a Page column (a multi-page VisionChart export), otherwise one page.
+  const byPage=new Map();for(const r of rows.slice(1)){if(!(v(r,'label')||v(r,'host')))continue;const k=v(r,'page');if(!byPage.has(k))byPage.set(k,[]);byPage.get(k).push(r);}
+  if(!byPage.size)throw new Error('no rows with a name');let total=0,nZones=0;const missing=new Set();const done=[];
+  for(const[pn,list]of byPage){const p=newPage(uniquePageName((byPage.size>1&&pn)||name||'Imported inventory'));const zones=new Map(),made=[],parentOf=new Map(),links=[],byName=new Map();
+    for(const r of list){const label=v(r,'label')||v(r,'host');const n=makeNode(guessItem(label+' '+v(r,'host'),v(r,'type')),0,0);n.layer=p.activeLayer;n.label=label;const cr=v(r,'crit').toLowerCase();const d={};
+      for(const k of['host','ip','vlan','os','model','owner','notes','attack','mac','gateway'])if(v(r,k))d[k]=v(r,k);if(['low','medium','high','critical'].includes(cr))d.crit=cr;if(d.host||d.ip)d.show=true;n.data=d;made.push(n);
+      for(const k of[label,d.host,d.ip])if(k&&!byName.has(k.toLowerCase()))byName.set(k.toLowerCase(),n);
+      let zn=v(r,'zone'),cidr=v(r,'subnet');const inName=cidrOf(zn);if(!cidr&&inName){cidr=zn.match(/\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}/)[0];const rest=zn.replace(cidr,'').replace(/[\s·|(),-]+$/,'').trim();if(rest)zn=rest;}if(cidr&&!cidrOf(cidr))cidr='';
+      const key=zn||cidr||(d.vlan?'VLAN '+d.vlan:'');if(key){if(!zones.has(key))zones.set(key,Object.assign(addZone(p,key,zones.size,cidr),{_v:new Set()}));const z=zones.get(key);z._v.add(d.vlan||'');if(cidr&&!z.data.cidr){z.data.cidr=cidr;z.style.tag=cidr;}parentOf.set(n.id,z.id);}
+      if(v(r,'links'))links.push([n,v(r,'links')]);}
+    // A zone whose members all share one VLAN takes that VLAN.
+    for(const z of zones.values()){const s=z._v;delete z._v;if(s.size===1&&/^\d{1,4}$/.test([...s][0]))z.data.vlan=[...s][0];}
+    const pair=new Set();for(const[n,txt]of links){const whole=byName.get(txt.toLowerCase());const names=whole?[txt]:txt.split(/[;|,\n]/);for(const raw of names){const s=raw.trim();if(!s)continue;const m=s.match(/^(.*?)\s*\(([^)]*)\)$/);let t=byName.get(s.toLowerCase()),lab='';if(!t&&m){t=byName.get(m[1].toLowerCase());lab=m[2];}
+        if(!t){missing.add(s);continue;}if(t===n)continue;const k=[n.id,t.id].sort().join();if(pair.has(k))continue;pair.add(k);const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}}
+    total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
+  // Clean and lay out every page first, then add them together so one undo removes the import.
+  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;compoundLayout(p,made,zones,parentOf,'TB');}
+  const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());
+  const miss=[...missing];toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:''),miss.length?7000:2600);
+  return done.map(d=>d[0]);};
+// Inventory CSV of every page: one row per asset with its zone, subnet and links, so the file can be
+// edited in a spreadsheet and imported again. A link is listed once, on its source, by label (by
+// hostname when several shapes share the label); a link label follows in brackets.
+exportCSV=function(){const H=['Page','Label','Type','Hostname','IP','VLAN','Zone','Subnet','OS','Model','MAC','Gateway','Owner','Criticality','ATT&CK','STRIDE','Connects to','Notes'];const out=[H.join(',')];
+  const rows=invRows(),onPage=new Map();for(const r of rows){if(!onPage.has(r._p))onPage.set(r._p,new Map());onPage.get(r._p).set(r.id,r);}
+  for(const[p,set]of onPage){const count=new Map();for(const r of set.values())count.set(r.label.toLowerCase(),(count.get(r.label.toLowerCase())||0)+1);const flat=s=>String(s).replace(/[;|,\n]+/g,' ').trim();
+    const nm=r=>flat(count.get(r.label.toLowerCase())>1&&(r.host||r.ip)||r.label||r.host);const to=new Map();
+    for(const e of p.edges){const a=set.get(e.s.id),b=set.get(e.t.id);if(!a||!b||a===b)continue;if(!to.has(a.id))to.set(a.id,[]);const l=flat(e.label||'').replace(/[()]/g,' ').trim();to.get(a.id).push(nm(b)+(l?` (${l})`:''));}
+    for(const r of set.values()){const n=nodeById(r.id,p),d=n.data||{},z=zoneOf(n,p),zn=zoneNet(z);
+      out.push([p.name,r.label,r.type,r.host,r.ip,r.vlan,z?z.label:'',zn?zn.cidr:'',r.os,d.model||'',d.mac||'',d.gateway||'',r.owner,r.crit,r.attack,r.stride,(to.get(r.id)||[]).join('; '),r.notes].map(csvq).join(','));}}
+  return out.join('\n');};
+openImportCSV=function(){openDialog('Import asset inventory (CSV)',`<p class="muted" style="margin:0">One row per asset, separated by commas, semicolons or tabs (paste straight from a spreadsheet). Columns it knows: <span class="mono">Name, Type, Hostname, IP, VLAN, Zone, Subnet, OS, Model, MAC, Gateway, Owner, Criticality, Connects to, Notes</span>. Rows are grouped into zones, and “Connects to” (names, hostnames or IPs separated by <span class="mono">;</span>) becomes links. VisionChart’s own inventory export imports as it is.</p>
+  <textarea id="csvIn" class="mono" rows="10" aria-label="CSV text">Name,Type,Hostname,IP,VLAN,Zone,Subnet,Criticality,Owner,Connects to
+Edge firewall,firewall,fw01,10.0.0.1,,Perimeter,10.0.0.0/24,critical,NetOps,core-sw (trunk)
+core-sw,switch,core-sw,10.0.10.2,10,Core,10.0.10.0/24,high,NetOps,pve01; nas01
+pve01,hypervisor,pve01,10.0.10.11,10,Core,10.0.10.0/24,high,Lab,
+nas01,nas,nas01,10.0.10.20,10,Core,10.0.10.0/24,high,Lab,
+SIEM,siem,siem01,10.0.20.5,20,Security,10.0.20.0/24,critical,SecOps,core-sw</textarea>`,`<button class="btn" id="csvFile">Choose file…</button><button class="btn" data-x>Cancel</button><button class="btn primary" id="csvGo">Import</button>`);
+  $('#csvIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});$('#csvFile').onclick=()=>{closeDialog();fileAny.click();};$('#csvGo').onclick=()=>{const t=$('#csvIn').value;closeDialog();try{importCSV(t,'Imported inventory');}catch(err){toast('Couldn’t import: '+err.message,6000);}};};
+
+/* ---------- files of any kind ---------- */
+// JSON formats other than VisionChart's own: { test(object), run(object, file name) }. Later modules
+// add to this list.
+const JSON_IMPORTERS=[];
+// Work out what an opened, dropped or pasted file is and import it. Formats that cannot be read get a
+// message saying what to do instead.
+importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'').replace(/^\uFEFF/,'').trim();const say=m=>toast(`Couldn’t import ${name||'that file'}: ${m}`,7000);
+  try{
+    if(!s)return say('it is empty');
+    if(s.startsWith('PK\u0003\u0004')||/\.(vsdx|vsd|xlsx|docx)$/.test(nm))return say(/\.vsd/.test(nm)?'Visio files can’t be read directly. Open it in draw.io (diagrams.net), save it as .drawio and import that':/\.xlsx$/.test(nm)?'save the sheet as CSV first':'that type of file is not supported');
+    if(s.slice(0,4000).includes('\u0000'))return say('it is not a text file');
+    if(nm.endsWith('.json')||s.startsWith('{')||s.startsWith('[')){let o;try{o=JSON.parse(s);}catch(e){if(nm.endsWith('.json')||s.startsWith('{'))return say('the JSON is damaged or incomplete');}
+      if(o){if(o.app==='patchbay'){openDoc(o);toast('Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}
+        const j=JSON_IMPORTERS.find(x=>x.test(o));if(j)return j.run(o,name);return say('it is JSON, but not a diagram VisionChart knows');}}
+    if(nm.endsWith('.drawio')||nm.endsWith('.xml')||s.startsWith('<')){await importDrawio(s,name.replace(/\.(drawio|xml|svg)$/i,''));return;}
+    if(/^\s*(flowchart|graph)\b/m.test(s)&&!/\.(csv|tsv)$/.test(nm)||/\.(mmd|mermaid)$/.test(nm)){buildFromMermaid(s,true);return;}
+    if(/\.(csv|tsv)$/.test(nm)||looksCSV(s)){importCSV(s,name.replace(/\.(csv|tsv|txt)$/i,''));return;}
+    buildFromText(s,true);
+  }catch(err){say(err.message||err);}};
+fileAny.accept='.json,.drawio,.xml,.svg,.csv,.tsv,.txt,.mmd,.mermaid,.md,.yaml,.yml,application/json,text/csv,text/xml,text/plain';
 /*
  * k_themes.js — theme engine and the first set of themes
  *
@@ -4305,9 +4686,9 @@ function zoneNet(z){if(!z||z.kind!=='container')return null;const src=(z.data&&z
 // A zone's VLAN id: data.vlan, else "VLAN n" in its tag or label.
 function zoneVlan(z){if(!z)return'';if(z.data?.vlan)return String(z.data.vlan);const m=String(z.style.tag||'').match(/VLAN\s*(\d+)/i)||String(z.label||'').match(/VLAN\s*(\d+)/i);return m?m[1]:'';}
 // The smallest zone (any container except racks) that contains a shape's centre.
-function zoneOf(n,p){const c=center(n);return p.nodes.filter(z=>z!==n&&z.kind==='container'&&z.type!=='rack'&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
+function zoneOf(n,p){const c=center(n);return containersOf(p).filter(z=>z!==n&&z.type!=='rack'&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
 // The smallest zone with a subnet that contains a shape's centre.
-function netZoneOf(n,p){const c=center(n);return p.nodes.filter(z=>z!==n&&z.kind==='container'&&zoneNet(z)&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
+function netZoneOf(n,p){const c=center(n);return containersOf(p).filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
 // Shapes that count as network assets: not containers, tables, charts, drawing-only shapes, or
 // images without an IP.
 const isAsset=n=>n.kind!=='container'&&n.kind!=='table'&&n.kind!=='chart'&&!(n.kind==='shape'&&NON_ASSET_TYPES.has(n.type))&&!(n.kind==='image'&&!n.data?.ip);
@@ -4342,7 +4723,10 @@ function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,
       if(d.nat&&!ipv4(d.nat))add('warn',`${nm(n)}: public/NAT address “${d.nat}” is not a valid IPv4 address`,pi,[n.id]);
       if(d.dns)String(d.dns).split(/[\s,;]+/).filter(Boolean).forEach(x=>{if(!ipv4(x))add('warn',`${nm(n)}: DNS server “${x}” is not a valid IPv4 address`,pi,[n.id]);});}});
   for(const l of Object.values(macs))if(l.length>1)l.forEach(x=>add('error',`Duplicate MAC on ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
-  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){const a=nets[i],b=nets[j];const p=Math.min(a.zn.p,b.zn.p);if(((a.zn.network&maskOf(p))>>>0)===((b.zn.network&maskOf(p))>>>0)&&a.z.id!==b.z.id)add('warn',`Zones “${a.z.label}” (${a.zn.cidr}) and “${b.z.label}” (${b.zn.cidr}) overlap`,a.pi,[a.z.id]);}
+  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){const a=nets[i],b=nets[j];const p=Math.min(a.zn.p,b.zn.p);
+    // A subnet drawn inside the zone of its own supernet is the normal way to show a site or VPC.
+    if(a.pi===b.pi&&a.zn.p!==b.zn.p){const[big,small]=a.zn.p<b.zn.p?[a.z,b.z]:[b.z,a.z];if(inside(nodeBox(small),nodeBox(big)))continue;}
+    if(((a.zn.network&maskOf(p))>>>0)===((b.zn.network&maskOf(p))>>>0)&&a.z.id!==b.z.id)add('warn',`Zones “${a.z.label}” (${a.zn.cidr}) and “${b.z.label}” (${b.zn.cidr}) overlap`,a.pi,[a.z.id]);}
   return out;}
 // Check diagram now includes the network checks; findings with the same severity, message and
 // page are reported once.
@@ -4607,6 +4991,7 @@ function setHlVlan(v){hlVlan=v?String(v):'';requestRender();renderLegend();updat
 
 /* ---- rendering hooks ---- */
 const _rnd0=render;render=function(){_vpal=null;return _rnd0.apply(this,arguments);};
+const _rndS0=renderSome;renderSome=function(){_vpal=null;return _rndS0.apply(this,arguments);};
 // Connector rendering with VLAN information: interface names become the end labels (unless a
 // physical port is drawn), the VLAN text joins the protocol label, and with "colour lines by
 // VLAN" an access link takes its VLAN's colour, a trunk is drawn thicker and a mismatch turns red
@@ -5235,6 +5620,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&hlTag&&hlTag.g!=='v
 
 /* ---- rendering ---- */
 const _rndT0=render;render=function(){_hidMemo=null;return _rndT0.apply(this,arguments);};
+const _rndTS0=renderSome;renderSome=function(){_hidMemo=null;return _rndTS0.apply(this,arguments);};
 // Tag chips drawn in a row above a shape's top-right corner: up to three, then "+n"; long names are
 // truncated.
 function chipsSVG(item,p,w){let x=w,out='';const chips=[];for(const g of TG()){if(!g.chips)continue;for(const id of itemTagIds(item,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)chips.push({txt:g.kind==='vlan'?(t.name?`${t.id} ${t.name}`:`VLAN ${t.id}`):t.name,c:tagColor(g,t)});}}
@@ -5400,7 +5786,9 @@ $('#propBody').addEventListener('click',e=>{const h=e.target.closest('.sec>h4.fo
 /* ---- toolbar search finds tag names too; inventory gets a Tags column ---- */
 // Toolbar search also finds items by tag name.
 const _fmT0=findMatches;findMatches=function(q){const out=_fmT0(q);const ql=String(q||'').trim().toLowerCase();if(!ql)return out;const p=pg();const seen=new Set(out.map(x=>x.id));
-  for(const it of[...p.nodes,...p.edges]){if(seen.has(it.id))continue;for(const g of TG()){if(itemTagIds(it,g,p).some(id=>{const t=tagOf(g,id);return t&&(tagText(g,t).toLowerCase().includes(ql));})){out.push(it);seen.add(it.id);break;}}}return out;};
+  // Which tags match the text first: usually none, and then no item has to be looked at.
+  const hit=TG().map(g=>[g,new Set(g.tags.filter(t=>tagText(g,t).toLowerCase().includes(ql)).map(t=>String(t.id)))]).filter(x=>x[1].size);if(!hit.length)return out;
+  for(const it of[...p.nodes,...p.edges]){if(seen.has(it.id))continue;for(const[g,ids]of hit){if(itemTagIds(it,g,p).some(id=>ids.has(String(id)))){out.push(it);seen.add(it.id);break;}}}return out;};
 // Inventory rows gain a Tags column (non-VLAN groups).
 const _irT0=invRows;invRows=function(){const rows=_irT0();const by=new Map();doc.pages.forEach(p=>p.nodes.forEach(n=>by.set(n.id,{n,p})));
   rows.forEach(r=>{const x=by.get(r.id);if(!x)return;r.tags=TG().filter(g=>g.kind!=='vlan').flatMap(g=>itemTagIds(x.n,g,x.p).map(id=>tagOf(g,id)?.name).filter(Boolean)).join('; ');});return rows;};
@@ -5755,9 +6143,18 @@ const _rpth0=roundedPath;roundedPath=function(pts,r){const q=[];for(const p of p
 // Icon types that route rather than switch. A link to one of these without a chosen interface is
 // treated as routed instead of being flagged as a VLAN mismatch.
 const ROUTERISH=new Set(['firewall','ngfw','router','sdwan','hub','vpn','igw','natgw','vpngw','natinst','homerouter','lb','waf']);
+// Icon types that switch traffic for many VLANs. The VLAN recorded on one of these is its management
+// VLAN, so without a chosen interface the link takes the other end's VLAN and is not a mismatch.
+const SWITCHISH=new Set(['switch','coreswitch','ap','mesh','hypervisor','containers']);
+const isSwitchish=n=>!!n&&((n.kind==='icon'&&SWITCHISH.has(n.type))||['switch','ap'].includes(n.data&&n.data.role));
 // Links marked "routed / logical" (data.routed) carry no VLAN unless one is set explicitly.
 const _eNet0=edgeNet;edgeNet=function(e,p=pg()){if(e.data&&e.data.routed&&!e.data.vlan){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);return{sI:ifById(a,e.data?.sif),tI:ifById(b,e.data?.tif),a,b,vlans:null,trunk:false,mismatch:null,explicit:false,text:'routed'};}
-  const r=_eNet0(e,p);if(r.mismatch&&!r.trunk&&((r.a&&r.a.kind==='icon'&&ROUTERISH.has(r.a.type)&&!r.sI)||(r.b&&r.b.kind==='icon'&&ROUTERISH.has(r.b.type)&&!r.tI))){r.mismatch=null;r.vlans=null;r.text='routed';}return r;};
+  const r=_eNet0(e,p);if(r.mismatch&&!r.trunk&&((r.a&&r.a.kind==='icon'&&ROUTERISH.has(r.a.type)&&!r.sI)||(r.b&&r.b.kind==='icon'&&ROUTERISH.has(r.b.type)&&!r.tI))){r.mismatch=null;r.vlans=null;r.text='routed';}
+  if(r.mismatch&&!r.trunk&&!r.sI&&!r.tI&&(isSwitchish(r.a)||isSwitchish(r.b))){const both=isSwitchish(r.a)&&isSwitchish(r.b);const host=isSwitchish(r.a)?r.b:r.a;const v=both?'':[...parseVlans(netOf(host,p).vlan||'')][0]||'';r.mismatch=null;r.vlans=v?new Set([v]):null;r.text=v?`VLAN ${v}`:'';}
+  // Two hosts in different subnets with no interface or port chosen: an application flow that crosses a
+  // router somewhere, not a cable between two access ports.
+  if(r.mismatch&&!r.trunk&&!r.sI&&!r.tI&&r.a&&r.b&&!/^p\d/.test(e.s.port||'')&&!/^p\d/.test(e.t.port||'')){const za=netZoneOf(r.a,p),zb=netZoneOf(r.b,p);if(za&&zb&&za!==zb){r.mismatch=null;r.vlans=null;r.text='routed';}}
+  return r;};
 // Connector Data tab: a "Routed / logical link" checkbox above the VLAN field.
 const _eis0=edgeIfSection;edgeIfSection=function(e){const h=_eis0(e);return h.replace('</div>\n    <div class="fld"><span>VLANs on this link</span>',`</div><label class="chk"><input type="checkbox" data-eroute ${e.data?.routed?'checked':''}> Routed / logical link (carries no VLAN)</label>\n    <div class="fld"><span>VLANs on this link</span>`);};
 $('#propBody').addEventListener('change',ev=>{const el=ev.target;if(el.dataset.eroute==null)return;const e=selEdges()[0];if(!e)return;e.data=e.data||{};if(el.checked)e.data.routed=true;else delete e.data.routed;commit();requestRender();renderProps();});
