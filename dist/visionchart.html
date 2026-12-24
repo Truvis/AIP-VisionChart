@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oPFyA3MxUsUS+EJkg2Rd2UZFjJIkkQIAVFIxdsXVhkE='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dfx/T6XTrnch0yrCJoizeuLRCxthbobFL2f8nrdqn3k='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -543,6 +543,9 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #hint{display:none}
 }
 
+/* the canvas shows that it has the focus only to people who use the keyboard */
+#svg:focus{outline:none}.kbd #svg:focus{outline:3px solid var(--accent);outline-offset:-3px}
+
 /* a large page on the move (whileMoving in e_app.js) */
 #svg.moving #gNodes text,#svg.moving #gEdges text{stroke:none!important}#svg.far #gNodes text,#svg.far #gEdges text{visibility:hidden}
 
@@ -612,7 +615,8 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
       overview map.
     -->
     <section id="stage" role="main" aria-label="Diagram"><h2 class="sr-only">Diagram</h2>
-      <svg id="svg" xmlns="http://www.w3.org/2000/svg">
+      <p class="sr-only" id="say" role="status"></p>
+      <svg id="svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application" aria-label="Diagram canvas">
         <defs id="defs"></defs>
         <rect id="bgRect" x="0" y="0" width="100%" height="100%" style="fill:var(--canvas)"/>
         <rect id="gridRect" x="0" y="0" width="100%" height="100%" fill="url(#gridPat)"/>
@@ -1983,7 +1987,10 @@ let saveT=0;
 function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;saveLocal();},500);}
 // Leaving or hiding the page inside that half second must not lose the change: save at once.
 const flushSave=()=>{if(!saveT)return;clearTimeout(saveT);saveT=0;saveLocal();};
-window.addEventListener('pagehide',flushSave);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
+window.addEventListener('pagehide',flushSave);
+// Work that could not be stored anywhere would be gone without a word: let the browser ask first.
+let nowhere=()=>saveWarned;window.addEventListener('beforeunload',e=>{flushSave();if(nowhere()){e.preventDefault();e.returnValue='';}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
 /* Autosave. localStorage holds a few MB; a document past that (a traced photo, a big picture) goes to IndexedDB and
    localStorage keeps only a pointer, so it still comes back after a reload. If neither can take it, the status bar says so
    and a toast says it once, instead of the old quiet "storage unavailable". */
@@ -1999,20 +2006,23 @@ let docInIdb=false,saveWarned=false,saveSeq=0,restoring=false;
 // Autosave. Try localStorage first (synchronous, survives most clean-ups); if that fails because
 // of the quota, store the document in IndexedDB and leave a small pointer in localStorage so the
 // next start knows where to look. If both fail, say so once in a toast.
+// ownDoc: what this tab found at the start or stored last, to recognise what another tab has stored.
+let ownDoc=LS.get('patchbay.doc');
 function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const when=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const seq=++saveSeq;
   // Fits in localStorage: done, and drop any older copy left in IndexedDB.
-  if(LS.set('patchbay.doc',s)){$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;if(docInIdb){docInIdb=false;DOCDB.clear().catch(()=>{});}return;}
+  if(LS.set('patchbay.doc',s)){ownDoc=s;$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;if(docInIdb){docInIdb=false;DOCDB.clear().catch(()=>{});}return;}
   $('#stSave').textContent='Saving…';
   // Too big: write to IndexedDB, then replace the localStorage copy with a pointer
   // { app, idb:1, ts, bytes }.
   DOCDB.put(s).then(()=>{if(seq!==saveSeq)return;docInIdb=true;try{localStorage.removeItem('patchbay.doc');}catch(_){}
-      LS.set('patchbay.doc',JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length}));$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
+      ownDoc=JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length});LS.set('patchbay.doc',ownDoc);$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
     .catch(()=>{if(seq!==saveSeq)return;$('#stSave').textContent='Not saved: too big for this browser’s storage';
       if(!saveWarned){saveWarned=true;toast('This diagram is too big to keep in this browser. Use File › Export & download… to keep it as a file.',9000);}});}
 // Two tabs of the same browser share one autosave, so the last one to save wins. When another tab
 // saves, say so once and offer to load its version; the user can also keep working here and save again.
+// Safari also reports what this very page stored just before it was reloaded, so what counts is what is stored now.
 let otherTabTold=false;
-window.addEventListener('storage',e=>{if(e.key!=='patchbay.doc'||!e.newValue||otherTabTold||restoring)return;otherTabTold=true;
+window.addEventListener('storage',e=>{if(e.key!=='patchbay.doc'||!e.newValue||otherTabTold||restoring||LS.get('patchbay.doc')===ownDoc)return;otherTabTold=true;
   whenFree(()=>confirmBox('This diagram was changed in another tab','Both tabs save to the same place, so the last change wins. Load the other tab’s version here, or cancel to keep this one. This version stays in Undo.','Load the other version',()=>{otherTabTold=false;const load=s=>{try{const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.pages&&d.pages.length)openDoc(d,true);}catch(_){toast('The other version could not be read');}};let p=null;try{p=JSON.parse(LS.get('patchbay.doc')||'null');}catch(_){}if(p&&p.idb)DOCDB.get().then(load).catch(()=>toast('The other version could not be read'));else load(LS.get('patchbay.doc'));}));});
 // Drop selected ids that no longer exist (after undo, delete, page switch).
 function cleanSel(){for(const id of [...sel])if(!nodeById(id)&&!edgeById(id))sel.delete(id);}
@@ -2715,7 +2725,7 @@ function renderLibrary(){
     if(rec.length)h+=sec('recent','Recently used','var(--ink-3)',rec);
     if(my.length)h+=sec('my','My shapes','var(--accent)',my.map(m=>({id:m.id,kind:'fragment',frag:m.frag,name:m.name})));
     for(const c of catOrder)h+=sec(c,CAT[c].n,CAT[c].c,LIB.filter(i=>i.cat===c));}
-  $('#libList').innerHTML=h;}
+  $('#libList').innerHTML=h;roveTiles();}
 $('#libSearch').addEventListener('input',renderLibrary);
 // Category header: toggle open / closed and remember it; opening a category that was never
 // rendered re-renders the list to fill its tiles.
@@ -4705,7 +4715,7 @@ const THEMES=[
    .mbtn,.tab,.pane-head .ttl,.ptab{text-transform:uppercase;letter-spacing:.08em}.btn.primary{box-shadow:0 0 14px rgba(252,238,10,.45)}#tools,#ctxbar{box-shadow:0 0 0 1px #00f0ff,0 0 18px rgba(0,240,255,.25)}`},
  {id:'synthwave',name:'Synthwave',dark:true,bg:'#170a2b',panel:'#221040',canvas:'#1d0d38',ink:'#fbe9ff',accent:'#ff3cac',sel:'#2de2e6',guide:'#f9c80e',dstroke:'#2de2e6',dedge:'#ff3cac',dfill:'#24104a',
   o:{grid:'rgba(255,60,172,.10)','grid-major':'rgba(45,226,230,.22)'},stage:'linear-gradient(180deg,#170a2b 0%,#26104a 52%,#4a145e 82%,#a1305e 108%,#ff7a3c 130%)',
-  x:`.brand{color:#ff3cac;text-shadow:0 0 8px rgba(255,60,172,.8),0 0 22px rgba(45,226,230,.35)}#topbar{box-shadow:0 1px 0 #ff3cac,0 8px 22px rgba(255,60,172,.22)}#pagebar{box-shadow:0 -1px 0 #2de2e6}
+  x:`.brand{color:#ff62bd;text-shadow:0 0 8px rgba(255,60,172,.8),0 0 22px rgba(45,226,230,.35)}#topbar{box-shadow:0 1px 0 #ff3cac,0 8px 22px rgba(255,60,172,.22)}#pagebar{box-shadow:0 -1px 0 #2de2e6}
    .btn.primary{background:linear-gradient(90deg,#ff3cac,#784ba0 60%,#2b86c5);border-color:transparent;color:#fff}.ptab.active,.tab[aria-selected="true"]{text-shadow:0 0 8px rgba(255,60,172,.7)}`},
  {id:'bridge',name:'Bridge console',dark:true,bg:'#000000',panel:'#000000',canvas:'#04050a',ink:'#f5e6c8',accent:'#ff9c00',sel:'#9999ff',guide:'#cc6699',dstroke:'#ff9c00',dedge:'#9999ff',dfill:'#0b0b14',font:'cond',o:{line:'#3b2f45','line-2':'#5a4866'},
   x:`#topbar{border-bottom:10px solid #ff9c00;border-bottom-left-radius:44px;padding-bottom:8px}#pagebar{border-top:10px solid #cc99cc;border-top-left-radius:44px}
@@ -4715,7 +4725,7 @@ const THEMES=[
    .btn,.chip,.pchip,.seg,.zoomrow,#tools,#ctxbar{border-radius:999px!important}.btn.primary{background:#ff9c00;color:#000;border-color:#ff9c00}.brand{color:#ff9c00}`},
  {id:'phosphor',name:'Phosphor terminal',dark:true,bg:'#010803',panel:'#021006',canvas:'#020c05',ink:'#43ff7a',accent:'#43ff7a',dstroke:'#43ff7a',dedge:'#2fbf5c',dfill:'#031a0b',font:'mono',o:{'ink-2':'#33cc61','ink-3':'#29a34f'},
   x:`body{text-shadow:0 0 3px rgba(67,255,122,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}`},
- {id:'amber',name:'Amber terminal',dark:true,bg:'#0b0700',panel:'#130c00',canvas:'#0e0900',ink:'#ffb000',accent:'#ffb000',dstroke:'#ffb000',dedge:'#cc8d00',dfill:'#1a1100',font:'mono',o:{'ink-2':'#d99600','ink-3':'#b37b00'},
+ {id:'amber',name:'Amber terminal',dark:true,bg:'#0b0700',panel:'#130c00',canvas:'#0e0900',ink:'#ffb000',accent:'#ffb000',dstroke:'#ffb000',dedge:'#cc8d00',dfill:'#1a1100',font:'mono',o:{'ink-2':'#d99600','ink-3':'#c28500'},
   x:`body{text-shadow:0 0 3px rgba(255,176,0,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}`},
  {id:'redteam',name:'Red team',dark:true,bg:'#120809',panel:'#1c0e10',canvas:'#160a0c',ink:'#f4e4e4',accent:'#ff4545',dedge:'#ff7a7a'},
  {id:'blueteam',name:'Blue team',dark:true,bg:'#06111d',panel:'#0b1a2c',canvas:'#081524',ink:'#e3f0ff',accent:'#3aa0ff'},
@@ -7475,7 +7485,7 @@ const MENU_KEYCMD={'Undo':'undo','Redo':'redo','Cut':'cut','Copy':'copy','Paste'
 const _smK0=showMenu;showMenu=function(items,...r){items=items.map(it=>{if(!it||typeof it!=='object'||!it.l)return it;const id=MENU_KEYCMD[it.l];if(!id||!KCMD[id])return it;const k=keysOf(id)[0];return Object.assign({},it,{k:k?esc(keyLabel(k)):''});});return _smK0.call(this,items,...r);};
 (function(){const hp=MENUS[6]&&MENUS[6][1];if(!hp)return;MENUS[6][1]=()=>{const a=hp();const i=a.findIndex(x=>x&&x.l==='Shortcuts & gestures');a.splice(i>=0?i+1:a.length,0,{l:'Customise shortcuts…',a:()=>openKeymap()});return a;};})();
 /* help dialog lists the live keys */
-openHelp=function(){const rows=KCMDS.filter(c=>keysOf(c.id).length).map(c=>[c.l,keysOf(c.id).map(keyLabel).join(' / ')]);rows.push(['Nudge','Arrows (⇧ = grid step)'],['Cancel / clear','Esc'],['Pan','Space-drag'],['Constrain move / free rotate','⇧ while dragging']);
+openHelp=function(){const rows=KCMDS.filter(c=>keysOf(c.id).length).map(c=>[c.l,keysOf(c.id).map(keyLabel).join(' / ')]);rows.push(['Next / previous shape (canvas focused)','Tab / ⇧Tab'],['Connect without a mouse',`${keyLabel(keysOf('tool.connect')[0]||'')}, Tab, Enter`],['Leave the canvas','Esc, Tab'],['Nudge','Arrows (⇧ = grid step)'],['Cancel / clear','Esc'],['Pan','Space-drag'],['Constrain move / free rotate','⇧ while dragging']);
   const Tg=[['Pinch','Zoom'],['One-finger drag on empty canvas','Pan'],['Tap library shape','Add at centre'],['Hold and drag library shape','Drop where you want'],['Long-press','Context menu'],['Double-tap','Edit label, or quick-insert on empty canvas'],['Drag blue arrow','Connect to another shape'],['Tap blue arrow','Clone shape in that direction, connected']];
   const d=openDialog('Shortcuts & gestures',`<div><div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><h4 style="margin:0;font-family:var(--f-cond);flex:1">Keyboard</h4><button class="btn" id="kmOpen">Customise…</button></div><div class="kbd-grid">${rows.map(([a,b])=>`<div><span>${esc(a)}</span><kbd>${esc(b)}</kbd></div>`).join('')}</div></div><div><h4 style="margin:0 0 8px;font-family:var(--f-cond)">Touch</h4><div class="kbd-grid">${Tg.map(([a,b])=>`<div><span>${a}</span><span class="muted">${b}</span></div>`).join('')}</div></div>`,'');
   d.querySelector('#kmOpen').onclick=()=>openKeymap();};
@@ -7627,6 +7637,57 @@ function a11yFix(root){if(!root||root.nodeType!==1||root instanceof SVGElement)r
 // Apply a11yFix to everything added to the page later (inspector re-renders, dialogs, popovers).
 new MutationObserver(ms=>{const roots=new Set();for(const m of ms)for(const n of m.addedNodes)if(n.nodeType===1&&!(n instanceof SVGElement))roots.add(n);roots.forEach(a11yFix);}).observe(document.body,{childList:true,subtree:true});
 a11yFix(document.body);
+/*
+ * Working without a mouse. The canvas is one Tab stop. While it has the focus, Tab and Shift+Tab go through zones,
+ * shapes and connectors in reading order and say what is selected (#say, for screen readers). Everything that works
+ * on a selection then works as usual: arrows move, Enter edits the label, Delete removes. Escape and then Tab leaves
+ * the canvas, so nobody is caught in it. To connect: select a shape, press the connector key (C), Tab to the other
+ * shape, Enter.
+ * In the library each category is one Tab stop; the arrow keys, Home and End move between its shapes.
+ */
+let kbFrom=null,kbLeave=false;
+const say=t=>{const e=$('#say');e.textContent='';clearTimeout(say.t);say.t=setTimeout(()=>{e.textContent=t;},50);};
+const kbName=n=>String(n.label||'').split('\n')[0].trim()||kindName(n)||'shape';
+
+// Zones and shapes from top to bottom and left to right, then the connectors.
+function kbStops(p=pg()){const row=n=>Math.round(n.y/60);
+  return[...p.nodes.filter(n=>visible(n,p)).sort((a,b)=>row(a)-row(b)||a.x-b.x),...p.edges.filter(e=>visible(e,p))];}
+
+function kbDescribe(o,i,all){const p=pg(),place=`. ${i+1} of ${all}`;
+  if(!p.nodes.includes(o)){const end=x=>x.id&&nodeById(x.id)?kbName(nodeById(x.id)):'a loose end';return`Connector from ${end(o.s)} to ${end(o.t)}${o.label?', '+o.label:''}${place}`;}
+  const links=p.edges.filter(e=>e.s.id===o.id||e.t.id===o.id).length,d=o.data||{};
+  return[kbName(o),o.label?kindName(o):'',d.ip||d.cidr||'',d.vlan?'VLAN '+d.vlan:'',o.kind==='container'?'':links===1?'1 connection':links+' connections',o.locked?'locked':''].filter(Boolean).join(', ')+place;}
+
+svg.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!op){kbLeave=true;say('Selection cleared. Tab leaves the diagram.');return;}
+  if(e.key!=='Tab'){if(!['Shift','Control','Alt','Meta'].includes(e.key))kbLeave=false;return;}
+  if(e.altKey||e.ctrlKey||e.metaKey||ui.editing||presenting||op)return;
+  if(kbLeave){kbLeave=false;return;}
+  const L=kbStops(),at=sel.size===1?L.findIndex(o=>sel.has(o.id)):-1,to=e.shiftKey?(at<0?-1:at-1):at+1;
+  if(to<0||to>=L.length)return;   // past the end: the browser goes on to the next control
+  e.preventDefault();const o=L[to];selectOnly([o.id]);
+  // Bring it into view when it is outside.
+  const mid=pg().nodes.includes(o)?null:pointAt(edgeGeom(o).pts,.5),b=mid?{x:mid.x,y:mid.y,w:0,h:0}:nodeBox(o),r=canvasRect(),a=toScreen(b.x,b.y),z=toScreen(b.x+b.w,b.y+b.h);
+  if(a.x<r.left+10||a.y<r.top+10||z.x>r.left+r.width-10||z.y>r.top+r.height-10)centerOn(b);
+  say(kbDescribe(o,to,L.length));});
+svg.addEventListener('focus',()=>{kbLeave=false;const n=pg().nodes.length;if(!sel.size&&document.documentElement.classList.contains('kbd'))say(n?`Diagram with ${n} shape${n===1?'':'s'}. Tab goes through them, Escape and then Tab leaves.`:'The diagram is empty.');});
+// The outline of the focused canvas is for people who use Tab, not for every click.
+window.addEventListener('keydown',e=>{if(e.key==='Tab')document.documentElement.classList.add('kbd');},true);
+window.addEventListener('pointerdown',()=>document.documentElement.classList.remove('kbd'),true);
+
+// Connecting: the connector tool remembers the selected shape, Enter on another one draws the connector.
+{const _set=setTool;setTool=function(t,...r){const one=selNodes();kbFrom=t==='connect'&&one.length===1&&document.activeElement===svg?one[0].id:null;const v=_set.call(this,t,...r);if(kbFrom)say(`Connect ${kbName(one[0])}: Tab to the other shape, then Enter.`);return v;};
+const _enter=KCMD.editLabel.a;KCMD.editLabel.a=function(...x){const a=tool==='connect'&&kbFrom&&nodeById(kbFrom),b=selNodes()[0];if(!a)return _enter.apply(this,x);
+  if(!b||b.id===a.id){say('Tab to the other shape first.');return;}
+  const e=makeEdge({id:a.id,port:'auto'},{id:b.id,port:'auto'});pg().edges.push(e);commit();requestRender();setTool('select');selectOnly([e.id]);say(`Connected ${kbName(a)} to ${kbName(b)}.`);};}
+
+// One tile of each category can be reached with Tab: the first, then the one used last.
+function roveTiles(){for(const c of $$('#libList .tiles'))c.querySelectorAll('.tile').forEach((t,i)=>{t.tabIndex=i?-1:0;});}
+$('#libList').addEventListener('keydown',e=>{const t=e.target.closest('.tile');if(!t||e.altKey||e.ctrlKey||e.metaKey||!/^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(e.key))return;
+  e.preventDefault();e.stopPropagation();const L=[...t.parentElement.querySelectorAll('.tile')],i=L.indexOf(t),last=L.length-1,cols=L.filter(x=>x.offsetTop===L[0].offsetTop).length||1;
+  const to=L[clamp({ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-cols<0?i:i-cols,ArrowDown:i+cols>last?last:i+cols,Home:0,End:last}[e.key],0,last)];
+  L.forEach(x=>{x.tabIndex=x===to?0:-1;});to.focus();});
+roveTiles();
 /*
  * zl_legend.js — legend visibility and placement: floating over the canvas or docked as a column
  * on the left or right (see the description just below)

@@ -146,7 +146,7 @@ func (r *rig) create(title string) Meta {
 
 func (r *rig) save(m Meta, title string, auto bool, note string) Meta {
 	r.t.Helper()
-	return parse[Meta](r.t, r.want(200, "PUT", "/api/diagrams/"+m.ID, map[string]any{"doc": doc(title, 3), "auto": auto, "note": note}, "If-Match", fmt.Sprint(m.Rev)))
+	return parse[Meta](r.t, r.want(200, "PUT", "/api/diagrams/"+m.ID, map[string]any{"doc": doc(title, 3), "auto": auto, "own": true, "note": note}, "If-Match", fmt.Sprint(m.Rev)))
 }
 
 func TestEverythingNeedsSignIn(t *testing.T) {
@@ -292,6 +292,24 @@ func TestAutosavesMergeAndArePruned(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(r.srv.cfg.data, "diagrams", m.ID, "v", "*"))
 	if len(files) != 7 {
 		t.Fatalf("%d files for 7 versions", len(files))
+	}
+}
+
+// Anna's work is autosaved, Ben opens the diagram and changes it. His autosaves become one version, hers stays.
+func TestAutosaveKeepsTheWorkOfOthers(t *testing.T) {
+	r := newRig(t, nil)
+	r.signIn()
+	m := r.save(r.create("Lab"), "Anna", true, "")
+	for i := range 3 {
+		r.clock = r.clock.Add(5 * time.Second)
+		m = parse[Meta](t, r.want(200, "PUT", "/api/diagrams/"+m.ID, map[string]any{"doc": doc("Ben", 1), "auto": true, "own": i > 0}, "If-Match", fmt.Sprint(m.Rev)))
+	}
+	v := parse[Meta](t, r.want(200, "GET", "/api/diagrams/"+m.ID+"/versions", nil)).Versions
+	if len(v) != 3 || v[1].Rev != 2 || v[2].Rev != 5 {
+		t.Fatalf("versions: %+v", v)
+	}
+	if old := r.want(200, "GET", "/api/diagrams/"+m.ID+"/versions/2", nil); parse[map[string]any](t, old)["title"] != "Anna" {
+		t.Fatal("version 2 is not Anna's")
 	}
 }
 

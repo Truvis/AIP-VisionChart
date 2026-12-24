@@ -381,6 +381,9 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #hint{display:none}
 }
 
+/* the canvas shows that it has the focus only to people who use the keyboard */
+#svg:focus{outline:none}.kbd #svg:focus{outline:3px solid var(--accent);outline-offset:-3px}
+
 /* a large page on the move (whileMoving in e_app.js) */
 #svg.moving #gNodes text,#svg.moving #gEdges text{stroke:none!important}#svg.far #gNodes text,#svg.far #gEdges text{visibility:hidden}
 

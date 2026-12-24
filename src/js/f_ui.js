@@ -192,7 +192,7 @@ function renderLibrary(){
     if(rec.length)h+=sec('recent','Recently used','var(--ink-3)',rec);
     if(my.length)h+=sec('my','My shapes','var(--accent)',my.map(m=>({id:m.id,kind:'fragment',frag:m.frag,name:m.name})));
     for(const c of catOrder)h+=sec(c,CAT[c].n,CAT[c].c,LIB.filter(i=>i.cat===c));}
-  $('#libList').innerHTML=h;}
+  $('#libList').innerHTML=h;roveTiles();}
 $('#libSearch').addEventListener('input',renderLibrary);
 // Category header: toggle open / closed and remember it; opening a category that was never
 // rendered re-renders the list to fill its tiles.

@@ -84,5 +84,5 @@ matching set of Chromium, Firefox and WebKit. On 24 December 2026 these passed 2
 ¹ With the tab icon removed: these two modified builds crash on any SVG tab icon. Mozilla's original 78 and 84 do
 not, and pass with the unchanged file.
 
-The full test suite also runs in current Firefox and WebKit on every push (job `browsers` in
+The full test suite also runs in current Firefox and WebKit for every change (job `browsers` in
 `.github/workflows/verify.yml`).

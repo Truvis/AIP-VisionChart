@@ -1,4 +1,4 @@
-# Runs on every push and pull request.
+# Runs on every pull request and every push to main.
 #
 # job "app" proves that
 #   1. dist/visionchart.html is exactly what build.py makes from src/
@@ -13,8 +13,10 @@
 # Playwright's browser, base images); the offline file never does.
 name: verify
 
+# A branch is checked once, by its pull request; main after each merge.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -54,7 +56,7 @@ jobs:
       # it needs.
       - name: Install Chromium
         working-directory: tools
-        run: npx playwright install --with-deps chromium
+        run: ./install-browser.sh chromium
 
       - name: Static check
         run: node tools/check-static.js
@@ -89,7 +91,7 @@ jobs:
 
       - name: Install check dependencies
         working-directory: tools
-        run: npm ci --ignore-scripts --no-audit --no-fund && npx playwright install --with-deps ${{ matrix.browser }}
+        run: npm ci --ignore-scripts --no-audit --no-fund && ./install-browser.sh ${{ matrix.browser }}
 
       - name: Compatibility scenario
         run: node tools/compat.js ${{ matrix.browser }}
@@ -124,7 +126,7 @@ jobs:
 
       - name: Install check dependencies
         working-directory: tools
-        run: npm ci --ignore-scripts --no-audit --no-fund && npx playwright install --with-deps chromium
+        run: npm ci --ignore-scripts --no-audit --no-fund && ./install-browser.sh chromium
 
       - name: Static check of the server page
         run: |

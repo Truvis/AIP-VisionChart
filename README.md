@@ -148,7 +148,7 @@ box, an OT network, an audit, or a homelab owner who would rather not upload the
 VisionChart is built around four decisions that follow from that.
 
 **1. No network, enforced rather than promised.** The offline file's Content Security Policy forbids
-every fetch, so not even a bug can send data anywhere. Two checks run in CI on every push: one
+every fetch, so not even a bug can send data anywhere. Two checks run in CI for every change: one
 parses the built file and fails on any network-capable code, the other drives 60 features in
 Chromium and fails on a single request. See [Offline and privacy](#offline-and-privacy) and
 [Checks and tests](#checks-and-tests). The Docker image is a separate build for people who want their
@@ -255,7 +255,7 @@ flowchart LR
     STORE[("localStorage<br/>IndexedDB")]
   end
   USER["files you pick<br/>import / export"]
-  subgraph CI["CI on every push"]
+  subgraph CI["CI for every change"]
     C1["build.py --check"]
     C2["check-static.js"]
     C3["check-offline.js"]
@@ -360,6 +360,10 @@ with fonts embedded), JSON, draw.io, CSV, Mermaid, Markdown, homelab YAML and pr
 redaction. The report builder writes PDF, Word (.docx), RTF, Excel (.xlsx), HTML, CSV, Markdown and JSON
 without any library.
 
+**Without a mouse.** A diagram can be made and edited with the keyboard alone. On the canvas, Tab goes from shape to shape and a
+screen reader hears what each one is; C, Tab, Enter connects two of them; Escape and Tab leaves. An automated audit
+(axe-core, WCAG 2.1 A and AA) of 29 views (main window, menus, dialogs) finds no violations in light and dark, and texts have enough contrast in all 50 themes.
+
 **Look and feel.** 50 themes plus a theme maker that checks contrast, customisable keyboard
 shortcuts (68 commands), touch support (pinch, long-press menus), and a layout that adapts from
 phones to wide screens.
@@ -438,14 +442,14 @@ share one global scope, and later files extend earlier ones by wrapping their fu
 
 ## Checks and tests
 
-`.github/workflows/verify.yml` runs all of this on every push and pull request. Everything is in `tools/`
+`.github/workflows/verify.yml` runs all of this for every pull request and after every merge. Everything is in `tools/`
 and `server/`; nothing in `tools/` ships in the app.
 
 | What | Command (in `tools/`) | Proves |
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 82 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 86 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 24 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -533,6 +537,7 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `z_icons.js` | imported icon sets |
 | `zz_subtabs.js` | nested pages, breadcrumb, second tab row |
 | `zk_keys.js` | customisable shortcuts |
+| `zm_keyboard.js` | working without a mouse: Tab through shapes, connect, screen reader messages |
 | `zm_menus.js` | wide menus, blank workspace, dialog focus, accessible names |
 | `zl_legend.js` | legend show / hide and docking |
 | `zr_reports.js` | report builder and its writers |
@@ -555,7 +560,7 @@ structure carries a comment.
 
 These are measured, not estimated: the version before each limit does not start, and original builds from the limit
 up to today pass the same scenario. An older browser shows a message instead of an empty page. Current Chromium,
-Firefox and WebKit (the engine of Safari) run the full test suite on every push. Details, mobile browsers and how to
+Firefox and WebKit (the engine of Safari) run the full test suite for every change. Details, mobile browsers and how to
 repeat it: [docs/BROWSERS.md](docs/BROWSERS.md).
 
 ## Verification for this release
@@ -565,7 +570,7 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 82 of 82 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 86 of 86 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
   open, draw, export and check without an error.
@@ -575,6 +580,11 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   with a read-only file system, no capabilities and 256 MB of memory. In that memory, eight 25 MB diagrams can be
   saved at once (peak about 170 MB), and 6,000 half-open sign-ins leave it at 16 MB. The backup was restored into a
   new Compose volume with the documented command.
+- **Upgrades.** 33 or more pages made with each of the three earlier versions, among them all templates, open unchanged in
+  this one, from the browser's storage and from a file, and open again in the old version after editing.
+- **Several people.** Six browsers changed one diagram at the same time, with 26 conflicts: every confirmed change is
+  in the history or was replaced by the same person's next one.
+- **Long sessions.** 3,000 edits on a 300-shape page leave memory and speed where they were.
 - **Power cuts.** The disk was copied after each of ten confirmed changes, as a power cut would leave it; nothing
   was lost. The same test on a build without the directory sync loses work in eight of ten cases.
 - **Reverse proxies.** The two-browser test passes over HTTPS behind nginx and Caddy with the setups from
@@ -587,7 +597,7 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   poppler: every cell matches, including Polish, Greek, Cyrillic, Japanese and Arabic text, emoji, `=1+1`, `00123`
   and a row taller than a page. Microsoft Office itself was not used.
 
-Not tested: Safari on a real Mac or iPhone, and more than two people editing one diagram at the same time.
+Not tested: Safari on a real Mac or iPhone, and work with a screen reader by someone who relies on one.
 
 ## Licence
 
