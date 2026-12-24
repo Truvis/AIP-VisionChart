@@ -56,6 +56,10 @@ const step = async (name, f) => { const t = Date.now(); await f(); console.log(`
   await step('delete goes to the trash and comes back', async () => {
     const r = await b.page.evaluate(async () => { const l = (await srvApi('GET', '/diagrams')).data, id = l.find(x => /copy/.test(x.title)).id; await srvApi('DELETE', '/diagrams/' + id); const gone = (await srvApi('GET', '/diagrams')).data.length; await srvApi('POST', '/trash/' + id + '/restore'); return [l.length, gone, (await srvApi('GET', '/diagrams')).data.length]; }); assert.deepEqual(r, [2, 1, 2]); });
   if (box) {
+    await step('five 24 MB diagrams saved at once fit in the container', async () => {
+      const r = await b.page.evaluate(async () => { const doc = JSON.stringify({ app: 'patchbay', title: 'big', pages: [{ nodes: [{ src: 'x'.repeat(24 << 20) }], edges: [] }] }); const made = await Promise.all([1, 2, 3, 4, 5].map(() => srvApi('POST', '/diagrams', `{"doc":${doc}}`).then(r => r.data.id, e => 'failed: ' + e.message)));
+        const back = await srvApi('GET', '/diagrams/' + made[0]); for (const id of made) { await srvApi('DELETE', '/diagrams/' + id); await srvApi('DELETE', '/trash/' + id); } return { made: made.filter(x => /^[0-9a-f]{16}$/.test(x)).length, back: back.data.pages[0].nodes[0].src.length }; });
+      assert.deepEqual(r, { made: 5, back: 24 << 20 }); assert.equal(execFileSync('docker', ['inspect', '-f', '{{.State.OOMKilled}} {{.RestartCount}}', box]).toString().trim(), 'false 0'); });
     await step('server down: work continues, and is sent when the server is back', async () => {
       const before = await a.page.evaluate(async () => { const x = (await srvApi('GET', '/diagrams')).data.find(x => x.title === 'Branch office'); await srvOpen(x.id); return srvLink().rev; }); execFileSync('docker', ['stop', '-t', '5', box]);
       await a.page.evaluate(() => { pg().nodes[0].data.notes = 'made offline'; commit(); }); await status(a.page, /not reachable/); execFileSync('docker', ['start', box]); await a.page.waitForTimeout(1500);

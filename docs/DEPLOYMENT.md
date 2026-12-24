@@ -35,6 +35,7 @@ docker build -t visionchart .
 ```bash
 docker run -d --name visionchart --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --memory 256m --pids-limit 128 --log-opt max-size=10m --log-opt max-file=3 \
   -p 127.0.0.1:8080:8080 -v visionchart-data:/data visionchart
 ```
 
@@ -57,11 +58,11 @@ docker run -d --name visionchart --restart unless-stopped \
 | Variable | Default | Meaning |
 |---|---|---|
 | `VC_PASSWORD` | generated | The shared password, at least 10 characters. |
-| `VC_PASSWORD_FILE` | | Read the password from this file (Docker or Kubernetes secret). |
-| `VC_AUTH` | `password` | `none` switches sign-in off. Only behind a proxy that signs people in. |
+| `VC_PASSWORD_FILE` | | Read the password from this file (Docker or Kubernetes secret). The server runs as user 65532, which must be able to read it. |
+| `VC_AUTH` | `password` | `none` switches sign-in off. Only behind a proxy that signs people in; that proxy's name must be in `VC_ALLOWED_HOSTS`. |
 | `VC_SECURE_COOKIE` | `0` | `1` when people reach the server over HTTPS. |
-| `VC_ALLOWED_HOSTS` | any | Host names the server answers to, separated by commas. |
-| `VC_MAX_MB` | `25` | Largest diagram accepted. |
+| `VC_ALLOWED_HOSTS` | any | Host names the server answers to, separated by commas. Without sign-in the default is: IP addresses and names that cannot be registered publicly (`localhost`, `nas`, `*.lan`, `*.local`, `*.internal`, `*.home`, `*.home.arpa`), because a web site could otherwise point its own name at your server. |
+| `VC_MAX_MB` | `25` | Largest diagram accepted. The 256 MB memory limit above fits 25 MB; allow about four times this value plus 100 MB. |
 | `VC_AUTOSAVE_MERGE_MINUTES` | `10` | Autosaves within this time become one version. |
 | `VC_KEEP_AUTOSAVES` | `100` | Autosave versions kept per diagram. |
 | `VC_ADDR`, `VC_DATA`, `VC_PAGE` | `:8080`, `/data`, `/app/visionchart.html` | Where it listens, stores and finds the page. |
@@ -97,13 +98,26 @@ not affected. The server does not trust `X-Forwarded-For`, because it cannot kno
 
 ### Backup and restore
 
-**Download backup** in the server dialog gives a ZIP of all diagrams, versions and the trash. To restore it,
-unpack it into an empty volume. The files must belong to user 65532:
+**Download backup** in the server dialog gives a ZIP of all diagrams, versions and the trash. It is made while it
+downloads: it needs no free space on the volume, and people can keep working.
+
+To restore it, start VisionChart once so the volume exists, then unpack the ZIP into that volume from the folder the
+ZIP is in. `--volumes-from` picks the right volume whatever it is called, and the files must belong to user 65532.
+With Compose:
 
 ```bash
-docker run --rm -v visionchart-data:/data -v "$PWD:/backup:ro" alpine \
-  sh -c 'cd /data && unzip -q /backup/visionchart-backup-2026-12-24.zip && chown -R 65532:65532 .'
+docker run --rm --volumes-from "$(docker compose ps -aq visionchart)" -v "$PWD:/backup:ro" alpine \
+  sh -c 'cd /data && unzip -q -o /backup/visionchart-backup-2026-12-24.zip && chown -R 65532:65532 diagrams trash'
 ```
+
+Without Compose:
+
+```bash
+docker run --rm --volumes-from visionchart -v "$PWD:/backup:ro" alpine \
+  sh -c 'cd /data && unzip -q -o /backup/visionchart-backup-2026-12-24.zip && chown -R 65532:65532 diagrams trash'
+```
+
+Diagrams that are in the volume but not in the ZIP stay.
 
 The volume holds plain files, so any volume backup works too:
 
@@ -111,6 +125,7 @@ The volume holds plain files, so any volume backup works too:
 /data/diagrams/<id>/meta.json          title, current version, list of versions
 /data/diagrams/<id>/v/000012.json.gz   the diagram at version 12
 /data/trash/<id>/                      deleted diagrams, until deleted for good
+/data/gone/                            empty, except while something is being deleted for good
 /data/password.json                    salted hash of a generated password
 ```
 
@@ -141,6 +156,8 @@ same browser, and a crafted diagram, including one saved by another user.
 
 **What it does not do.** There is one shared password: no accounts, no roles, no record of who changed what
 beyond the client address in the log. Everyone who can sign in can read, change and delete everything.
+Browsers send cookies to every port of a host name, so another service on the same name could see the session
+cookie: give VisionChart a name of its own when you do not trust the other services.
 Diagrams are stored unencrypted. Use a proxy with single sign-on in front, or full-disk encryption
 underneath, when you need more.
 
@@ -149,8 +166,9 @@ underneath, when you need more.
 | Closed by default | No password set means a random one is generated, never an open server. |
 | Password | PBKDF2-HMAC-SHA256, 600,000 rounds, random salt. Eight wrong attempts per address, or 60 in total, in ten minutes pause sign-in. |
 | Session | Random 256-bit token in an `HttpOnly`, `SameSite=Strict` cookie. The server keeps only its hash, in memory. Ends after 12 idle hours or 7 days, and at a restart. |
-| Requests from other sites | Refused by `Sec-Fetch-Site` and `Origin`, and by requiring a JSON content type. |
+| Requests from other sites | Refused by `Sec-Fetch-Site` and `Origin`, reading included, and by requiring a JSON content type. |
+| Overload | At most 500 connections and three large documents at a time; documents are not unpacked in memory. |
 | Script injection | Every diagram is sanitised in the browser when it is opened, whoever saved it. Behind that, the Content Security Policy allows exactly one script, named by its hash. |
 | File access | Ids are 16 hex digits, and files are opened through a handle that cannot leave the data directory. |
 | Container | Built from scratch: no shell, no package manager. Runs as user 65532, needs no capabilities and no writable root file system. Go standard library only. |
-| Log | JSON on standard output: sign-ins, failures, refused cross-site requests, creating, saving by hand, deleting, backups. Never passwords or diagram contents. |
+| Log | JSON on standard output: sign-ins, failures, refused requests (30 lines a minute at most), creating, saving by hand, deleting, backups, damaged files. Never diagram contents, and never a password you set; the generated one is printed at the first start and stays in the log until the container is removed. |

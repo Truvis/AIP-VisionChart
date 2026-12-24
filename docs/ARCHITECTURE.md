@@ -220,8 +220,9 @@ Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`
 
 ## The server
 
-`server/` is a Go program with no dependencies: `store.go` (files and versions), `auth.go` (password and
-sessions), `main.go` (HTTP). It treats documents as opaque JSON after a shape check; cleaning stays in the
+`server/` is a Go program with no dependencies: `store.go` (files, versions, backup), `auth.go` (password and
+sessions), `main.go` (HTTP), `scan.go` (reads title and counts out of a document without decoding it), `limits.go`
+(connections, large requests, log lines) and `lock_*.go` (one server per data directory). It treats documents as opaque JSON after a shape check; cleaning stays in the
 browser, where it runs on everything that is opened. A save names the version it is based on and is refused
 if that is no longer the current one.
 

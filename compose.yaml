@@ -12,7 +12,7 @@ services:
     volumes:
       - visionchart-data:/data
     environment:
-      # VC_PASSWORD_FILE: /run/secrets/visionchart_password   # your own password, from a secret
+      # VC_PASSWORD_FILE: /run/secrets/visionchart_password   # your own password, readable by user 65532
       # VC_SECURE_COOKIE: "1"                                 # behind HTTPS
       # VC_ALLOWED_HOSTS: charts.example.lan                  # host names it answers to
       VC_AUTOSAVE_MERGE_MINUTES: "10"                         # one history entry per stretch of work
@@ -23,6 +23,10 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
     pids_limit: 128
+    # Docker keeps container logs without a limit unless told otherwise.
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
 
 volumes:
   visionchart-data:
