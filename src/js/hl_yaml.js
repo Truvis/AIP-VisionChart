@@ -304,6 +304,7 @@ function hlyBuild(spec,mode){if(!spec.counts)hlyResolve(spec);const main=newPage
     for(const d of spec.devices)if(d.guests&&d.guests.length){const gp=hlyGuestPage(spec,d,made.get(d._id),main);pages.push(gp);doc.pages.push(gp);}
     for(const f of spec.flows){const fp=hlyFlowPage(spec,f,main);pages.push(fp);doc.pages.push(fp);}
     const racked=spec.devices.filter(d=>d.rack&&d.rack.name);if(racked.length||spec.racks.length){const rp=hlyRackPage(spec,racked,main);pages.push(rp);doc.pages.push(rp);}
+    for(const q of pages)routeAround(q);
   }finally{doc=saved;}
   const clean=sanitizeDoc({app:'patchbay',version:1,title:'import',pages:JSON.parse(JSON.stringify(pages)),active:0});const built=clean.doc.pages;const mainId=main.id;
   const meta=Object.assign({},mode==='replace'?{}:hlMeta(),{title:spec.meta.title,subtitle:spec.meta.subtitle,author:spec.meta.author,date:spec.meta.date,domain:spec.meta.domain,down:spec.meta.down,up:spec.meta.up,inet:spec.meta.inet});

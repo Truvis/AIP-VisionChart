@@ -188,21 +188,21 @@ function orthoRoute(A,wps,B){
 function bez(p0,p1,p2,p3,t){const u=1-t;return{x:u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t*p2.x+t*t*t*p3.x,y:u*u*u*p0.y+3*u*u*t*p1.y+3*u*t*t*p2.y+t*t*t*p3.y};}
 // Full geometry of an edge: resolved ends A and B, the polyline pts (for hit-testing, labels and
 // arrow directions) and, for curved edges, the Bézier segments.
-function edgeGeom(e,p=pg()){
-  const sRef=e.pts.length?e.pts[0]:endRef(e.t,p),tRef=e.pts.length?e.pts[e.pts.length-1]:endRef(e.s,p);
+function edgeGeom(e,p=pg()){const bends=bendsOf(e,p);
+  const sRef=bends.length?bends[0]:endRef(e.t,p),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p);
   const A=endPoint(e.s,sRef,e.route,p),B=endPoint(e.t,tRef,e.route,p);
   let pts,segs=null;
   // Curved edges: with no waypoints, one cubic whose control points sit along each port's normal;
   // with waypoints, a Catmull-Rom spline converted to cubic segments. The polyline is sampled at 16
   // points per segment so labels and hit areas follow the curve.
-  if(e.route==='ortho')pts=orthoRoute(A,e.pts,B);
+  if(e.route==='ortho')pts=orthoRoute(A,bends,B);
   else if(e.route==='curved'){
-    const all=[A,...e.pts,B];segs=[];
+    const all=[A,...bends,B];segs=[];
     if(all.length===2){const k=Math.max(40,Math.hypot(B.x-A.x,B.y-A.y)*.4);segs.push([A,{x:A.x+A.dx*k,y:A.y+A.dy*k},{x:B.x+B.dx*k,y:B.y+B.dy*k},B]);}
     else for(let i=0;i<all.length-1;i++){const p0=all[i-1]||all[i],p1=all[i],p2=all[i+1],p3=all[i+2]||p2;
       segs.push([p1,{x:p1.x+(p2.x-p0.x)/6,y:p1.y+(p2.y-p0.y)/6},{x:p2.x-(p3.x-p1.x)/6,y:p2.y-(p3.y-p1.y)/6},p2]);}
     pts=[];segs.forEach((s,i)=>{for(let k=i?1:0;k<=16;k++)pts.push(bez(...s,k/16));});
-  }else pts=[{x:A.x,y:A.y},...e.pts.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
+  }else pts=[{x:A.x,y:A.y},...bends.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
   return{A,B,pts,segs};
 }
 function polyLen(pts){let L=0;for(let i=1;i<pts.length;i++)L+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);return L;}

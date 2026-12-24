@@ -116,7 +116,7 @@ function openCtx(x,y,hit){
   let items;
   if(hit&&hit.type==='edge'||(selEdges().length&&!selNodes().length&&hit&&hit.type!=='node')){const es=selEdges();
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(es[0],true)},{l:'Inspector',a:()=>openPanel('props')},'-',...['straight','ortho','curved'].map(r=>({l:{straight:'Straight',ortho:'Orthogonal',curved:'Curved'}[r],ck:()=>es.every(e=>e.route===r),a:()=>{es.forEach(e=>e.route=r);commit();requestRender();renderProps();}})),
-      {l:'Reverse direction',a:()=>{es.forEach(e=>{[e.s,e.t]=[e.t,e.s];e.pts.reverse();});commit();requestRender();}},{l:'Clear bends',a:()=>{es.forEach(e=>e.pts=[]);commit();requestRender();}},'-',
+      {l:'Reverse direction',a:()=>{es.forEach(e=>{[e.s,e.t]=[e.t,e.s];e.pts.reverse();});commit();requestRender();}},{l:'Clear bends',a:()=>{es.forEach(e=>{e.pts=[];delete e.auto;});commit();requestRender();}},'-',
       {l:'Copy style',a:copyStyle},{l:'Paste style',a:pasteStyle,dis:()=>!styleClip},'-',{l:'Delete',k:'Del',a:deleteSel}];}
   else if(hit&&(hit.type==='node'||hit.type==='port')||selNodes().length){
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(selNodes()[0])},{l:'Inspector',a:()=>openPanel('props')},'-',{l:'Cut',k:'Ctrl+X',a:cutSel},{l:'Copy',k:'Ctrl+C',a:copySel},{l:'Duplicate',k:'Ctrl+D',a:()=>duplicate()},{l:'Delete',k:'Del',a:deleteSel},'-',
@@ -416,7 +416,7 @@ $('#propBody').addEventListener('click',e=>{
   if(b.dataset.ld){const p=pg();if(p.layers.length<2)return;const id=b.dataset.ld;const base=p.layers.find(l=>l.id!==id);[...p.nodes,...p.edges].forEach(o=>{if(o.layer===id)o.layer=base.id;});p.layers=p.layers.filter(l=>l.id!==id);if(p.activeLayer===id)p.activeLayer=base.id;commit();requestRender();renderProps();toast('Layer deleted. Its shapes moved to '+base.name+'.');return;}
   const a=b.dataset.act;if(!a)return;
   const acts={front:()=>zOrder('front'),fwd:()=>zOrder('fwd'),bwd:()=>zOrder('bwd'),back:()=>zOrder('back'),group:groupSel,ungroup:ungroupSel,dup:()=>duplicate(),del:deleteSel,match:matchSize,'dist-h':()=>distribute('h'),'dist-v':()=>distribute('v'),
-    reverse:()=>{selEdges().forEach(ed=>{[ed.s,ed.t]=[ed.t,ed.s];ed.pts.reverse();});commit();requestRender();},clearpts:()=>{selEdges().forEach(ed=>ed.pts=[]);commit();requestRender();},
+    reverse:()=>{selEdges().forEach(ed=>{[ed.s,ed.t]=[ed.t,ed.s];ed.pts.reverse();});commit();requestRender();},clearpts:()=>{selEdges().forEach(ed=>{ed.pts=[];delete ed.auto;});commit();requestRender();},
     cfadd:()=>{const n=selNodes()[0];n.data.custom=n.data.custom||[];n.data.custom.push(['','']);commit();renderProps();},
     addlayer:()=>{const p=pg();const l={id:'L'+uid(),name:'Layer '+(p.layers.length+1),visible:true,locked:false};p.layers.push(l);p.activeLayer=l.id;commit();renderProps();},
     tpl:openTemplates,inv:()=>openReports('inv'),layout:()=>autoLayout('layered','LR'),export:openExport};

@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MkudY/W97ftohwuyYrPfT2+iXkfA1mh8FsvNxuyAXXA='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oPFyA3MxUsUS+EJkg2Rd2UZFjJIkkQIAVFIxdsXVhkE='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -1436,21 +1436,21 @@ function orthoRoute(A,wps,B){
 function bez(p0,p1,p2,p3,t){const u=1-t;return{x:u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t*p2.x+t*t*t*p3.x,y:u*u*u*p0.y+3*u*u*t*p1.y+3*u*t*t*p2.y+t*t*t*p3.y};}
 // Full geometry of an edge: resolved ends A and B, the polyline pts (for hit-testing, labels and
 // arrow directions) and, for curved edges, the Bézier segments.
-function edgeGeom(e,p=pg()){
-  const sRef=e.pts.length?e.pts[0]:endRef(e.t,p),tRef=e.pts.length?e.pts[e.pts.length-1]:endRef(e.s,p);
+function edgeGeom(e,p=pg()){const bends=bendsOf(e,p);
+  const sRef=bends.length?bends[0]:endRef(e.t,p),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p);
   const A=endPoint(e.s,sRef,e.route,p),B=endPoint(e.t,tRef,e.route,p);
   let pts,segs=null;
   // Curved edges: with no waypoints, one cubic whose control points sit along each port's normal;
   // with waypoints, a Catmull-Rom spline converted to cubic segments. The polyline is sampled at 16
   // points per segment so labels and hit areas follow the curve.
-  if(e.route==='ortho')pts=orthoRoute(A,e.pts,B);
+  if(e.route==='ortho')pts=orthoRoute(A,bends,B);
   else if(e.route==='curved'){
-    const all=[A,...e.pts,B];segs=[];
+    const all=[A,...bends,B];segs=[];
     if(all.length===2){const k=Math.max(40,Math.hypot(B.x-A.x,B.y-A.y)*.4);segs.push([A,{x:A.x+A.dx*k,y:A.y+A.dy*k},{x:B.x+B.dx*k,y:B.y+B.dy*k},B]);}
     else for(let i=0;i<all.length-1;i++){const p0=all[i-1]||all[i],p1=all[i],p2=all[i+1],p3=all[i+2]||p2;
       segs.push([p1,{x:p1.x+(p2.x-p0.x)/6,y:p1.y+(p2.y-p0.y)/6},{x:p2.x-(p3.x-p1.x)/6,y:p2.y-(p3.y-p1.y)/6},p2]);}
     pts=[];segs.forEach((s,i)=>{for(let k=i?1:0;k<=16;k++)pts.push(bez(...s,k/16));});
-  }else pts=[{x:A.x,y:A.y},...e.pts.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
+  }else pts=[{x:A.x,y:A.y},...bends.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
   return{A,B,pts,segs};
 }
 function polyLen(pts){let L=0;for(let i=1;i<pts.length;i++)L+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);return L;}
@@ -1966,7 +1966,7 @@ function hprune(){if(!HREF.size)return;const live=new Set();const scan=e=>{if(!e
 let hpruneN=0;
 // Record an undo step if the document changed. History keeps the 200 most recent steps; a new
 // change clears the redo stack.
-function commit(){docRev++;const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
+function commit(){docRev++;freshRoutes();const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
 // Make a history entry the live document, keeping each page's current view (undo should not jump
 // the camera around) and the open page. from: the entry being left; if what changed is on another page,
 // that page is shown, so undo never changes something out of sight.
@@ -2061,11 +2061,11 @@ function renderOverlay(){
   // segment midpoint that adds a waypoint when dragged.
   for(const e of se){const g=edgeGeom(e,p);m+=`<path d="M${g.pts.map(q=>r1(q.x)+' '+r1(q.y)).join('L')}" style="fill:none;stroke:${acc};stroke-width:${r1(5/z)};stroke-opacity:.25;stroke-linecap:round;stroke-linejoin:round"/>`;
     if(se.length===1&&sn.length===0&&editable(e)){
-      const ctrl=[g.A,...e.pts,g.B];
-      for(let i=0;i<ctrl.length-1;i++){const a=ctrl[i],b=ctrl[i+1];const mid=e.route==='ortho'&&!e.pts.length?pointAt(g.pts,.5):{x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+      const bends=bendsOf(e,p),ctrl=[g.A,...bends,g.B];
+      for(let i=0;i<ctrl.length-1;i++){const a=ctrl[i],b=ctrl[i+1];const mid=e.route==='ortho'&&!bends.length?pointAt(g.pts,.5):{x:(a.x+b.x)/2,y:(a.y+b.y)/2};
         m+=`<circle data-h="wm" data-id="${e.id}" data-idx="${i}" pointer-events="all" class="hdl" cx="${r1(mid.x)}" cy="${r1(mid.y)}" r="${r1(hs*.8)}" style="fill:var(--panel);stroke:${acc};stroke-width:${sw};stroke-dasharray:${r1(2/z)} ${r1(2/z)}"/>`;
-        if(e.route==='ortho'&&!e.pts.length)break;}
-      e.pts.forEach((q,i)=>m+=`<rect data-h="wp" data-id="${e.id}" data-idx="${i}" pointer-events="all" class="hdl" x="${r1(q.x-hs)}" y="${r1(q.y-hs)}" width="${r1(hs*2)}" height="${r1(hs*2)}" style="fill:${acc};stroke:var(--panel);stroke-width:${sw}" transform="rotate(45 ${r1(q.x)} ${r1(q.y)})"/>`);
+        if(e.route==='ortho'&&!bends.length)break;}
+      bends.forEach((q,i)=>m+=`<rect data-h="wp" data-id="${e.id}" data-idx="${i}" pointer-events="all" class="hdl" x="${r1(q.x-hs)}" y="${r1(q.y-hs)}" width="${r1(hs*2)}" height="${r1(hs*2)}" style="fill:${acc};stroke:var(--panel);stroke-width:${sw}" transform="rotate(45 ${r1(q.x)} ${r1(q.y)})"/>`);
       for(const[k,q]of[['es',g.A],['et',g.B]]){const att=(k==='es'?e.s:e.t).id;m+=`<circle data-h="${k}" data-id="${e.id}" pointer-events="all" class="hdl" cx="${r1(q.x)}" cy="${r1(q.y)}" r="${r1(hs*1.1)}" style="fill:${att?acc:'var(--panel)'};stroke:${att?'var(--panel)':acc};stroke-width:${sw*1.4}"/>`;}
     }}
   // One unlocked shape selected: eight resize handles and a rotate handle (handles follow rotation).
@@ -2269,7 +2269,8 @@ function dragTo(e,w){
       if(op.type==='edgeend'){const ed=edgeById(op.eid);ed[op.which]={x:Math.round(w.x),y:Math.round(w.y)};if(ui.target)ed[op.which]={id:ui.target,port:ui.targetPort||'auto'};requestRender([ed.id]);}
       else{ui.preview={a,b:ui.targetPort?portPos(t,ui.targetPort):w};requestOverlay();}
       autoScroll(e);break;}
-    case'wp':{const ed=edgeById(op.eid);const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender([ed.id]);break;}
+    case'wp':{const ed=edgeById(op.eid);delete ed.auto;   // from now on the user's own bends
+      const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender([ed.id]);break;}
   }
 }
 let asT=0;
@@ -2335,7 +2336,7 @@ function openUrl(u){u=String(u||'').trim();if(!/^(https?:\/\/|mailto:)/i.test(u)
 // label. u_drill.js wraps this to open or create drill-down pages.
 function onDouble(hit,w,e){
   if(!hit){openQuick(e.clientX,e.clientY,{at:{x:Math.round(w.x),y:Math.round(w.y)}});return;}
-  if(hit.type==='handle'&&hit.h==='wp'){const ed=edgeById(hit.id);ed.pts.splice(hit.idx,1);commit();requestRender();return;}
+  if(hit.type==='handle'&&hit.h==='wp'){const ed=edgeById(hit.id);delete ed.auto;ed.pts.splice(hit.idx,1);commit();requestRender();return;}
   if(hit.type==='node'){const n=nodeById(hit.id);if(n.data?.url&&(e.ctrlKey||e.metaKey)){openUrl(n.data.url);return;}
     if(n.kind==='table'){const R=n.cells.length,Cn=n.cells[0].length;const r=clamp(Math.floor((w.y-n.y)/(n.h/R)),0,R-1),c=clamp(Math.floor((w.x-n.x)/(n.w/Cn)),0,Cn-1);selectOnly([n.id]);setTimeout(()=>editLabel(n,false,[r,c]),0);return;}selectOnly([n.id]);setTimeout(()=>editLabel(n),0);return;}
   if(hit.type==='edge'){const ed=edgeById(hit.id);selectOnly([ed.id]);setTimeout(()=>editLabel(ed,true),0);}
@@ -2638,7 +2639,7 @@ function openCtx(x,y,hit){
   let items;
   if(hit&&hit.type==='edge'||(selEdges().length&&!selNodes().length&&hit&&hit.type!=='node')){const es=selEdges();
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(es[0],true)},{l:'Inspector',a:()=>openPanel('props')},'-',...['straight','ortho','curved'].map(r=>({l:{straight:'Straight',ortho:'Orthogonal',curved:'Curved'}[r],ck:()=>es.every(e=>e.route===r),a:()=>{es.forEach(e=>e.route=r);commit();requestRender();renderProps();}})),
-      {l:'Reverse direction',a:()=>{es.forEach(e=>{[e.s,e.t]=[e.t,e.s];e.pts.reverse();});commit();requestRender();}},{l:'Clear bends',a:()=>{es.forEach(e=>e.pts=[]);commit();requestRender();}},'-',
+      {l:'Reverse direction',a:()=>{es.forEach(e=>{[e.s,e.t]=[e.t,e.s];e.pts.reverse();});commit();requestRender();}},{l:'Clear bends',a:()=>{es.forEach(e=>{e.pts=[];delete e.auto;});commit();requestRender();}},'-',
       {l:'Copy style',a:copyStyle},{l:'Paste style',a:pasteStyle,dis:()=>!styleClip},'-',{l:'Delete',k:'Del',a:deleteSel}];}
   else if(hit&&(hit.type==='node'||hit.type==='port')||selNodes().length){
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(selNodes()[0])},{l:'Inspector',a:()=>openPanel('props')},'-',{l:'Cut',k:'Ctrl+X',a:cutSel},{l:'Copy',k:'Ctrl+C',a:copySel},{l:'Duplicate',k:'Ctrl+D',a:()=>duplicate()},{l:'Delete',k:'Del',a:deleteSel},'-',
@@ -2938,7 +2939,7 @@ $('#propBody').addEventListener('click',e=>{
   if(b.dataset.ld){const p=pg();if(p.layers.length<2)return;const id=b.dataset.ld;const base=p.layers.find(l=>l.id!==id);[...p.nodes,...p.edges].forEach(o=>{if(o.layer===id)o.layer=base.id;});p.layers=p.layers.filter(l=>l.id!==id);if(p.activeLayer===id)p.activeLayer=base.id;commit();requestRender();renderProps();toast('Layer deleted. Its shapes moved to '+base.name+'.');return;}
   const a=b.dataset.act;if(!a)return;
   const acts={front:()=>zOrder('front'),fwd:()=>zOrder('fwd'),bwd:()=>zOrder('bwd'),back:()=>zOrder('back'),group:groupSel,ungroup:ungroupSel,dup:()=>duplicate(),del:deleteSel,match:matchSize,'dist-h':()=>distribute('h'),'dist-v':()=>distribute('v'),
-    reverse:()=>{selEdges().forEach(ed=>{[ed.s,ed.t]=[ed.t,ed.s];ed.pts.reverse();});commit();requestRender();},clearpts:()=>{selEdges().forEach(ed=>ed.pts=[]);commit();requestRender();},
+    reverse:()=>{selEdges().forEach(ed=>{[ed.s,ed.t]=[ed.t,ed.s];ed.pts.reverse();});commit();requestRender();},clearpts:()=>{selEdges().forEach(ed=>{ed.pts=[];delete ed.auto;});commit();requestRender();},
     cfadd:()=>{const n=selNodes()[0];n.data.custom=n.data.custom||[];n.data.custom.push(['','']);commit();renderProps();},
     addlayer:()=>{const p=pg();const l={id:'L'+uid(),name:'Layer '+(p.layers.length+1),visible:true,locked:false};p.layers.push(l);p.activeLayer=l.id;commit();renderProps();},
     tpl:openTemplates,inv:()=>openReports('inv'),layout:()=>autoLayout('layered','LR'),export:openExport};
@@ -4256,7 +4257,85 @@ autoLayout=function(kind,dir='LR'){
   if(whole){const now=unionBox(all.map(labelBox)),rest=p.nodes.filter(n=>!all.includes(n)&&!inRack.has(n.id)&&visible(n,p)).map(labelBox).filter(b=>!inside(before,b));
     if(rest.some(b=>overlap(b,now))){const u=unionBox(rest),dy=Math.round(u.y+u.h+LAY.block-now.y);for(const n of all)n.y+=dy;}}
   for(const n of p.nodes){const r=inRack.get(n.id);if(!r)continue;const now=byId.get(r),o=from.get(r);n.x+=now.x-o.x;n.y+=now.y-o.y;}
-  commit();requestRender();fit();toast('Layout applied');};
+  routeAround(p,whole?p.edges:p.edges.filter(e=>picked.some(n=>n.id===e.s.id||n.id===e.t.id)));commit();requestRender();fit();toast('Layout applied');};
+/*
+ * Cables around shapes. After an import or Auto layout, routeAround() looks for elbow connectors that would run
+ * through a shape and gives them bends that lead around it. The bends are ordinary waypoints plus a mark
+ * (edge.auto): a fingerprint of where both ends were. When an end moves, the fingerprint no longer fits, the
+ * bends are ignored (bendsOf) and commit() finds new ones. Bends drawn by hand have no mark and are never
+ * changed.
+ *
+ * The search is A* on the lines beside the shapes, not on pixels. On a large page there are thousands of lines, so
+ * each cable uses those near its two ends and a sample of those between (pick). Running totals (sums) tell whether
+ * a shape stands in a stretch that is stepped over.
+ */
+const ROUTE={gap:18,near:8,lanes:[28,38],bend:45,share:.6,label:1.5,cells:4e6,all:150,reach:280,between:30};
+
+// Everything the bends depend on: where the ends are to each other, their size and ports, and the first bend.
+function routeMark(e,p){const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||!e.pts.length)return 0;let h=7;
+  for(const v of[b.x-a.x,b.y-a.y,a.w,a.h,b.w,b.h,a.rot||0,b.rot||0,e.pts[0].x-a.x,e.pts[0].y-a.y])h=(h*31+Math.round(v*4))|0;for(const c of e.route+e.s.port+e.t.port)h=(h*31+c.charCodeAt(0))|0;return h||1;}
+// The bends that count now.
+function bendsOf(e,p=pg()){return e.auto!=null&&e.auto!==routeMark(e,p)?[]:e.pts;}
+
+// Which shapes does this line run through? Its own two count as well: a cable must leave them, not cross them.
+function shapesHit(pts,boxes){let n=0;for(const b of boxes){const x1=b.x+1,y1=b.y+1,x2=b.x+b.w-1,y2=b.y+b.h-1;
+    for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];if(Math.max(a.x,c.x)>x1&&Math.min(a.x,c.x)<x2&&Math.max(a.y,c.y)>y1&&Math.min(a.y,c.y)<y2){n++;break;}}}return n;}
+
+// Give every elbow connector in edges that would hit a shape a way around. Returns how many got one.
+function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+ms;
+  let solid=p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).map(n=>({n,...nodeBox(n)}));
+  // Something with several shapes on it (a floor plan) is a background.
+  if(solid.length<4000)solid=solid.filter(b=>{let k=0;if(b.w*b.h>40000)for(const o of solid)if(o!==b&&inside(o,b)&&++k>1)return false;return true;});
+  const todo=[],calm=[];
+  for(const e of edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||a.rot||b.rot)continue;
+    e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=shapesHit(pts,solid);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
+  if(!todo.length)return 0;
+  // The lines: through the middle of every shape (ports) and beside it, with a few lanes for parallel cables.
+  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])if(q&&q!=='auto'){const k=portPos(n,q);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}
+  const axis=(o,s,lanes)=>{const must=new Set(fixed.map(k=>k[o])),more=[];for(const b of solid){must.add(b[o]+b[s]/2);must.add(b[o]-G);must.add(b[o]+b[s]+G);for(const l of lanes)more.push(b[o]-l,b[o]+b[s]+l);}
+    const v=[...must].sort((x,y)=>x-y),out=[...v];for(const m of more){let lo=0,hi=v.length;while(lo<hi){const k=(lo+hi)>>1;if(v[k]<m)lo=k+1;else hi=k;}if(!(lo<v.length&&v[lo]-m<6)&&!(lo>0&&m-v[lo-1]<6))out.push(m);}
+    out.sort((x,y)=>x-y);return out.filter((x,i)=>!i||x-out[i-1]>.01);};
+  let X=axis('x','w',ROUTE.lanes),Y=axis('y','h',ROUTE.lanes);if(X.length*Y.length>ROUTE.cells){X=axis('x','w',[]);Y=axis('y','h',[]);}const W=X.length,H=Y.length;if(W*H>ROUTE.cells)return 0;
+  const at=(V,v)=>{let lo=0,hi=V.length;while(lo<hi){const k=(lo+hi)>>1;if(V[k]<v-.005)lo=k+1;else hi=k;}return lo;};
+  // wall[0]: steps to the right, wall[1]: steps down. 1 = through a shape, 2 = through its label. used: cables there.
+  const wall=[new Uint8Array(W*H),new Uint8Array(W*H)],used=[new Uint8Array(W*H),new Uint8Array(W*H)];
+  const mark=(b,near,bit)=>{const x1=b.x-near,x2=b.x+b.w+near,y1=b.y-near,y2=b.y+b.h+near,i0=Math.max(0,at(X,x1)-1),j0=Math.max(0,at(Y,y1)-1);
+    for(let j=j0;j<H&&Y[j]<y2;j++)for(let i=i0;i<W&&X[i]<x2;i++){const c=j*W+i;if(Y[j]>y1&&i+1<W&&X[i+1]>x1)wall[0][c]|=bit;if(X[i]>x1&&j+1<H&&Y[j+1]>y1)wall[1][c]|=bit;}};
+  for(const b of solid){mark(b,ROUTE.near,1);mark(labelBox(b.n),-2,2);}
+  const use=pts=>{for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],v=Math.abs(a.x-b.x)<1,V=v?X:Y,L=v?Y:X,c=v?a.x:a.y,lo=v?Math.min(a.y,b.y):Math.min(a.x,b.x),hi=v?Math.max(a.y,b.y):Math.max(a.x,b.x);
+      for(let i=at(V,c-4);i<V.length&&V[i]<=c+4;i++)for(let j=at(L,lo);j<L.length&&L[j]<hi-.5;j++){const q=v?j*W+i:i*W+j;if(used[+v][q]<9)used[+v][q]++;}}};
+  calm.forEach(use);
+  // sums[dir][bit]: how many blocked steps (1 = shape, 0 = label) come before this one on the same line.
+  const sums=[0,1].map(d=>[2,1].map(bit=>{const o=new Uint16Array(W*H),w=wall[d],back=d?W:1;for(let c=0;c<o.length;c++)if(d?c>=W:c%W)o[c]=o[c-back]+(w[c-back]&bit?1:0);return o;}));
+  // The lines one cable may use, in order.
+  const pick=(V,a,b,reach)=>{if(V.length<=ROUTE.all)return[...V.keys()];const a1=Math.min(...a)-reach,a2=Math.max(...a)+reach,b1=Math.min(...b)-reach,b2=Math.max(...b)+reach,lo=Math.min(a2,b2),hi=Math.max(a1,b1);
+    const mid=hi>lo?at(V,hi)-at(V,lo):0,every=Math.ceil(mid/ROUTE.between)||1,out=[];for(let i=at(V,Math.min(a1,b1));i<V.length&&V[i]<=Math.max(a2,b2);i++){const v=V[i];if((v>=a1&&v<=a2)||(v>=b1&&v<=b2)||i%every===0)out.push(i);}return out;};
+  let cost=new Float32Array(0),from,seen;let run=0,done=0;
+  const ends=(n,port)=>(port&&port!=='auto'?[port]:['n','e','s','w']).map(k=>{const q=portPos(n,k);if(Math.abs(q.dx)+Math.abs(q.dy)!==1)return null;const x=q.x+q.dx*G,y=q.y+q.dy*G,i=at(X,x),j=at(Y,y);
+      return i<W&&j<H&&Math.abs(X[i]-x)<.02&&Math.abs(Y[j]-y)<.02?{q,c:j*W+i,dir:q.dx?0:1}:null;}).filter(Boolean);
+  const find=(A,B,b,reach)=>{const px=l=>l.map(k=>X[k.c%W]),py=l=>l.map(k=>Y[(k.c/W)|0]),I=pick(X,px(A),px(B),reach),J=pick(Y,py(A),py(B),reach),w=I.length,h=J.length;
+    if(cost.length<w*h*2){cost=new Float32Array(w*h*2);from=new Int32Array(w*h*2);seen=new Int32Array(w*h*2);run=0;}run++;const own=k=>J.indexOf((k.c/W)|0)*w+I.indexOf(k.c%W);
+    const goal=new Map(B.map(t=>[own(t),t])),x1=b.x-G,x2=b.x+b.w+G,y1=b.y-G,y2=b.y+b.h+G,rest=c=>{const x=X[I[c%w]],y=Y[J[(c/w)|0]];return Math.max(0,x1-x,x-x2)+Math.max(0,y1-y,y-y2);};
+    const K=[],S=[];const push=(k,s)=>{let i=K.length;K.push(k);S.push(s);while(i){const u=(i-1)>>1;if(K[u]<=k)break;K[i]=K[u];S[i]=S[u];i=u;}K[i]=k;S[i]=s;};
+    const pop=()=>{const s=S[0],k=K.pop(),l=S.pop(),n=K.length;if(n){let i=0;for(;;){let c=2*i+1;if(c>=n)break;if(c+1<n&&K[c+1]<K[c])c++;if(K[c]>=k)break;K[i]=K[c];S[i]=S[c];i=c;}K[i]=k;S[i]=l;}return s;};
+    const visit=(s,g,f)=>{if(seen[s]===run&&cost[s]<=g)return;seen[s]=run;cost[s]=g;from[s]=f;push(g+aim*rest(s>>1),s);};
+    for(const a of A)visit(own(a)*2+a.dir,0,-1);
+    while(K.length){const s=pop(),c=s>>1,d=s&1,g=cost[s];const t=goal.get(c);
+      if(t){if(t.dir===d){const path=[];for(let q=s;q>=0;q=from[q])path.push({x:X[I[(q>>1)%w]],y:Y[J[((q>>1)/w)|0]]});return{t,path:path.reverse()};}visit(c*2+t.dir,g+ROUTE.bend,s);}
+      const i=c%w,j=(c/w)|0,x=I[i],y=J[j],step=(to,dir,p,q,cells)=>{if(sums[dir][1][q]!==sums[dir][1][p])return;const label=(sums[dir][0][q]-sums[dir][0][p])/cells,len=dir?Y[(q/W)|0]-Y[(p/W)|0]:X[q%W]-X[p%W];
+        visit(to*2+dir,g+len*(1+ROUTE.label*label+ROUTE.share*Math.min(3,used[dir][p]))+(dir===d?0:ROUTE.bend),s);};
+      if(i+1<w)step(c+1,0,y*W+x,y*W+I[i+1],I[i+1]-x);if(i)step(c-1,0,y*W+I[i-1],y*W+x,x-I[i-1]);if(j+1<h)step(c+w,1,y*W+x,J[j+1]*W+x,J[j+1]-y);if(j)step(c-w,1,J[j-1]*W+x,y*W+x,y-J[j-1]);}
+    return null;};
+  todo.sort((a,b)=>a.far-b.far);const aim=todo.length>600?1.3:1;   // leaning towards the goal is faster, with more bends
+  for(const{e,a,b,hit}of todo){const plain=()=>{e.pts=[];delete e.auto;use(edgeGeom(e,p).pts);};if(performance.now()>end){plain();continue;}
+    const A=ends(a,e.s.port),B=ends(b,e.t.port),box=nodeBox(b),r=A.length&&B.length&&(find(A,B,box,ROUTE.reach)||find(A,B,box,ROUTE.reach*4));if(!r){plain();continue;}
+    const s=r.path[0],q=A.find(k=>Math.abs(X[k.c%W]-s.x)<.02&&Math.abs(Y[(k.c/W)|0]-s.y)<.02).q,all=simplify([q,...r.path,r.t.q]),R=v=>Math.round(v*100)/100;
+    e.pts=(all.length>2?all.slice(1,-1):[{x:(all[0].x+all[1].x)/2,y:(all[0].y+all[1].y)/2}]).map(k=>({x:R(k.x),y:R(k.y)}));
+    const pts=edgeGeom(e,p).pts;if(shapesHit(pts,solid)<hit){e.auto=routeMark(e,p);use(pts);done++;}else plain();}
+  return done;}
+
+// Before a change is recorded: connectors whose bends no longer fit get new ones.
+function freshRoutes(p=pg()){const old=[];for(const e of p.edges){if(e.auto==null)continue;if(!e.pts.length)delete e.auto;else if(e.auto!==routeMark(e,p)){e.pts=[];if(e.route==='ortho')old.push(e);else delete e.auto;}}if(old.length)routeAround(p,old,400);}
 /*
  * jb_import.js: importers for text, Mermaid, CSV and draw.io entry points, and the CSV inventory
  * export that reads back in
@@ -4313,7 +4392,7 @@ function finishImport(p,made,zones,parentOf,dir,msg){
   if(isNew){p.nodes=[...zones,...made];}else{p.nodes=[...p.nodes.filter(n=>n.kind==='container'&&!old.has(n.id)),...zones,...p.nodes.filter(n=>n.kind!=='container'&&!old.has(n.id)),...made];}
   const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;
   const others=isNew?[]:p.nodes.filter(n=>!old.has(n.id));const b=others.length?unionBox(others.map(labelBox)):null;
-  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);
+  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);routeAround(p);
   if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
   sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
 
@@ -4507,7 +4586,7 @@ importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0)
         if(!t){missing.add(l.name);continue;}if(t===n)continue;const k=[n.id,t.id].sort().join();if(pair.has(k))continue;pair.add(k);const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}
     total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
   // Clean and lay out every page first, then add them together so one undo removes the import.
-  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);}
+  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);routeAround(p);}
   const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());
   const miss=[...missing];toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:''),miss.length?7000:2600);
   return done.map(d=>d[0]);};
@@ -8082,7 +8161,7 @@ function cleanItems(nodes,edges,map,layerIds){let fixed=0;const fixId=id=>{if(ty
   const nid=id=>map.get(id)||id;
   for(const e of edges){e.id=fixId(e.id);for(const end of['s','t']){const x=e[end];if(!plainObj(x)){e[end]={x:0,y:0};fixed++;continue;}
       if(x.id!=null){x.id=nid(x.id);if(!SAFE_ID.test(idStr(x.id))){e[end]={x:XY(x.x),y:XY(x.y)};fixed++;continue;}x.port=typeof x.port==='string'&&SAFE_PORT.test(x.port)?x.port:'auto';}else{e[end]={x:XY(x.x),y:XY(x.y)};}}
-    e.pts=(Array.isArray(e.pts)?e.pts:[]).filter(plainObj).slice(0,2000).map(p=>({x:XY(p.x),y:XY(p.y)}));if(typeof e.route!=='string'||!/^\w{1,20}$/.test(e.route)||TRAP(e.route))e.route='ortho';
+    e.pts=(Array.isArray(e.pts)?e.pts:[]).filter(plainObj).slice(0,2000).map(p=>({x:XY(p.x),y:XY(p.y)}));if(typeof e.route!=='string'||!/^\w{1,20}$/.test(e.route)||TRAP(e.route))e.route='ortho';if(e.auto!=null&&!Number.isInteger(e.auto))delete e.auto;
     const before=JSON.stringify(e.style||{});e.style=cleanStyle(e.style);if(JSON.stringify(e.style)!==before)fixed++;if(e.labelPos!=null)e.labelPos=clamp(num(e.labelPos,.5),0,1);
     if(e.label!=null)e.label=cleanText(e.label);{const c=cleanData(e.data);e.data=c.o;fixed+=c.fixed;}if(e.layer!=null&&!SAFE_ID.test(idStr(e.layer))){e.layer=layerIds[0];fixed++;}
     if(e.tags!=null){e.tags=(Array.isArray(e.tags)?e.tags:[]).map(idStr).filter(x=>SAFE_ID.test(x));if(!e.tags.length)delete e.tags;}}
@@ -8783,6 +8862,7 @@ function hlyBuild(spec,mode){if(!spec.counts)hlyResolve(spec);const main=newPage
     for(const d of spec.devices)if(d.guests&&d.guests.length){const gp=hlyGuestPage(spec,d,made.get(d._id),main);pages.push(gp);doc.pages.push(gp);}
     for(const f of spec.flows){const fp=hlyFlowPage(spec,f,main);pages.push(fp);doc.pages.push(fp);}
     const racked=spec.devices.filter(d=>d.rack&&d.rack.name);if(racked.length||spec.racks.length){const rp=hlyRackPage(spec,racked,main);pages.push(rp);doc.pages.push(rp);}
+    for(const q of pages)routeAround(q);
   }finally{doc=saved;}
   const clean=sanitizeDoc({app:'patchbay',version:1,title:'import',pages:JSON.parse(JSON.stringify(pages)),active:0});const built=clean.doc.pages;const mainId=main.id;
   const meta=Object.assign({},mode==='replace'?{}:hlMeta(),{title:spec.meta.title,subtitle:spec.meta.subtitle,author:spec.meta.author,date:spec.meta.date,domain:spec.meta.domain,down:spec.meta.down,up:spec.meta.up,inet:spec.meta.inet});
