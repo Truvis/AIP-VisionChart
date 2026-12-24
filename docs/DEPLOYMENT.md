@@ -45,8 +45,8 @@ docker run -d --name visionchart --restart unless-stopped \
   two seconds after you stop editing. The status bar shows the version.
 - **File → Diagrams on the server** opens, deletes and restores diagrams, and downloads a backup.
 - **File → Version history** shows every version with a preview and what changed since. Restoring one adds a
-  new version, so nothing is lost. Autosaves within ten minutes are merged into one version; versions saved
-  by hand or given a name are kept for good.
+  new version, so nothing is lost. Your autosaves within ten minutes are merged into one version; what
+  someone else saved before you, and versions saved by hand or given a name, are never merged away.
 - When two people edit the same diagram, the second save is not accepted blindly. You choose: load theirs,
   save yours as a copy, or replace theirs, which then stays in the history. It is not live co-editing.
 - When the server is down you can keep working. The browser holds the changes and sends them later.
@@ -63,7 +63,7 @@ docker run -d --name visionchart --restart unless-stopped \
 | `VC_SECURE_COOKIE` | `0` | `1` when people reach the server over HTTPS. |
 | `VC_ALLOWED_HOSTS` | any | Host names the server answers to, separated by commas. Without sign-in the default is: IP addresses and names that cannot be registered publicly (`localhost`, `nas`, `*.lan`, `*.local`, `*.internal`, `*.home`, `*.home.arpa`), because a web site could otherwise point its own name at your server. |
 | `VC_MAX_MB` | `25` | Largest diagram accepted. The 256 MB memory limit above fits 25 MB; allow about four times this value plus 100 MB. |
-| `VC_AUTOSAVE_MERGE_MINUTES` | `10` | Autosaves within this time become one version. |
+| `VC_AUTOSAVE_MERGE_MINUTES` | `10` | Autosaves by the same person within this time become one version. |
 | `VC_KEEP_AUTOSAVES` | `100` | Autosave versions kept per diagram. |
 | `VC_ADDR`, `VC_DATA`, `VC_PAGE` | `:8080`, `/data`, `/app/visionchart.html` | Where it listens, stores and finds the page. |
 
@@ -142,7 +142,7 @@ JSON over `/api`, with the session cookie from `POST /api/login`.
 | `GET /api/diagrams` | list |
 | `POST /api/diagrams` `{doc, note}` | create |
 | `GET /api/diagrams/{id}` | current document; its version is in `ETag` |
-| `PUT /api/diagrams/{id}` `{doc, note, auto}` with `If-Match: <version>` | save; `409` if someone saved in between |
+| `PUT /api/diagrams/{id}` `{doc, note, auto, own}` with `If-Match: <version>` | save; `409` if someone saved in between. An autosave (`auto`) replaces the autosave before it only with `own`: "that one was mine, too" |
 | `GET /api/diagrams/{id}/versions`, `…/versions/{n}` | history, one version |
 | `DELETE /api/diagrams/{id}` | move to the trash |
 | `GET /api/trash`, `POST /api/trash/{id}/restore`, `DELETE /api/trash/{id}` | trash |

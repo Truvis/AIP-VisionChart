@@ -45,10 +45,14 @@ const step = async (name, f) => { const t = Date.now(); await f(); console.log(`
     await b.page.evaluate(() => { pg().nodes = []; pg().edges = []; commit(); }); await status(b.page, /version 9$/);
     await b.page.evaluate(() => openHistory()); await b.page.waitForSelector('#srvPic svg'); await b.page.click('.srvlist button:has-text("Before the move")'); await b.page.waitForFunction(() => /added|removed/.test(document.querySelector('#srvInfo').textContent)); assert.match(await b.page.textContent('#srvInfo'), /5 removed/);
     await b.page.click('#srvBack'); await status(b.page, /version 10$/); assert.equal(await b.page.evaluate(() => pg().nodes.length), 3); });
+  await step('an autosave never replaces the work of someone else in the history', async () => {
+    const id = await b.page.evaluate(() => srvLink().id); await a.page.evaluate(async id => { await srvOpen(id, 0, false); pg().nodes[0].data.owner = 'Anna'; commit(); }, id); await status(a.page, /version 11$/);
+    await b.page.evaluate(async id => { await srvOpen(id, 0, false); pg().nodes[0].data.owner = 'Ben'; commit(); }, id); await status(b.page, /version 12$/); await b.page.evaluate(() => { pg().nodes[0].data.owner = 'Ben again'; commit(); }); await status(b.page, /version 13$/);
+    const r = await b.page.evaluate(async id => { const v = (await srvApi('GET', `/diagrams/${id}/versions`)).data.versions.map(x => x.rev); return [v.filter(x => x > 10), (await srvApi('GET', `/diagrams/${id}/versions/11`)).data.pages[0].nodes[0].data.owner]; }, id); assert.deepEqual(r, [[11, 13], 'Anna']); });
   await step('opening another file does not write over the server copy', async () => {
     const id = await b.page.evaluate(() => srvLink().id); await b.page.evaluate(() => { blank(); buildFromText('x -> y', false); }); await status(b.page, /Not on the server/); await b.page.waitForTimeout(2600);
-    assert.equal(await b.page.evaluate(async id => (await srvApi('GET', '/diagrams/' + id + '/versions')).data.rev, id), 10);
-    await b.page.evaluate(() => { while (hist.undo.length && !(srvLink())) undo(); }); await status(b.page, /version 10$/); });
+    assert.equal(await b.page.evaluate(async id => (await srvApi('GET', '/diagrams/' + id + '/versions')).data.rev, id), 13);
+    await b.page.evaluate(() => { while (hist.undo.length && !(srvLink())) undo(); }); await status(b.page, /version 13$/); });
   await step('a hostile diagram on the server cannot run script', async () => {
     const r = await b.page.evaluate(async () => { window.__x = 0; const pay = '"><img src=x onerror="__x=1"><svg onload="__x=1">'; const d = JSON.parse(srvBody()); d.title = pay; d.pages[0].nodes.forEach(n => { n.label = pay; n.style.dash = pay; n.style.fill = pay; n.data = { crit: pay, host: pay }; }); d.pages[0].edges.forEach(e => { e.style.dash = pay; e.label = pay; });
       const m = (await srvApi('POST', '/diagrams', JSON.stringify({ doc: d, note: pay }))).data; await srvOpen(m.id); await openServer(); await new Promise(r => setTimeout(r, 300)); await openHistory(m.id); await new Promise(r => setTimeout(r, 500)); const on = [...document.querySelectorAll('*')].some(el => [...el.attributes].some(a => /^on/i.test(a.name))); closeDialog(); await srvApi('DELETE', '/diagrams/' + m.id); return { x: window.__x, on }; });

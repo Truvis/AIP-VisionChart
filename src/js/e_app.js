@@ -155,7 +155,10 @@ let saveT=0;
 function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;saveLocal();},500);}
 // Leaving or hiding the page inside that half second must not lose the change: save at once.
 const flushSave=()=>{if(!saveT)return;clearTimeout(saveT);saveT=0;saveLocal();};
-window.addEventListener('pagehide',flushSave);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
+window.addEventListener('pagehide',flushSave);
+// Work that could not be stored anywhere would be gone without a word: let the browser ask first.
+let nowhere=()=>saveWarned;window.addEventListener('beforeunload',e=>{flushSave();if(nowhere()){e.preventDefault();e.returnValue='';}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
 /* Autosave. localStorage holds a few MB; a document past that (a traced photo, a big picture) goes to IndexedDB and
    localStorage keeps only a pointer, so it still comes back after a reload. If neither can take it, the status bar says so
    and a toast says it once, instead of the old quiet "storage unavailable". */

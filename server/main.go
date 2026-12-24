@@ -192,9 +192,9 @@ func (s *server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// body reads { "doc": …, "note": "…", "auto": true }, at most the configured size. doc is a part of the
+// body reads { "doc": …, "note": "…", "auto": true, "own": true }, at most the configured size. doc is a part of the
 // buffer the request was read into, so a diagram is in memory once.
-func (s *server) body(w http.ResponseWriter, r *http.Request, use func(doc []byte, note string, auto bool)) {
+func (s *server) body(w http.ResponseWriter, r *http.Request, use func(doc []byte, note string, auto, own bool)) {
 	n := r.ContentLength
 	if n > s.cfg.maxBytes {
 		s.fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the diagram is larger than %d MB", s.cfg.maxBytes>>20))
@@ -226,7 +226,7 @@ func (s *server) body(w http.ResponseWriter, r *http.Request, use func(doc []byt
 		return
 	}
 	var doc []byte
-	note, auto, in := "", false, &scanner{b: buf.Bytes()}
+	note, auto, own, in := "", false, false, &scanner{b: buf.Bytes()}
 	in.object(func(key string) {
 		switch v := in.skip(); key {
 		case "doc":
@@ -235,10 +235,12 @@ func (s *server) body(w http.ResponseWriter, r *http.Request, use func(doc []byt
 			note = strings.TrimSpace(text(v))
 		case "auto":
 			auto = string(v) == "true"
+		case "own":
+			own = string(v) == "true"
 		}
 	})
 	short := []rune(note)
-	use(doc, string(short[:min(len(short), 200)]), auto)
+	use(doc, string(short[:min(len(short), 200)]), auto, own)
 }
 
 func (s *server) routes() http.Handler {
@@ -271,7 +273,7 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("GET /api/diagrams", s.lists("diagrams"))
 	api.HandleFunc("GET /api/trash", s.lists("trash"))
 	api.HandleFunc("POST /api/diagrams", func(w http.ResponseWriter, r *http.Request) {
-		s.body(w, r, func(doc []byte, note string, _ bool) {
+		s.body(w, r, func(doc []byte, note string, _, _ bool) {
 			m, err := s.store.create(doc, note)
 			if err != nil {
 				s.storeError(w, r, err)
@@ -297,8 +299,8 @@ func (s *server) routes() http.Handler {
 			s.fail(w, http.StatusPreconditionRequired, "If-Match must carry the revision this change is based on")
 			return
 		}
-		s.body(w, r, func(doc []byte, note string, auto bool) {
-			m, err := s.store.save(r.PathValue("id"), base, doc, note, auto)
+		s.body(w, r, func(doc []byte, note string, auto, own bool) {
+			m, err := s.store.save(r.PathValue("id"), base, doc, note, auto, own)
 			if err != nil {
 				s.storeError(w, r, err)
 				return

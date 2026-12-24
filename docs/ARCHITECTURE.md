@@ -193,6 +193,10 @@ Keyboard shortcuts go through one capture-phase dispatcher in `zk_keys.js`. It l
 in the command registry (`KCMDS`), including the user's overrides, so the older per-module key
 handlers only see keys the registry does not claim.
 
+`zm_keyboard.js` makes the canvas a Tab stop. `kbStops()` gives the order (zones and shapes from top to bottom, then
+connectors), `kbDescribe()` the sentence that goes to the status region `#say`. Tab past either end, or after Escape,
+is left to the browser, so the focus is never caught. In the library, `roveTiles()` leaves one Tab stop per category.
+
 ## Network model
 
 The VLANs on a link come from `edgeNet(e)`, built up in layers:

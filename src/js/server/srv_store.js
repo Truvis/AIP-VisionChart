@@ -67,9 +67,10 @@ async function srvPump(){while(QUEUE.length){const j=QUEUE[0];let ok=false;try{o
 // Take every waiting save of one diagram out of the queue (the one on its way stays).
 function srvUnqueue(key){const a=[];for(let i=QUEUE.length-1;i>0;i--)if(QUEUE[i].key===key)a.unshift(...QUEUE.splice(i,1));a.forEach(j=>j.end(false));return a;}
 async function srvSend(j){const link=LINKS[j.key],here=()=>doc.uid===j.key;if(!link&&j.auto)return false;if(here())srvStatus('Saving to the server…');
-  const pay=t=>`{"doc":${t},"auto":${j.auto},"note":${JSON.stringify(j.note)}}`;
+  // own: this browser saved the current version, too. Only then may an autosave replace it in the history.
+  const pay=t=>`{"doc":${t},"auto":${j.auto},"own":${!!(link&&link.own)},"note":${JSON.stringify(j.note)}}`;
   try{const r=link?await srvApi('PUT','/diagrams/'+link.id,pay(j.body),{'If-Match':String(link.rev)}):await srvApi('POST','/diagrams',pay(j.body));
-    LINKS[j.key]={id:r.data.id,rev:r.data.rev,h:srvHash(j.body)};SRV.sent.set(j.key,j.body);SRV.ready=true;SRV.told='';linksSave(j.key);srvBase(j.key);srvStatus();
+    LINKS[j.key]={id:r.data.id,rev:r.data.rev,h:srvHash(j.body),own:true};SRV.sent.set(j.key,j.body);SRV.ready=true;SRV.told='';linksSave(j.key);srvBase(j.key);srvStatus();
     if(!j.auto)toast(link?`Saved on the server as version ${r.data.rev}`:'Saved on the server. Changes from now on are saved there automatically.',link?2200:4500);return true;}
   catch(e){SRV.ready=e.status!==0;srvStatus();
     if(e.status===409){const all=[j,...srvUnqueue(j.key)],top=all[all.length-1],note=all.map(x=>x.note).filter(Boolean).pop()||'';
@@ -84,6 +85,8 @@ async function srvSend(j){const link=LINKS[j.key],here=()=>doc.uid===j.key;if(!l
 // Send what could not be sent: named versions and diagrams that are no longer open as they were, then the
 // open diagram as it is now.
 function srvRetry(){clearTimeout(SRV.retry);if(!SRV.signedIn)return;for(const j of SRV.unsent.splice(0))if(!j.auto||j.key!==doc.uid)srvQueue({key:j.key,body:j.body,auto:j.auto,note:j.note,title:j.title});if(srvLink())srvSave(true);}
+// Leaving is safe when the server has the diagram as it is now.
+nowhere=()=>saveWarned&&!(srvLink()&&SRV.sent.get(doc.uid)===srvBody());
 function srvLater(ms=2000){if(!srvLink()||!SRV.signedIn||SRV.asking)return;clearTimeout(SRV.timer);SRV.timer=setTimeout(()=>srvSave(true),ms);}
 // Every local autosave is followed by one to the server. Beside it stands the revision it is based on:
 // written by the tab that made the autosave, and raised only by that tab's own saves.
@@ -121,7 +124,7 @@ async function srvOpen(id,rev,keep=true){try{if(keep&&srvLink()&&!await srvSave(
 // At start-up and after signing in: is there something newer on the server than what this browser kept?
 async function srvCheck(){const key=doc.uid,l=srvLink();if(!l||!SRV.signedIn)return;const get=async p=>(await srvApi('GET','/diagrams/'+l.id+p)).data;
   try{const m=await get('/versions'),now=JSON.stringify(await get(''));if(doc.uid!==key||srvLink()!==l||QUEUE.length)return;   // saved or changed meanwhile: that save settles it
-    if(now===srvBody()){LINKS[key]={id:l.id,rev:m.rev,h:srvHash(now)};linksSave(key);SRV.sent.set(key,now);srvBase(key);srvStatus();return;}
+    if(now===srvBody()){LINKS[key]={id:l.id,rev:m.rev,h:srvHash(now),own:!!l.own&&m.rev===l.rev};linksSave(key);SRV.sent.set(key,now);srvBase(key);srvStatus();return;}
     if(m.rev===l.rev){srvSave(true);return;}
     // Unchanged here since the revision we know: just take the newer one. Otherwise ask.
     if(l.h===srvHash(srvBody()))srvOpen(l.id,0,false);else srvConflict(key,Object.assign({},m,{versions:m.versions.slice(-1)}));}

@@ -355,8 +355,9 @@ func (s *Store) create(data []byte, note string) (Meta, error) {
 
 // save stores a new revision if base is still the current one. Consecutive autosaves within the merge
 // window replace each other, so history shows stretches of work rather than keystrokes; anything saved
-// by hand or given a name, and the version before it, is never replaced.
-func (s *Store) save(id string, base int, data []byte, note string, auto bool) (Meta, error) {
+// by hand or given a name, and the version before it, is never replaced. own says that the caller saved the
+// current revision, too: an autosave never replaces the work of someone else.
+func (s *Store) save(id string, base int, data []byte, note string, auto, own bool) (Meta, error) {
 	title, pages, items, err := docInfo(data)
 	if err != nil {
 		return Meta{}, err
@@ -377,7 +378,7 @@ func (s *Store) save(id string, base int, data []byte, note string, auto bool) (
 		return m, err
 	}
 	var drop []int
-	if last := m.Versions[len(m.Versions)-1]; auto && last.Auto && !now.Before(last.Since) && now.Sub(last.Since) < s.merge { // not after the clock was set back
+	if last := m.Versions[len(m.Versions)-1]; auto && own && last.Auto && !now.Before(last.Since) && now.Sub(last.Since) < s.merge { // not after the clock was set back
 		v.Since = last.Since
 		drop = append(drop, last.Rev)
 		m.Versions = m.Versions[:len(m.Versions)-1]

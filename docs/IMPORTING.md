@@ -22,7 +22,7 @@ Whatever the source, the result is an ordinary page:
 | [A picture](#a-picture) | PNG, JPEG, WebP | as a layer to trace, or as YAML through an AI of your choice |
 | VisionChart | `.json` | everything |
 
-The examples below are in [`examples/`](../examples) and are imported by the test suite on every push.
+The examples below are in [`examples/`](../examples) and are imported by the test suite for every change.
 
 ## CSV inventory
 
