@@ -28,7 +28,8 @@ RUN CGO_ENABLED=0 GOFLAGS=-mod=readonly go build -trimpath -ldflags "-s -w -X ma
 FROM scratch
 COPY --from=server /out/visionchart-server /visionchart-server
 COPY --from=page /out/visionchart.html /app/visionchart.html
-COPY LICENSE THIRD_PARTY_NOTICES.md licenses /licenses/
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
+COPY licenses /licenses/
 # The volume starts out owned by the unprivileged user the server runs as.
 COPY --from=server --chown=65532:65532 /out/data /data
 USER 65532:65532

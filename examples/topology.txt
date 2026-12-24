@@ -1,0 +1,20 @@
+# VisionChart text topology: File → Import from text, or open this file.
+# source -> target : label     arrows; <- , <-> and -- (no arrow) work too, and links can be chained
+# name [type] address          declares a shape (type and address optional)
+# zone Name CIDR: a, b         puts shapes in a zone
+internet -> fw01 : WAN
+fw01 [firewall] 192.168.10.1
+fw01 -- core-sw-1 : trunk
+fw01 -- core-sw-2 : trunk
+core-sw-1 -- core-sw-2 : MLAG
+core-sw-1 -- pve01 : 10G
+core-sw-2 -- pve02 : 10G
+core-sw-1 -- nas01 : 10G
+core-sw-2 -- ap-lobby -- laptops [laptop]
+pve01 [hypervisor] 192.168.20.11
+pve02 [hypervisor] 192.168.20.12
+nas01 [nas] 192.168.20.20
+splunk [siem] 192.168.30.5
+fw01 -> splunk : syslog
+zone Servers 192.168.20.0/24: pve01, pve02, nas01
+zone Security 192.168.30.0/24: splunk

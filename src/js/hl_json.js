@@ -1,5 +1,5 @@
 /*
- * hl_json.js — import of Goblinmine homelab-diagram projects (.homelab.json, file format 1 to 3)
+ * hl_json.js: import of Goblinmine homelab-diagram projects (.homelab.json, file format 1 to 3)
  *
  * homelab-diagram (github.com/Goblinmine/homelab-diagram, MIT) draws the cable-level posters many
  * homelab posts use. Its current editor saves a JSON project instead of the older inventory.yaml.

@@ -1,5 +1,5 @@
 /*
- * jb_import.js — importers for text, Mermaid, CSV and draw.io entry points, and the CSV inventory
+ * jb_import.js: importers for text, Mermaid, CSV and draw.io entry points, and the CSV inventory
  * export that reads back in
  *
  * Every importer builds ordinary nodes and connectors, runs them through cleanItems()
@@ -48,13 +48,13 @@ const zoneItem=()=>LIB.find(i=>i.id==='z_zone');
 function startImport(name,newPg){return newPg?newPage(uniquePageName(name)):pg();}
 function addZone(p,label,k,cidr){const z=makeNode(zoneItem(),0,0);z.label=label;z.layer=p.activeLayer;z.style.color=CB_PAL[k%CB_PAL.length];if(cidr){z.style.tag=cidr;z.data={cidr};}return z;}
 // Clean the new items, lay them out, add the page and commit once. made: shapes, zones: containers,
-// parentOf: Map id -> zone id.
+// parentOf: Map id -> zone id, dir: LR, RL, TB, BT, or '' for whichever fits a screen better.
 function finishImport(p,made,zones,parentOf,dir,msg){
   const isNew=!doc.pages.includes(p),old=new Set([...made,...zones].map(o=>o.id));
   if(isNew){p.nodes=[...zones,...made];}else{p.nodes=[...p.nodes.filter(n=>n.kind==='container'&&!old.has(n.id)),...zones,...p.nodes.filter(n=>n.kind!=='container'&&!old.has(n.id)),...made];}
   const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;
   const others=isNew?[]:p.nodes.filter(n=>!old.has(n.id));const b=others.length?unionBox(others.map(labelBox)):null;
-  compoundLayout(p,made,zones,parentOf,dir,b?b.x:40,b?b.y+b.h+80:40);
+  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);
   if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
   sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
 
@@ -87,7 +87,7 @@ buildFromText=function(txt,newPg){if(/^\s*(flowchart|graph)\b/m.test(txt))return
   for(const[k,n]of T.nodes){const o=makeNode(guessItem(n.name,n.type),0,0);o.label=n.name;o.layer=p.activeLayer;if(n.ip)o.data={ip:n.ip,show:true};made.push(o);ids.set(k,o.id);}
   const zones=T.zones.map((z,i)=>{const o=addZone(p,z.name,i,z.cidr);z.members.forEach(k=>parentOf.set(ids.get(k),o.id));return o;});
   for(const l of T.links){const e=makeEdge({id:ids.get(l.a),port:'auto'},{id:ids.get(l.b),port:'auto'},{label:l.label});e.layer=p.activeLayer;e.style.start=l.start;e.style.end=l.end;p.edges.push(e);}
-  return finishImport(p,made,zones,parentOf,'LR',`Built ${made.length} shape${made.length===1?'':'s'}`+(T.skipped.length?`. ${T.skipped.length} line${T.skipped.length>1?'s':''} could not be read`:''));};
+  return finishImport(p,made,zones,parentOf,'',`Built ${made.length} shape${made.length===1?'':'s'}`+(T.skipped.length?`. ${T.skipped.length} line${T.skipped.length>1?'s':''} could not be read`:''));};
 
 /* ---------- Mermaid flowcharts ---------- */
 // Node brackets, longest first: [open, closers, shape type]. '' = a plain box (or an icon when the
@@ -213,7 +213,7 @@ importCSV=function(text,name){const rows=parseCSV(text);if(rows.length<2)throw n
         if(!t){missing.add(s);continue;}if(t===n)continue;const k=[n.id,t.id].sort().join();if(pair.has(k))continue;pair.add(k);const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}}
     total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
   // Clean and lay out every page first, then add them together so one undo removes the import.
-  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;compoundLayout(p,made,zones,parentOf,'TB');}
+  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);}
   const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());
   const miss=[...missing];toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:''),miss.length?7000:2600);
   return done.map(d=>d[0]);};

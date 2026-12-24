@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UCe4dKZMG+HqGj/6EN/quXfOUmpZlE6AgML6+A/0Jqs='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/bt3nDbO9lsUuQ+ertf9RU0eP04ZvDrYftmJZXt4z5g='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -583,7 +583,7 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   -->
   <div id="main">
     <aside id="lib" aria-label="Shape library"><h2 class="sr-only">Shape library</h2>
-      <div class="pane-head"><input id="libSearch" type="text" placeholder="Search 230+ shapes" aria-label="Search shapes"><button class="ibtn drawer-close" data-close="lib" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="pane-head"><input id="libSearch" type="text" placeholder="Search shapes" aria-label="Search shapes"><button class="ibtn drawer-close" data-close="lib" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <div class="lib-scroll" id="libList"></div>
     </aside>
 
@@ -3996,7 +3996,7 @@ stage.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Fil
 stage.addEventListener('drop',async e=>{const f=e.dataTransfer.files[0];if(!f)return;e.preventDefault();if(f.type.startsWith('image/'))readImage(f);else await importText(await f.text(),f.name);});
 
 /*
- * ja_layout.js — automatic layout that keeps zones together
+ * ja_layout.js: automatic layout that keeps zones together
  *
  * Used by the importers (jb_import.js) and by Arrange > Auto layout. It works in three steps:
  *
@@ -4080,8 +4080,9 @@ function layoutLevel(items,links,dir,rankGap){
   const blocks=[],single=[];for(const c of comps.values()){if(c.length===1){single.push(c[0]);continue;}const ids=new Set(c.map(o=>o.id));blocks.push(layerItems(c,links.filter(l=>ids.has(l[0])),dir,rankGap));}
   blocks.sort((a,b)=>b.w*b.h-a.w*a.h);
   if(single.length){
-    // Grid of the unconnected items: about 1.6 times as wide as it is tall.
-    const cw=Math.max(...single.map(o=>o.w))+LAY.sib,ch=Math.max(...single.map(o=>o.h))+LAY.sib;const cols=Math.max(1,Math.min(single.length,Math.round(Math.sqrt(single.length*1.6*ch/cw))||1));
+    // Grid of the unconnected items: about 1.6 times as wide as it is tall. A handful in a diagram that
+    // runs sideways goes in one column, so links to one do not cross the others.
+    const cw=Math.max(...single.map(o=>o.w))+LAY.sib,ch=Math.max(...single.map(o=>o.h))+LAY.sib;const side=dir==='LR'||dir==='RL';const cols=side&&single.length<=4&&links.length+blocks.length===0?1:Math.max(1,Math.min(single.length,Math.round(Math.sqrt(single.length*1.6*ch/cw))||1));
     // Every second row is shifted by half a cell: a cable from above to the second row then passes
     // between two shapes of the first row instead of through one.
     const rows=Math.ceil(single.length/cols),shift=rows>1&&cols>1?cw/2:0;
@@ -4129,6 +4130,11 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40){
   // Waypoints were drawn for the old positions.
   for(const e of p.edges)if((e.s.id&&known.has(e.s.id))||(e.t.id&&known.has(e.t.id)))e.pts=[];}
 
+// For formats that do not say which way they run (CSV, text): try left to right and top to bottom, and
+// keep the one whose outline is closer to the shape of a screen.
+function layoutToFit(p,nodes,zones,parentOf,x0=40,y0=40){const off=dir=>{compoundLayout(p,nodes,zones,parentOf,dir,x0,y0);const b=unionBox([...nodes,...zones].map(labelBox));return Math.abs(Math.log(b.w/Math.max(1,b.h)/1.6));};
+  const lr=off('LR'),tb=off('TB');if(lr<tb)off('LR');}
+
 // Which zone each shape or zone sits in: the smallest container (racks and swimlanes excluded)
 // around its centre that is larger than itself.
 function zoneParents(items,zones){const m=new Map();const boxes=zones.map(z=>({z,b:nodeBox(z)})).sort((a,b)=>a.b.w*a.b.h-b.b.w*b.b.h);
@@ -4150,7 +4156,7 @@ const _alJ0=autoLayout;autoLayout=function(kind,dir='LR'){
   for(const n of p.nodes){const r=inRack.get(n.id);if(!r)continue;const now=p.nodes.find(z=>z.id===r),o=from.get(r);n.x+=now.x-o.x;n.y+=now.y-o.y;}
   commit();requestRender();fit();toast('Layout applied');};
 /*
- * jb_import.js — importers for text, Mermaid, CSV and draw.io entry points, and the CSV inventory
+ * jb_import.js: importers for text, Mermaid, CSV and draw.io entry points, and the CSV inventory
  * export that reads back in
  *
  * Every importer builds ordinary nodes and connectors, runs them through cleanItems()
@@ -4199,13 +4205,13 @@ const zoneItem=()=>LIB.find(i=>i.id==='z_zone');
 function startImport(name,newPg){return newPg?newPage(uniquePageName(name)):pg();}
 function addZone(p,label,k,cidr){const z=makeNode(zoneItem(),0,0);z.label=label;z.layer=p.activeLayer;z.style.color=CB_PAL[k%CB_PAL.length];if(cidr){z.style.tag=cidr;z.data={cidr};}return z;}
 // Clean the new items, lay them out, add the page and commit once. made: shapes, zones: containers,
-// parentOf: Map id -> zone id.
+// parentOf: Map id -> zone id, dir: LR, RL, TB, BT, or '' for whichever fits a screen better.
 function finishImport(p,made,zones,parentOf,dir,msg){
   const isNew=!doc.pages.includes(p),old=new Set([...made,...zones].map(o=>o.id));
   if(isNew){p.nodes=[...zones,...made];}else{p.nodes=[...p.nodes.filter(n=>n.kind==='container'&&!old.has(n.id)),...zones,...p.nodes.filter(n=>n.kind!=='container'&&!old.has(n.id)),...made];}
   const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;
   const others=isNew?[]:p.nodes.filter(n=>!old.has(n.id));const b=others.length?unionBox(others.map(labelBox)):null;
-  compoundLayout(p,made,zones,parentOf,dir,b?b.x:40,b?b.y+b.h+80:40);
+  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);
   if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
   sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
 
@@ -4238,7 +4244,7 @@ buildFromText=function(txt,newPg){if(/^\s*(flowchart|graph)\b/m.test(txt))return
   for(const[k,n]of T.nodes){const o=makeNode(guessItem(n.name,n.type),0,0);o.label=n.name;o.layer=p.activeLayer;if(n.ip)o.data={ip:n.ip,show:true};made.push(o);ids.set(k,o.id);}
   const zones=T.zones.map((z,i)=>{const o=addZone(p,z.name,i,z.cidr);z.members.forEach(k=>parentOf.set(ids.get(k),o.id));return o;});
   for(const l of T.links){const e=makeEdge({id:ids.get(l.a),port:'auto'},{id:ids.get(l.b),port:'auto'},{label:l.label});e.layer=p.activeLayer;e.style.start=l.start;e.style.end=l.end;p.edges.push(e);}
-  return finishImport(p,made,zones,parentOf,'LR',`Built ${made.length} shape${made.length===1?'':'s'}`+(T.skipped.length?`. ${T.skipped.length} line${T.skipped.length>1?'s':''} could not be read`:''));};
+  return finishImport(p,made,zones,parentOf,'',`Built ${made.length} shape${made.length===1?'':'s'}`+(T.skipped.length?`. ${T.skipped.length} line${T.skipped.length>1?'s':''} could not be read`:''));};
 
 /* ---------- Mermaid flowcharts ---------- */
 // Node brackets, longest first: [open, closers, shape type]. '' = a plain box (or an icon when the
@@ -4364,7 +4370,7 @@ importCSV=function(text,name){const rows=parseCSV(text);if(rows.length<2)throw n
         if(!t){missing.add(s);continue;}if(t===n)continue;const k=[n.id,t.id].sort().join();if(pair.has(k))continue;pair.add(k);const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}}
     total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
   // Clean and lay out every page first, then add them together so one undo removes the import.
-  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;compoundLayout(p,made,zones,parentOf,'TB');}
+  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);}
   const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());
   const miss=[...missing];toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:''),miss.length?7000:2600);
   return done.map(d=>d[0]);};
@@ -6182,14 +6188,15 @@ const _eNet0=edgeNet;edgeNet=function(e,p=pg()){if(e.data&&e.data.routed&&!e.dat
 const _eis0=edgeIfSection;edgeIfSection=function(e){const h=_eis0(e);return h.replace('</div>\n    <div class="fld"><span>VLANs on this link</span>',`</div><label class="chk"><input type="checkbox" data-eroute ${e.data?.routed?'checked':''}> Routed / logical link (carries no VLAN)</label>\n    <div class="fld"><span>VLANs on this link</span>`);};
 $('#propBody').addEventListener('change',ev=>{const el=ev.target;if(el.dataset.eroute==null)return;const e=selEdges()[0];if(!e)return;e.data=e.data||{};if(el.checked)e.data.routed=true;else delete e.data.routed;commit();requestRender();renderProps();});
 /*
- * u_drill.js — drill-down: double-clicking a shape opens its linked detail page, creating one if
- * needed, with a Back button and Alt+← to return; plus F2 to edit text and tag colour presets
+ * u_drill.js — drill-down: double-clicking a shape that has a linked detail page opens that page,
+ * with a Back button and Alt+← to return; plus F2 to edit text and tag colour presets
  *
- * Drill-down is on by default (View > Double-click opens linked page). With it on, Alt / Ctrl /
- * Cmd + double-click, Enter or F2 still edit a shape's text; text labels, notes and tables always
- * edit on double-click.
+ * A shape without a linked page has its text edited, as everywhere else: a double-click never creates
+ * a page by surprise. Detail pages are created from the context menu. With drill-down on (View >
+ * Double-click opens linked page, the default), Alt / Ctrl / Cmd + double-click, Enter or F2 edit the
+ * text of a linked shape; text labels, notes and tables always edit on double-click.
  */
-/* ============================== DRILL-DOWN (double-click opens or creates a linked page) ============================== */
+/* ============================== DRILL-DOWN (double-click opens the linked page) ============================== */
 let drillMode=LS.get('patchbay.drill')!=='0';
 // Shapes whose double-click always edits text.
 const textFirst=n=>n.kind==='table'||(n.kind==='shape'&&['text','note'].includes(n.type));
@@ -6217,8 +6224,8 @@ function drillInto(n){const from=pg();const link=n.data?.link&&doc.pages.find(p=
   const hint=makeNode(LIB.find(i=>i.id==='s_text_basic'),400,100);Object.assign(hint,{label:`Detail page for “${n.label||kindName(n)}” on ${from.name}. Double-click that shape to come back here; ← Back returns you.`,w:600,h:30,x:150,y:84});Object.assign(hint.style,{fs:12,align:'left',text:'auto'});p.nodes.push(hint);
   n.data=n.data||{};n.data.link=p.id;p.parent=from.id;let at=doc.pages.indexOf(from)+1;while(at<doc.pages.length&&isDescendant(doc.pages[at],from))at++;doc.pages.splice(at,0,p);navStack.push(from.id);commit();renderPages();switchPage(at);setTimeout(()=>fit(),30);updateBack();
   toast(`Created page “${name}” linked to this shape`);}
-const _odD0=onDouble;onDouble=function(hit,w,e){if(drillMode&&hit&&hit.type==='node'&&!(e&&(e.altKey||e.ctrlKey||e.metaKey))){const n=nodeById(hit.id);if(n&&!textFirst(n)){selectOnly([n.id]);drillInto(n);return;}}return _odD0(hit,w,e);};
-function setDrillMode(on){drillMode=on;LS.set('patchbay.drill',on?'1':'0');toast(on?'Double-click opens or creates a linked page. Enter or F2 edits text.':'Double-click edits text. Use the right-click menu to open linked pages.');}
+const _odD0=onDouble;onDouble=function(hit,w,e){if(drillMode&&hit&&hit.type==='node'&&!(e&&(e.altKey||e.ctrlKey||e.metaKey))){const n=nodeById(hit.id);if(n&&!textFirst(n)&&n.data?.link&&doc.pages.some(q=>q.id===n.data.link)){selectOnly([n.id]);drillInto(n);return;}}return _odD0(hit,w,e);};
+function setDrillMode(on){drillMode=on;LS.set('patchbay.drill',on?'1':'0');toast(on?'Double-click opens a shape’s linked page, if it has one. Enter or F2 edits its text.':'Double-click edits text. Use the right-click menu to open linked pages.');}
 /* F2 edits the selected shape's text (Enter already does) */
 document.addEventListener('keydown',e=>{if(e.key==='F2'&&!e.target.closest('input,textarea,select,[contenteditable]')){const n=selNodes()[0],ed=selEdges()[0];if(n){e.preventDefault();editLabel(n);}else if(ed){e.preventDefault();editLabel(ed,true);}}});
 /* right-click: drill-down items + finer layer order */
@@ -7890,7 +7897,8 @@ function sanitizeDoc(d){if(!plainObj(d)||!Array.isArray(d.pages))return{doc:d,fi
     if(p.color!=null&&!(typeof p.color==='string'&&SAFE_COLOR.test(p.color))){delete p.color;fixed++;}
     p.layers=(Array.isArray(p.layers)?p.layers:[]).filter(plainObj).map(l=>{if(!SAFE_ID.test(String(l.id))){l.id=uid();fixed++;}if(typeof l.name!=='string')l.name=String(l.name??'Layer');return l;});
     if(!p.layers.length)p.layers=[{id:'L1',name:'Base',visible:true,locked:false}];if(!p.layers.some(l=>l.id===p.activeLayer))p.activeLayer=p.layers[0].id;
-    if(plainObj(p.settings)){const s=cleanStyle(p.settings);if(JSON.stringify(s)!==JSON.stringify(p.settings))fixed++;p.settings=s;}
+    if(plainObj(p.settings)){const s=cleanStyle(p.settings);if(JSON.stringify(s)!==JSON.stringify(p.settings))fixed++;p.settings=s;}else if(p.settings!=null){delete p.settings;fixed++;}
+    if(p.view!=null&&!plainObj(p.view)){delete p.view;fixed++;}
     if(plainObj(p.view))p.view={x:num(p.view.x,80),y:num(p.view.y,60),z:clamp(num(p.view.z,1),.05,8)};
     const r=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=r.nodes;p.edges=r.edges;fixed+=r.fixed;
     if(p.parent!=null&&!SAFE_ID.test(String(p.parent))){delete p.parent;fixed++;}}
@@ -8754,7 +8762,7 @@ const hlyCSS=document.createElement('style');hlyCSS.textContent=`.hly-sum{border
 .hly-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.hly-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}.hly-card h4{margin:0;font-size:13px}.hly-card p{margin:0;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
 .hly-paste{width:100%;min-height:140px;font-size:12px;resize:vertical}@media (max-width:700px){.hly-cols{grid-template-columns:1fr}}`;document.head.appendChild(hlyCSS);
 /*
- * hl_json.js — import of Goblinmine homelab-diagram projects (.homelab.json, file format 1 to 3)
+ * hl_json.js: import of Goblinmine homelab-diagram projects (.homelab.json, file format 1 to 3)
  *
  * homelab-diagram (github.com/Goblinmine/homelab-diagram, MIT) draws the cable-level posters many
  * homelab posts use. Its current editor saves a JSON project instead of the older inventory.yaml.
@@ -9315,10 +9323,10 @@ const vrCSS=document.createElement('style');vrCSS.textContent=`.dlg.xl{width:min
 .vrleft{overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:6px}.vrleft>*{flex-shrink:0}.vrleft h4{margin:10px 0 2px;font-size:12.5px}.vrleft .fld input{width:100%}.vrleft .btn.sm{height:28px;font-size:12px;align-self:flex-start}
 .vrstyles{display:grid;grid-template-columns:1fr 1fr;gap:6px}.vrstyles button{text-align:left;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:2px}.vrstyles button b{font-size:12.5px;font-weight:600}.vrstyles button span{font-size:11px;line-height:1.3;color:var(--ink-2)}.vrstyles button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .vrright{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}.vrbar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel-2)}
-.vrprev{flex:1;overflow:auto;background:repeating-conic-gradient(var(--panel-2) 0 25%,var(--panel) 0 50%) 0 0/20px 20px}.vrprev svg{display:block}.vrpics{border:1px solid var(--line);border-radius:8px;padding:4px 8px}.vrpics summary{cursor:pointer;font-size:12.5px}
+.vrbar .seg{flex:none}.vrbar .seg button{min-width:52px;padding:0 10px}.vrprev{flex:1;overflow:auto;background:repeating-conic-gradient(var(--panel-2) 0 25%,var(--panel) 0 50%) 0 0/20px 20px}.vrprev svg{display:block}.vrpics{border:1px solid var(--line);border-radius:8px;padding:4px 8px}.vrpics summary{cursor:pointer;font-size:12.5px}
 .vrscale{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap}@media (max-width:900px){.vrwrap{display:flex;flex-direction:column;gap:14px;height:auto;min-height:auto}.vrleft{overflow:visible;padding-right:0;flex:none}.vrright{order:-1;height:52vh;flex:none}}`;document.head.appendChild(vrCSS);
 /*
- * hl_board.js — visual report styles: architecture board, service catalogue and IP plan
+ * hl_board.js: visual report styles: architecture board, service catalogue and IP plan
  *
  * Reports > Visual report offers four styles over the same model (hlExtract, hl_model.js) and the same
  * redaction (vrRedact, hl_report.js):

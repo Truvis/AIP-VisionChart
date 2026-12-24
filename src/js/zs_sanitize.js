@@ -81,7 +81,8 @@ function sanitizeDoc(d){if(!plainObj(d)||!Array.isArray(d.pages))return{doc:d,fi
     if(p.color!=null&&!(typeof p.color==='string'&&SAFE_COLOR.test(p.color))){delete p.color;fixed++;}
     p.layers=(Array.isArray(p.layers)?p.layers:[]).filter(plainObj).map(l=>{if(!SAFE_ID.test(String(l.id))){l.id=uid();fixed++;}if(typeof l.name!=='string')l.name=String(l.name??'Layer');return l;});
     if(!p.layers.length)p.layers=[{id:'L1',name:'Base',visible:true,locked:false}];if(!p.layers.some(l=>l.id===p.activeLayer))p.activeLayer=p.layers[0].id;
-    if(plainObj(p.settings)){const s=cleanStyle(p.settings);if(JSON.stringify(s)!==JSON.stringify(p.settings))fixed++;p.settings=s;}
+    if(plainObj(p.settings)){const s=cleanStyle(p.settings);if(JSON.stringify(s)!==JSON.stringify(p.settings))fixed++;p.settings=s;}else if(p.settings!=null){delete p.settings;fixed++;}
+    if(p.view!=null&&!plainObj(p.view)){delete p.view;fixed++;}
     if(plainObj(p.view))p.view={x:num(p.view.x,80),y:num(p.view.y,60),z:clamp(num(p.view.z,1),.05,8)};
     const r=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=r.nodes;p.edges=r.edges;fixed+=r.fixed;
     if(p.parent!=null&&!SAFE_ID.test(String(p.parent))){delete p.parent;fixed++;}}

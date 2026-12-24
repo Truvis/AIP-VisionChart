@@ -1,5 +1,5 @@
 /*
- * ja_layout.js — automatic layout that keeps zones together
+ * ja_layout.js: automatic layout that keeps zones together
  *
  * Used by the importers (jb_import.js) and by Arrange > Auto layout. It works in three steps:
  *
@@ -83,8 +83,9 @@ function layoutLevel(items,links,dir,rankGap){
   const blocks=[],single=[];for(const c of comps.values()){if(c.length===1){single.push(c[0]);continue;}const ids=new Set(c.map(o=>o.id));blocks.push(layerItems(c,links.filter(l=>ids.has(l[0])),dir,rankGap));}
   blocks.sort((a,b)=>b.w*b.h-a.w*a.h);
   if(single.length){
-    // Grid of the unconnected items: about 1.6 times as wide as it is tall.
-    const cw=Math.max(...single.map(o=>o.w))+LAY.sib,ch=Math.max(...single.map(o=>o.h))+LAY.sib;const cols=Math.max(1,Math.min(single.length,Math.round(Math.sqrt(single.length*1.6*ch/cw))||1));
+    // Grid of the unconnected items: about 1.6 times as wide as it is tall. A handful in a diagram that
+    // runs sideways goes in one column, so links to one do not cross the others.
+    const cw=Math.max(...single.map(o=>o.w))+LAY.sib,ch=Math.max(...single.map(o=>o.h))+LAY.sib;const side=dir==='LR'||dir==='RL';const cols=side&&single.length<=4&&links.length+blocks.length===0?1:Math.max(1,Math.min(single.length,Math.round(Math.sqrt(single.length*1.6*ch/cw))||1));
     // Every second row is shifted by half a cell: a cable from above to the second row then passes
     // between two shapes of the first row instead of through one.
     const rows=Math.ceil(single.length/cols),shift=rows>1&&cols>1?cw/2:0;
@@ -131,6 +132,11 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40){
   put(null,x0,y0);
   // Waypoints were drawn for the old positions.
   for(const e of p.edges)if((e.s.id&&known.has(e.s.id))||(e.t.id&&known.has(e.t.id)))e.pts=[];}
+
+// For formats that do not say which way they run (CSV, text): try left to right and top to bottom, and
+// keep the one whose outline is closer to the shape of a screen.
+function layoutToFit(p,nodes,zones,parentOf,x0=40,y0=40){const off=dir=>{compoundLayout(p,nodes,zones,parentOf,dir,x0,y0);const b=unionBox([...nodes,...zones].map(labelBox));return Math.abs(Math.log(b.w/Math.max(1,b.h)/1.6));};
+  const lr=off('LR'),tb=off('TB');if(lr<tb)off('LR');}
 
 // Which zone each shape or zone sits in: the smallest container (racks and swimlanes excluded)
 // around its centre that is larger than itself.

@@ -1,12 +1,13 @@
 /*
- * u_drill.js — drill-down: double-clicking a shape opens its linked detail page, creating one if
- * needed, with a Back button and Alt+← to return; plus F2 to edit text and tag colour presets
+ * u_drill.js — drill-down: double-clicking a shape that has a linked detail page opens that page,
+ * with a Back button and Alt+← to return; plus F2 to edit text and tag colour presets
  *
- * Drill-down is on by default (View > Double-click opens linked page). With it on, Alt / Ctrl /
- * Cmd + double-click, Enter or F2 still edit a shape's text; text labels, notes and tables always
- * edit on double-click.
+ * A shape without a linked page has its text edited, as everywhere else: a double-click never creates
+ * a page by surprise. Detail pages are created from the context menu. With drill-down on (View >
+ * Double-click opens linked page, the default), Alt / Ctrl / Cmd + double-click, Enter or F2 edit the
+ * text of a linked shape; text labels, notes and tables always edit on double-click.
  */
-/* ============================== DRILL-DOWN (double-click opens or creates a linked page) ============================== */
+/* ============================== DRILL-DOWN (double-click opens the linked page) ============================== */
 let drillMode=LS.get('patchbay.drill')!=='0';
 // Shapes whose double-click always edits text.
 const textFirst=n=>n.kind==='table'||(n.kind==='shape'&&['text','note'].includes(n.type));
@@ -34,8 +35,8 @@ function drillInto(n){const from=pg();const link=n.data?.link&&doc.pages.find(p=
   const hint=makeNode(LIB.find(i=>i.id==='s_text_basic'),400,100);Object.assign(hint,{label:`Detail page for “${n.label||kindName(n)}” on ${from.name}. Double-click that shape to come back here; ← Back returns you.`,w:600,h:30,x:150,y:84});Object.assign(hint.style,{fs:12,align:'left',text:'auto'});p.nodes.push(hint);
   n.data=n.data||{};n.data.link=p.id;p.parent=from.id;let at=doc.pages.indexOf(from)+1;while(at<doc.pages.length&&isDescendant(doc.pages[at],from))at++;doc.pages.splice(at,0,p);navStack.push(from.id);commit();renderPages();switchPage(at);setTimeout(()=>fit(),30);updateBack();
   toast(`Created page “${name}” linked to this shape`);}
-const _odD0=onDouble;onDouble=function(hit,w,e){if(drillMode&&hit&&hit.type==='node'&&!(e&&(e.altKey||e.ctrlKey||e.metaKey))){const n=nodeById(hit.id);if(n&&!textFirst(n)){selectOnly([n.id]);drillInto(n);return;}}return _odD0(hit,w,e);};
-function setDrillMode(on){drillMode=on;LS.set('patchbay.drill',on?'1':'0');toast(on?'Double-click opens or creates a linked page. Enter or F2 edits text.':'Double-click edits text. Use the right-click menu to open linked pages.');}
+const _odD0=onDouble;onDouble=function(hit,w,e){if(drillMode&&hit&&hit.type==='node'&&!(e&&(e.altKey||e.ctrlKey||e.metaKey))){const n=nodeById(hit.id);if(n&&!textFirst(n)&&n.data?.link&&doc.pages.some(q=>q.id===n.data.link)){selectOnly([n.id]);drillInto(n);return;}}return _odD0(hit,w,e);};
+function setDrillMode(on){drillMode=on;LS.set('patchbay.drill',on?'1':'0');toast(on?'Double-click opens a shape’s linked page, if it has one. Enter or F2 edits its text.':'Double-click edits text. Use the right-click menu to open linked pages.');}
 /* F2 edits the selected shape's text (Enter already does) */
 document.addEventListener('keydown',e=>{if(e.key==='F2'&&!e.target.closest('input,textarea,select,[contenteditable]')){const n=selNodes()[0],ed=selEdges()[0];if(n){e.preventDefault();editLabel(n);}else if(ed){e.preventDefault();editLabel(ed,true);}}});
 /* right-click: drill-down items + finer layer order */

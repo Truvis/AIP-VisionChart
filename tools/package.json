@@ -2,11 +2,14 @@
   "name": "visionchart-tools",
   "version": "1.0.0",
   "private": true,
-  "description": "Development tools for VisionChart: pass/fail checks that dist/visionchart.html is self-contained and never reaches the network, and the README screenshot generator. Nothing here ships in the app.",
+  "description": "Development tools for VisionChart: checks that dist/visionchart.html is self-contained and never reaches the network, the functional tests, the speed measurement and the README screenshot generator. Nothing here ships in the app.",
   "scripts": {
     "check:static": "node check-static.js",
     "check:offline": "node check-offline.js",
     "check": "node check-static.js && node check-offline.js",
+    "test": "node --test test/import.test.js test/edit.test.js test/report.test.js test/security.test.js test/speed.test.js",
+    "test:server": "node test/server.e2e.js",
+    "measure": "node measure.js",
     "screenshots": "node screenshots.js"
   },
   "engines": {

@@ -1,5 +1,5 @@
 /*
- * srv_store.js — saving to the VisionChart server (Docker build only)
+ * srv_store.js: saving to the VisionChart server (Docker build only)
  *
  * build.py leaves this file out of dist/visionchart.html; only the page the server hands out has it.
  * It is the one place in the project that makes requests, and all of them go through srvApi() to the
@@ -18,7 +18,8 @@
 /* ============================== SERVER STORAGE ============================== */
 const LINKS=(()=>{try{const m=JSON.parse(LS.get('patchbay.srv')||'{}');return m&&typeof m==='object'&&!Array.isArray(m)?m:{};}catch(_){return{};}})();
 const SRV={ready:false,signedIn:false,password:true,busy:false,again:false,timer:0,sent:new Map(),asking:false,maxBytes:25<<20};
-function linksSave(){const keys=Object.keys(LINKS);for(const k of keys.slice(0,Math.max(0,keys.length-40)))delete LINKS[k];LS.set('patchbay.srv',JSON.stringify(LINKS));}
+// Store the link of one diagram. Other tabs keep theirs in the same place, so only this key is changed.
+function linksSave(key){let m={};try{m=JSON.parse(LS.get('patchbay.srv')||'{}')||{};}catch(_){}delete m[key];if(LINKS[key])m[key]=LINKS[key];const old=Object.keys(m);for(const k of old.slice(0,Math.max(0,old.length-40)))delete m[k];LS.set('patchbay.srv',JSON.stringify(m));}
 const srvLink=()=>doc.uid?LINKS[doc.uid]:undefined;
 // The document as it is sent. View (pan and zoom) and the session id stay out, so scrolling around is
 // not a change, and two saves of the same content are recognised as equal.
@@ -51,10 +52,10 @@ async function srvSave(auto,note=''){if(!SRV.signedIn){if(auto)return false;if(!
   if(auto&&SRV.sent.get(key)===body)return true;if(body.length>SRV.maxBytes){srvStatus('Too large for the server · kept in this browser');if(!auto)toast('This diagram is larger than the server accepts. Export it as a file instead.',6000);return false;}
   SRV.busy=true;srvStatus('Saving to the server…');const pay=`{"doc":${body},"auto":${!!auto},"note":${JSON.stringify(note)}}`;
   try{const r=link?await srvApi('PUT','/diagrams/'+link.id,pay,{'If-Match':String(link.rev)}):await srvApi('POST','/diagrams',pay);
-    LINKS[key]={id:r.data.id,rev:r.data.rev};SRV.sent.set(key,body);SRV.ready=true;linksSave();srvStatus();if(!auto)toast(link?`Saved on the server as version ${r.data.rev}`:'Saved on the server. Changes from now on are saved there automatically.',link?2200:4500);return true;}
+    LINKS[key]={id:r.data.id,rev:r.data.rev};SRV.sent.set(key,body);SRV.ready=true;linksSave(key);srvStatus();if(!auto)toast(link?`Saved on the server as version ${r.data.rev}`:'Saved on the server. Changes from now on are saved there automatically.',link?2200:4500);return true;}
   catch(e){SRV.ready=e.status!==0;srvStatus();if(e.status===409)srvConflict(key,e.data.current);
     else if(e.status===401&&!auto)setTimeout(async()=>{if(await srvSignIn(false))srvSave(false,note);});   // the session ended: ask, then save
-   else if(e.status===404&&link){delete LINKS[key];linksSave();srvStatus();toast('This diagram is no longer on the server (deleted or in the trash). Ctrl+S saves it as a new one.',7000);}
+   else if(e.status===404&&link){delete LINKS[key];linksSave(key);srvStatus();toast('This diagram is no longer on the server (deleted or in the trash). Ctrl+S saves it as a new one.',7000);}
     else if(e.status===0){SRV.timer=setTimeout(()=>srvSave(true),15000);if(!auto)toast('The server cannot be reached. Your work is kept in this browser and sent when the server is back.',6000);}else if(!auto||e.status!==401)toast('Not saved on the server: '+e.message,6000);return false;}
   finally{SRV.busy=false;if(SRV.again){SRV.again=false;srvLater(200);}}}
 function srvLater(ms=2000){if(!srvLink()||!SRV.signedIn||SRV.asking)return;clearTimeout(SRV.timer);SRV.timer=setTimeout(()=>srvSave(true),ms);}
@@ -81,7 +82,7 @@ const _odV0=openDoc;openDoc=function(d){if(d&&typeof d==='object'&&Array.isArray
 for(const f of[()=>{const u=undo;undo=function(){const r=u.apply(this,arguments);srvStatus();return r;};},()=>{const u=redo;redo=function(){const r=u.apply(this,arguments);srvStatus();return r;};}])f();
 async function srvOpen(id,rev){try{const r=await srvApi('GET','/diagrams/'+id+(rev?'/versions/'+rev:''));const d=r.data;if(!d||d.app!=='patchbay')throw new Error('that is not a diagram');
     let cur=+(r.etag||'').replace(/\D/g,'');if(rev)cur=(await srvApi('GET','/diagrams/'+id+'/versions')).data.rev;
-    if(srvLink())await srvSave(true);d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave();_srvOpening=true;try{openDoc(d);}finally{_srvOpening=false;}
+    if(srvLink())await srvSave(true);d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave(d.uid);_srvOpening=true;try{openDoc(d);}finally{_srvOpening=false;}
     if(!rev)SRV.sent.set(d.uid,srvBody());srvStatus();toast(rev?`Version ${rev} is back as the current diagram. Undo returns to the newer one.`:'Opened '+doc.title,rev?5000:2200);if(rev)srvSave(false,`Restored version ${rev}`);return true;}
   catch(e){toast('Could not open it: '+e.message,5000);return false;}}
 
@@ -91,7 +92,7 @@ async function srvCheck(){const l=srvLink();if(!l||!SRV.signedIn)return;const ke
     // Unchanged here since the revision we know: just take the newer one. Otherwise ask.
     let same=false;try{const old=(await srvApi('GET','/diagrams/'+l.id+'/versions/'+l.rev)).data;same=JSON.stringify(old)===srvBody();}catch(_){}
     if(same)srvOpen(l.id);else srvConflict(key,Object.assign({},m,{versions:m.versions.slice(-1)}));}
-  catch(e){if(e.status===404){delete LINKS[key];linksSave();}srvStatus();}}
+  catch(e){if(e.status===404){delete LINKS[key];linksSave(key);}srvStatus();}}
 
 /* ---------- dialogs ---------- */
 const srvSize=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
@@ -103,7 +104,7 @@ async function openServer(trash=false){if(!SRV.signedIn&&!await srvSignIn())retu
   const q=d.querySelector('#srvQ');q.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});q.oninput=()=>d.querySelectorAll('tr[data-t]').forEach(r=>r.hidden=!r.dataset.t.includes(q.value.trim().toLowerCase()));
   d.addEventListener('click',async e=>{const b=e.target.closest('[data-srv]');if(!b)return;const id=b.dataset.id,name=list.find(x=>x.id===id)?.title||'';b.disabled=true;
     try{switch(b.dataset.srv){case'open':closeDialog();await srvOpen(id);break;case'hist':openHistory(id);break;case'save':closeDialog();await srvSave(false);break;case'trash':openServer(true);break;case'back':openServer();break;
-        case'del':await srvApi('DELETE','/diagrams/'+id);if(id===here){delete LINKS[doc.uid];linksSave();srvStatus();}toast(`“${name}” is in the trash`);openServer();break;
+        case'del':await srvApi('DELETE','/diagrams/'+id);if(id===here){delete LINKS[doc.uid];linksSave(doc.uid);srvStatus();}toast(`“${name}” is in the trash`);openServer();break;
         case'restore':await srvApi('POST','/trash/'+id+'/restore');toast(`“${name}” is back`);openServer(true);break;
         case'purge':confirmBox(`Delete “${name}” for good?`,'All of its versions are removed from the server. This cannot be undone.','Delete for good',async()=>{try{await srvApi('DELETE','/trash/'+id);}catch(err){toast('Not deleted: '+err.message,5000);}openServer(true);});break;
         case'out':await srvApi('POST','/logout');SRV.signedIn=false;closeDialog();srvStatus();toast('Signed out. The open diagram stays in this browser.');break;
@@ -131,7 +132,7 @@ async function openHistory(id=srvLink()?.id){if(!SRV.signedIn&&!await srvSignIn(
 /* ---------- menus, keys, start ---------- */
 (function(){const f=MENUS[0][1];MENUS[0][1]=()=>{const a=f();const i=a.findIndex(x=>x&&x.l==='Save in this browser');const add=[{h:'Server'},{l:'Save on the server',k:'Ctrl+S',a:()=>srvSave(false)},{l:'Diagrams on the server…',a:()=>openServer()},{l:'Version history…',dis:()=>!srvLink(),a:()=>openHistory()},'-'];a.splice(i<0?a.length:i,0,...add);const s=a.find(x=>x&&x.l==='Save in this browser');if(s)delete s.k;return a;};})();
 try{KCMD.save.l='Save on the server';KCMD.save.a=()=>srvSave(false);KCMDS.push({id:'serverOpen',g:'File',l:'Diagrams on the server',d:[],a:()=>openServer()},{id:'serverHistory',g:'File',l:'Version history',d:[],a:()=>openHistory()});['serverOpen','serverHistory'].forEach(id=>KCMD[id]=KCMDS.find(c=>c.id===id));rebuildKeys();}catch(_){}
-{const c=document.createElement('style');c.textContent=`#stSrv{border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:2px 6px;border-radius:5px}#stSrv:hover{background:var(--panel-2)}.srvchoice{margin:10px 0 0;padding-left:18px;line-height:1.5;font-size:13px}.srvchoice li{margin:5px 0}
+{const c=document.createElement('style');c.textContent=`#status{align-items:center}#stSrv{border:0;background:none;color:inherit;font:inherit;line-height:1;cursor:pointer;padding:3px 6px;border-radius:5px}#stSrv:hover{background:var(--panel-2)}.srvchoice{margin:10px 0 0;padding-left:18px;line-height:1.5;font-size:13px}.srvchoice li{margin:5px 0}
 .srvhist{display:grid;grid-template-columns:290px minmax(0,1fr);gap:14px;height:min(62vh,620px)}.srvlist{overflow:auto;display:flex;flex-direction:column;gap:5px}.srvlist button{flex:none;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);padding:7px 9px;font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:2px}.srvlist button b{font-size:12.5px}.srvlist button span{font-size:11px;color:var(--ink-2)}
 .srvlist button[aria-selected=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.srvprev{overflow:hidden;display:flex;flex-direction:column;min-width:0}.srvprev p{margin:0 0 8px;font-size:12.5px}#srvPic{flex:1;min-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}#srvPic svg{width:100%;height:100%;display:block}
 @media (max-width:760px){.srvhist{grid-template-columns:1fr;grid-template-rows:200px 1fr}}`;document.head.appendChild(c);}

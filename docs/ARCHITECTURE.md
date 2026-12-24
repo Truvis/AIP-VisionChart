@@ -5,7 +5,7 @@ detail; this page explains how the pieces fit together.
 
 ## One file, one script, one scope
 
-`build.py` stitches `src/` into `dist/visionchart.html`. All 36 JavaScript files end up,
+`build.py` stitches `src/` into `dist/visionchart.html`. All 40 JavaScript files end up,
 in the order listed in `src/index.html`, inside one classic `<script>` that begins with
 `'use strict'`. There is no module system and no bundler. Every top-level `function`, `const` and
 `let` is visible to every file loaded after it, and top-level function declarations are also
@@ -19,6 +19,12 @@ Three consequences follow:
 2. **Names are global.** Each file prefixes its private helpers (`hl…` for the homelab model,
    `vr…` for the visual report, `rpt…` for reports, `_x0` for saved originals) to avoid clashes.
 3. **Features extend earlier code by wrapping it** (next section), rather than by editing it.
+
+`build.py --target server` makes a second page from the same sources for the Docker image. It adds the
+files on `{{server …}}` lines of `src/index.html` (`js/server/srv_store.js`) and sets `connect-src` to
+`'self'`. The offline file never contains them. In both pages the policy's `script-src` is the SHA-256 of
+the one script, computed by the build, so inline event handlers do not work: attach listeners from
+JavaScript, never write `onclick="…"` into markup.
 
 ## The extension pattern
 
@@ -96,14 +102,28 @@ fields are listed at the top of `hl_model.js`.
 
 ## Rendering
 
-Rendering is string-based. `render()` (in `e_app.js`) asks `sceneParts()` (in `d_core.js`) for
-three markup strings: containers, edges and the other nodes. It sets them as the `innerHTML` of
-the SVG layer groups `gContainers`, `gEdges` and `gNodes` inside the viewport group `#vp`, whose
-transform is the page view (pan x / y, zoom z). Selection chrome (handles, guides, marquee) is
-redrawn separately by `renderOverlay()`, so dragging does not rebuild the scene.
+Rendering is string-based. `render()` (in `e_app.js`) asks `sceneItems()` (in `d_core.js`) for the
+markup of every item in three layers: containers, edges and the other nodes. `patchLayer()` keeps the
+element of each item whose markup is unchanged and replaces the others in the SVG layer groups
+`gContainers`, `gEdges` and `gNodes`, inside the viewport group `#vp`, whose transform is the page view
+(pan x / y, zoom z). Do not change those elements from elsewhere: the next redraw would not notice.
 
-Callers never render directly. They call `requestRender()` / `requestOverlay()`, which coalesce
-into one `requestAnimationFrame`.
+Callers never render directly. They ask for the least that is enough, and one `requestAnimationFrame`
+does the most that was asked for:
+
+| Call | Redraws | Use it for |
+|---|---|---|
+| `requestRender()` | everything whose markup changed | any change to the model |
+| `requestRender(ids)` | these items and the connectors attached to them | the frames of a drag |
+| `requestView()` | transform, grid, overlay, overview map frame, rulers | pan and zoom |
+| `requestOverlay()` | selection chrome only | hover, selection, marquee |
+
+Markup must not depend on the zoom, or panning and zooming would need a redraw. Click areas of
+connectors use `vector-effect="non-scaling-stroke"` for that reason.
+
+Three lookups are remembered because they are asked for every item: items by id (`byId_`), the
+containers of a page (`containersOf`) and wrapped text (`wrap`). The first two check that they are still
+right on every use and are dropped when `docRev` changes, which every commit and full redraw raises.
 
 The same `nodeMarkup` / `edgeMarkup` functions produce exports. With `forExport = true` they
 leave out editor-only parts (data-nid hooks, hit areas, tooltips). `exportSVG` then replaces CSS
@@ -128,7 +148,29 @@ zoom) is not part of history.
 Autosave runs half a second after the last change. It writes to localStorage (`patchbay.doc`). If
 the document is too big for the quota, it writes to IndexedDB (`visionchart-doc`) and leaves a
 pointer in localStorage. Start-up (`i_init.js`) restores from either, sanitising the document like
-an opened file.
+an opened file. Hiding or leaving the page saves at once. Tabs of one browser share the autosave, so a
+`storage` event from another tab brings up a question instead of the last one silently winning.
+
+## Import and layout
+
+`importText()` in `jb_import.js` decides what a file is. Each importer turns its format into plain nodes,
+connectors and a map from shape to zone, then calls `finishImport()`, which cleans the items with
+`cleanItems()`, lays them out, adds the page and commits once. To add a JSON format, push
+`{ test, run }` to `JSON_IMPORTERS`; a homelab format only has to produce a spec for `hlyResolve()` and
+gets the preview dialog, page building and undo for free (`hl_json.js` is an example).
+
+`compoundLayout()` in `ja_layout.js` lays out the innermost zones first and then treats each zone as one
+box in its parent. Within a level, connected items go into layers, unconnected ones into a grid. Arrange >
+Auto layout uses the same code.
+
+## Reports
+
+`hlExtract()` turns the document into one model of devices, guests, links, networks and flows. Redaction
+(`vrRedact`) works on a copy of that model, and every report style draws only from the redacted copy, so a
+style cannot leak a value by forgetting to hide it. A style is a function
+`(model, theme, options) => { svg, w, h }` registered in `vrBuild` (`hl_board.js`). It must use plain hex
+colours and the `vrT` / `vrR` helpers, which escape text. Ordinary exports are redacted the same way by
+`withRedaction()`, which runs the exporter against a redacted copy of the document.
 
 ## Input
 
@@ -164,9 +206,27 @@ Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`
   numbers, and images `data:image` URIs. `hl_model.js` extends it to the homelab fields.
 - **YAML.** Parsing uses js-yaml with the CORE schema, and `hlyCopy()` then bounds size, depth and
   alias expansion and drops prototype keys.
+- **Importers.** They build items themselves, so they must pass them through `cleanItems()` before
+  drawing; `finishImport()` does. `dashOf()` and `esc()` at the renderer are the second line.
 - **No network.** The CSP (`default-src 'none'`, `connect-src 'none'`) means a bug cannot make the
   app fetch anything. Imported draw.io images that are links, not embedded data, become
   placeholders.
+- **One script.** The CSP allows the application script by hash and nothing else, so markup that slipped
+  through the lines above still cannot run code.
+- **Links.** `openUrl()` is the only way to open an address from a document, and accepts http, https and
+  mailto only.
+
+## The server
+
+`server/` is a Go program with no dependencies: `store.go` (files and versions), `auth.go` (password and
+sessions), `main.go` (HTTP). It treats documents as opaque JSON after a shape check; cleaning stays in the
+browser, where it runs on everything that is opened. A save names the version it is based on and is refused
+if that is no longer the current one.
+
+In the browser, `srv_store.js` keeps the link between the open diagram and the server outside the document,
+under a session id (`doc.uid`) that travels with undo. That way undoing back to a previously open diagram
+switches the link too, and never writes one diagram over another. [DEPLOYMENT.md](DEPLOYMENT.md) describes
+the API and the security model.
 
 ## Adding a feature
 
@@ -176,5 +236,5 @@ Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`
 3. Extend behaviour by wrapping existing functions as described above. Register menu items and
    keyboard commands the same way the other files do.
 4. If the feature reads anything from a file, extend the sanitiser to cover it.
-5. Run `python3 build.py` and open `dist/visionchart.html`. Check the console for errors, and
-   check the network panel stays empty.
+5. Run `python3 build.py`, then `npm run check:static` and `npm test` in `tools/`. Add a test for the
+   feature: `tools/test/lib.js` opens the app and fails on any page error.

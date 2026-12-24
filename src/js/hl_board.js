@@ -1,5 +1,5 @@
 /*
- * hl_board.js — visual report styles: architecture board, service catalogue and IP plan
+ * hl_board.js: visual report styles: architecture board, service catalogue and IP plan
  *
  * Reports > Visual report offers four styles over the same model (hlExtract, hl_model.js) and the same
  * redaction (vrRedact, hl_report.js):

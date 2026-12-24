@@ -2,6 +2,8 @@
 // Regenerates the README screenshots in docs/screenshots/. Development only; nothing here ships.
 //
 //   node tools/screenshots.js [path/to/visionchart.html] [path/to/homelab.yaml] [out dir]
+//   ONLY=board,import node tools/screenshots.js         (just these)
+//   VC_URL=… VC_TEST_PASSWORD=… ONLY=server node tools/screenshots.js   (the version history, from a server)
 //   (defaults: dist/visionchart.html, examples/homelab-example.yaml, docs/screenshots)
 //
 // Each picture is taken in a fresh, offline browser context at 1440 x 900 CSS pixels and
@@ -131,9 +133,26 @@ const shots = {
     await page.evaluate(() => fit());
     await page.waitForTimeout(600);
     await snap(page, 'homelab');
-    await page.evaluate(() => openVisualReport());
-    await page.waitForTimeout(3000);
+    await page.evaluate(() => { localStorage.setItem('patchbay.visualReport', JSON.stringify({ style: 'poster', theme: 'dark' })); openVisualReport(); });
+    await page.waitForTimeout(2500);
     await snap(page, 'poster'); await ctx.close(); return reqs;
+  },
+  // The three other report styles, as they are exported (1x: they are 1800 to 2000 pixels wide).
+  async board(b) {
+    const { ctx, page, reqs } = await fresh(b); const y = fs.readFileSync(path.join(root, 'examples', 'architecture-board.yaml'), 'utf8');
+    const out = await page.evaluate(async y => { hlyBuild(hlyRead(y, 'architecture-board.yaml'), 'replace'); await vrFontsReady(); return ['board', 'catalogue', 'ipplan'].map(style => { const v = vrBuild(Object.assign({}, VR_DEFAULT, { style })); return [style, v.w, v.h, vrStandalone(v.svg)]; }); }, y);
+    for (const [style, w, h, svg] of out) {
+      const c2 = await b.newContext({ viewport: { width: w, height: h }, offline: true }), p2 = await c2.newPage(); await p2.setContent(`<style>body{margin:0}svg{display:block}</style>${svg}`); await p2.waitForTimeout(400);
+      await p2.screenshot({ path: path.join(outDir, `report-${style}.png`) }); await c2.close(); }
+    await page.evaluate(() => { document.querySelector('#main').classList.add('nolib'); openVisualReport(); }); await page.waitForTimeout(1500);
+    await snap(page, 'report-dialog'); await ctx.close(); return reqs;
+  },
+  // examples/enterprise-network.csv straight after import.
+  async import(b) {
+    const { ctx, page, reqs } = await fresh(b);
+    await page.evaluate(async t => { setTheme('light'); const d = newDoc(); d.title = 'Enterprise network'; openDoc(d); await importText(t, 'enterprise-network.csv'); document.querySelector('#main').classList.add('nolib', 'noprops'); document.querySelectorAll('.toast').forEach(x => x.remove()); }, fs.readFileSync(path.join(root, 'examples', 'enterprise-network.csv'), 'utf8'));
+    await page.waitForTimeout(500); await page.evaluate(() => { fit(); document.querySelector('#hint').innerHTML = ''; }); await page.waitForTimeout(500);
+    await snap(page, 'import'); await ctx.close(); return reqs;
   },
   // Attack path template in the "SOC night" theme.
   async threat(b) {
@@ -143,10 +162,19 @@ const shots = {
   },
 };
 
+// Version history in the Docker deployment. Only taken when a server is given.
+if (process.env.VC_URL) shots.server = async b => {
+  const ctx = await b.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: SCALE }), page = await ctx.newPage(); await page.goto(process.env.VC_URL); await page.fill('#srvPw', process.env.VC_TEST_PASSWORD); await page.click('#srvPwGo'); await page.waitForSelector('.scrim', { state: 'detached' });
+  await page.evaluate(async t => { const d = newDoc(); d.title = 'Branch office'; openDoc(d); buildFromText(t, false); setTheme('light'); const wait = ms => new Promise(r => setTimeout(r, ms)); await srvSave(false, 'First draft'); pg().nodes.find(n => n.label === 'nas01').data.owner = 'Infra'; commit(); await srvSave(false, 'Before the switch replacement');
+    insertItem(LIB.find(i => i.id === 'i_net_switch'), 900, 60).label = 'core-sw-3'; commit(); await srvSave(true); await wait(200); await openHistory(); }, fs.readFileSync(path.join(root, 'examples', 'topology.txt'), 'utf8'));
+  await page.waitForSelector('#srvPic svg'); await page.click('.srvlist button:nth-child(2)'); await page.waitForTimeout(600); await page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove())); await snap(page, 'history'); await ctx.close(); return []; };
+
 (async () => {
+  const only = process.env.ONLY && process.env.ONLY.split(',');
   const browser = await launch();
   console.log(`screenshots: ${path.relative(process.cwd(), distF) || distF} in Chromium ${browser.version()} -> ${path.relative(process.cwd(), outDir) || outDir}`);
   for (const [name, take] of Object.entries(shots)) {
+    if (only && !only.includes(name)) continue;
     try {
       const reqs = await take(browser);
       for (const u of reqs) problems.push(`${name}: the page requested ${u}`);

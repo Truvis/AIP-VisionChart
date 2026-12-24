@@ -1,34 +1,136 @@
 # VisionChart
 
-**An offline, single-file diagram editor that understands networks.** Draw networks, homelabs,
-racks, structured cabling, circuits, cloud architecture and threat models in one HTML file that
-runs from a double-click, a USB stick or an air-gapped machine, and never makes a network request.
+**A diagram editor that understands networks.** Draw or import networks, homelabs, racks, structured
+cabling, cloud architecture and threat models, check them for mistakes, and turn them into reports. Runs as
+**one offline HTML file**, or as a **small Docker container** with storage and version history.
 
-![The VisionChart editor showing the example homelab: shape library on the left, a network split into VLAN zones on the canvas, a VLAN legend, and the page inspector on the right](docs/screenshots/overview.png)
+![An architecture board generated from a homelab file: internet, gateway and remote access on top, two Proxmox hosts with their containers and apps, a storage shelf with a gauge per disk, other devices, coloured flows and a legend](docs/screenshots/report-board.png)
+
+*Generated from [`examples/architecture-board.yaml`](examples/architecture-board.yaml). Nothing was placed by hand.*
 
 ## Quick start
 
-1. Download [`dist/visionchart.html`](dist/visionchart.html).
-2. Open it in a current browser. That is the whole installation.
+**Offline file.** Download [`dist/visionchart.html`](dist/visionchart.html) and open it in a current browser.
+That is the whole installation: no server, no account, no network requests. Work autosaves in that browser;
+**File → Export** keeps a copy as a file.
 
-Your work autosaves in the browser that has the file open (localStorage, with IndexedDB for
-large diagrams). Use **File → Export** to keep a `.json` copy or move it to another machine.
-Nothing is uploaded anywhere.
+**Docker.** Diagrams live on your server, with history:
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose logs visionchart
+```
+
+The log shows a generated password once. Open <http://localhost:8080>. Settings, reverse proxy, backup and
+the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+**Try it with an example.** Drag one of these files onto the canvas, then open **Reports → Visual report**:
+
+| File | Shows |
+|---|---|
+| [`architecture-board.yaml`](examples/architecture-board.yaml) | two hypervisors, containers, apps, disks, flows |
+| [`enterprise-network.csv`](examples/enterprise-network.csv) | 51 assets in 7 zones from a spreadsheet |
+| [`hybrid-platform.mmd`](examples/hybrid-platform.mmd) | a Mermaid flowchart with nested subnets |
+| [`topology.txt`](examples/topology.txt) | the quickest way to type a network |
+| [`homelab-example.yaml`](examples/homelab-example.yaml) | switch ports, VLANs, port forwards, a request path |
 
 ## Contents
 
+- [What you can do with it](#what-you-can-do-with-it)
+- [Import](#import) · [Reports and export](#reports-and-export) · [Search and checks](#search-and-checks) · [Server and history](#server-and-history)
 - [Why VisionChart](#why-visionchart)
 - [A tour in screenshots](#a-tour-in-screenshots)
 - [How it works](#how-it-works)
 - [Feature reference](#feature-reference)
 - [Offline and privacy](#offline-and-privacy)
 - [Building from source](#building-from-source)
-- [Checks](#checks)
-- [Repository layout](#repository-layout)
-- [Module map (load order)](#module-map-load-order)
-- [Browser support](#browser-support)
-- [Verification for this release](#verification-for-this-release)
-- [Licence](#licence)
+- [Checks and tests](#checks-and-tests)
+- [Repository layout](#repository-layout) · [Module map](#module-map-load-order)
+- [Browser support](#browser-support) · [Verification](#verification-for-this-release) · [Licence](#licence)
+
+## What you can do with it
+
+| You have | Do this | You get |
+|---|---|---|
+| an asset list in Excel | copy the cells, **File → Import CSV** | zones by subnet, icons, links, and a check for duplicate or misplaced addresses |
+| a Mermaid chart in a wiki | open the file or paste it under **Import from text** | an editable diagram with nested zones |
+| a draw.io file | drag it onto the canvas | the same pages, with shapes, containers and shape data |
+| a homelab | describe it in YAML, or import a `.homelab.json` | diagram, host pages, architecture board, IP plan |
+| only a picture of a diagram | **Import from an image** | a layer to trace, or a prompt that turns the picture into importable YAML |
+| a change to plan | save a named version, change the diagram | history with previews and one-click restore (Docker) |
+| to post it publicly | choose **Hide before sharing** | domain, addresses, MACs, Wi-Fi names and owners removed, in any export format |
+
+### Import
+
+Type this under **File → Import from text**:
+
+```text
+internet -> fw01 : WAN
+fw01 [firewall] 192.168.10.1
+fw01 -- core-sw-1 : trunk
+fw01 -- core-sw-2 : trunk
+core-sw-1 -- core-sw-2 : MLAG
+core-sw-1 -- pve01 -- nas01
+zone Servers 192.168.20.0/24: pve01, nas01
+```
+
+and you get a laid-out page with icons, a Servers zone that knows its subnet, and the two core switches side
+by side. The layout keeps zones around their members and follows the traffic, and everything stays editable:
+connectors follow when you move a shape, zones carry their contents, one undo removes the import.
+
+![The enterprise CSV after import](docs/screenshots/import.png)
+
+CSV, Mermaid, text, draw.io, homelab YAML, homelab-diagram projects and pictures are described with examples
+in **[docs/IMPORTING.md](docs/IMPORTING.md)**.
+
+### Reports and export
+
+**Reports → Visual report** draws four kinds of report from the diagram's data, in five colour schemes, as
+SVG, PNG or PDF:
+
+| Style | For |
+|---|---|
+| **Architecture board** | the whole system on one page: hosts, VMs, containers, apps with ports, disks, flows |
+| **Cabling poster** | switch ports, VLANs, cable speeds, trunks, bonds and hardware |
+| **Service catalogue** | what runs where, on which port, and what is public |
+| **IP plan** | a map of every /24, who uses which address, what is free |
+
+![The visual report dialog with the four styles on the left and a live preview](docs/screenshots/report-dialog.png)
+
+<table><tr>
+<td><img src="docs/screenshots/report-catalogue.png" alt="Service catalogue: cards per category listing each service with host, address, port and exposure"></td>
+<td><img src="docs/screenshots/report-ipplan.png" alt="IP plan: one card per subnet with an address map and a list of hosts"></td>
+</tr></table>
+
+A device without a recorded state gets a neutral dot; the board never claims that something runs. The same
+goes for exposure: a database in a public container is listed as "on a public host", not as public.
+
+**File → Export** writes PNG, SVG, draw.io, CSV, Mermaid, Markdown, JSON and print / PDF. The **report builder**
+makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures. Every export can hide your
+domain, public addresses, MACs, Wi-Fi names, owners and, if you want, all private addresses.
+
+### Search and checks
+
+The search box finds labels, hosts, addresses, VLANs, owners, notes, tags and connector labels, best match
+first, and moves to them. **Find & replace** works across all pages, on one field or all, with regular
+expressions and a preview of every change.
+
+**Reports → Check diagram** lints the network: duplicate addresses and MACs, addresses outside their subnet,
+wrong gateways, VLAN mismatches, overlapping subnets, loose cables, rack overlaps, flows across a trust boundary
+without a protocol. Normal designs are left alone: a switch's management VLAN, a subnet drawn inside its
+supernet, and the same device on an overview and a detail page are not findings.
+
+### Server and history
+
+![Version history in the Docker deployment](docs/screenshots/history.png)
+
+The Docker version adds saving to your own server, version history with previews, named versions, a trash,
+one-click backup and a check that two people never overwrite each other unnoticed. The image is built from
+scratch, runs without privileges on a read-only file system, and idles at about 6 MB of memory. See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Why VisionChart
 
@@ -39,11 +141,12 @@ suite that has to be installed, licensed and kept up to date. Neither fits a SOC
 box, an OT network, an audit, or a homelab owner who would rather not upload their floor plan.
 VisionChart is built around four decisions that follow from that.
 
-**1. No network, enforced rather than promised.** The page's Content Security Policy forbids
+**1. No network, enforced rather than promised.** The offline file's Content Security Policy forbids
 every fetch, so not even a bug can send data anywhere. Two checks run in CI on every push: one
-parses the built file and fails on any network-capable code, the other drives 57 features in
+parses the built file and fails on any network-capable code, the other drives 60 features in
 Chromium and fails on a single request. See [Offline and privacy](#offline-and-privacy) and
-[Checks](#checks).
+[Checks and tests](#checks-and-tests). The Docker image is a separate build for people who want their
+own server; it talks to that server and nothing else.
 
 **2. One file, nothing to install, no dependencies.** Scripts, styles, fonts and icons are all
 inlined into one HTML file. There is no server, no account, no package manager and no runtime
@@ -63,8 +166,10 @@ from the sources, and every file and function is commented. What you audit is wh
 
 ## A tour in screenshots
 
-All of these were taken from `dist/visionchart.html` in headless Chromium with the network
+These were taken from `dist/visionchart.html` in headless Chromium with the network
 switched off; [`tools/screenshots.js`](tools/screenshots.js) regenerates them.
+
+![The VisionChart editor showing the example homelab: shape library on the left, a network split into VLAN zones on the canvas, a VLAN legend, and the page inspector on the right](docs/screenshots/overview.png)
 
 ### VLAN-aware network diagrams
 
@@ -102,22 +207,16 @@ VLAN 10.
 Rack devices snap to the nearest U when dropped into a rack and are labelled beside it. Names
 that do not fit a 1U face move beside the rack; the inspector sets that per device or per rack.
 
-### Homelab: YAML in, poster out
+### Homelab: YAML in, diagram out
 
 ![The example homelab imported from YAML: internet, ONT, OPNsense firewall, a core switch with per-port VLAN colours, and four devices below](docs/screenshots/homelab.png)
 
 [`examples/homelab-example.yaml`](examples/homelab-example.yaml) imported with **File → Import
 homelab YAML…**. The import builds the firewall, switch ports coloured by VLAN, links whose width
 follows their speed, and separate pages for the hypervisor's guests and the request path. The
-reader also accepts the `inventory.yaml` of
-[Goblinmine's homelab-diagram](https://github.com/Goblinmine/homelab-diagram), and the export
-round-trips.
-
-![The Visual report dialog: settings on the left, a dark poster of the homelab on the right with networks, legend, devices and services](docs/screenshots/poster.png)
-
-**Reports → Visual report (poster)…** turns the same model into an r/homelab-style poster, with
-options to hide your domain, public IPs, all IPs, MACs, SSIDs and owners before you share it.
-It exports SVG, PNG or PDF.
+reader also accepts projects of
+[Goblinmine's homelab-diagram](https://github.com/Goblinmine/homelab-diagram) (`.homelab.json` and the
+older `inventory.yaml`), and the export round-trips.
 
 ### Security diagrams and themes
 
@@ -139,11 +238,12 @@ ones, and a theme maker that checks contrast.
 flowchart LR
   subgraph SRC["src/ : readable sources"]
     IDX["index.html<br/>CSP + include markers"]
-    JS["js/*.js<br/>36 files, in load order"]
+    JS["js/*.js<br/>40 files, in load order"]
     CSS["css/, head/, html/<br/>styles, fonts, icons, markup"]
   end
   BUILD["build.py<br/>lossless stitch"]
   DIST["dist/visionchart.html<br/>one self-contained file"]
+  SRV["Docker image<br/>page + Go server + /data"]
   subgraph BROWSER["Browser, CSP: no network"]
     APP["one 'use strict' script<br/>model → SVG"]
     STORE[("localStorage<br/>IndexedDB")]
@@ -153,8 +253,10 @@ flowchart LR
     C1["build.py --check"]
     C2["check-static.js"]
     C3["check-offline.js"]
+    C4["tests: app and container"]
   end
   SRC --> BUILD --> DIST --> APP
+  BUILD -->|target server| SRV
   APP <--> STORE
   USER <--> APP
   DIST -.-> CI
@@ -164,9 +266,11 @@ flowchart LR
 `{{include path}}` markers. `build.py` (Python standard library only) replaces each marker with
 the named file, byte for byte. Nothing is minified, stripped or reordered, every file in `src/`
 must be used exactly once, and `build.py --check` fails if `dist/visionchart.html` differs from
-what the sources produce. CI runs that check, so the committed build always matches the source.
+what the sources produce. CI runs that check, so the committed build always matches the source. The
+only value it computes is the hash of the script for the Content Security Policy. With `--target
+server` the same sources give the page for the Docker image, with one more module.
 
-**Runtime: one script, one scope, extension by wrapping.** The 36 JavaScript files end up in one
+**Runtime: one script, one scope, extension by wrapping.** The 40 JavaScript files end up in one
 classic `<script>` that starts with `'use strict'`. There is no module system. Later files extend
 earlier ones by saving a function and replacing it with a version that calls the original: for
 example `l_net.js` wraps `checkDiagram` to add the network checks, and `renderProps` is wrapped
@@ -190,11 +294,11 @@ end   { id, port }   attached to a node: n/e/s/w, p1…pN, or if:<interface id>
 Zones are container nodes whose `data.cidr` and `data.vlan` define a subnet. Devices inside a
 zone inherit its gateway, DNS and VLAN unless they set their own.
 
-**Rendering.** Rendering is string-based SVG. `render()` asks `sceneParts()` for three markup
-strings (containers, edges, everything else) and sets them as the contents of three SVG layer
-groups. Selection handles, guides and the marquee are drawn on a separate overlay, so dragging
-does not rebuild the scene, and every redraw request is coalesced into one
-`requestAnimationFrame`. Exports reuse the same `nodeMarkup` / `edgeMarkup` functions with the
+**Rendering.** Rendering is string-based SVG. `render()` asks `sceneItems()` for the markup of every
+shape and connector and replaces only the elements whose markup changed. Panning and zooming move the
+viewport without touching a shape, and a drag redraws just the moved shapes and their connectors.
+Requests are coalesced into one `requestAnimationFrame`. [docs/PERFORMANCE.md](docs/PERFORMANCE.md) has
+the measurements. Exports reuse the same `nodeMarkup` / `edgeMarkup` functions with the
 editor-only parts left out, then replace theme CSS variables with their computed values, so an
 exported SVG or PNG looks the same as the canvas.
 
@@ -209,14 +313,17 @@ rack overlaps and more, each as an error, warning or note.
 **Changes, undo and autosave.** Every edit mutates the document and then calls `commit()`, which
 records an undo step (200 are kept; unchanged pages share storage between steps) and schedules
 an autosave half a second later. Autosave writes to localStorage and moves to IndexedDB, leaving
-a pointer behind, when a document outgrows the quota.
+a pointer behind, when a document outgrows the quota. Leaving the page saves at once, and a change made in
+another tab is announced instead of silently overwritten.
 
-**Untrusted input.** Every opened file and pasted fragment passes through `zs_sanitize.js` before
+**Untrusted input.** Every opened, imported or pasted item passes through `zs_sanitize.js` before
 it reaches the renderer: style values must be plain CSS tokens, ids simple tokens, numbers
 numbers, and images `data:image` URIs. User text is escaped wherever it is interpolated into
 markup. YAML is parsed with js-yaml's CORE schema and then bounded in size, depth and alias
 expansion, with prototype keys dropped. Images in imported draw.io files that are links rather
-than embedded data become placeholders instead of being fetched.
+than embedded data become placeholders instead of being fetched. Should something still get through, the
+Content Security Policy names the one script that may run by its hash, so injected script is refused by the
+browser.
 
 **Proving there is no network.** The CSP below makes the browser refuse every outbound request.
 That alone could hide an app that keeps trying, so the live check also runs the app with the CSP
@@ -228,29 +335,24 @@ removed: zero requests there means the code never even attempts one. See [Checks
 and logic symbols, ladder logic, 3D solids), 23 containers (zones, VLANs, subnets, swimlanes,
 racks), 25 rack devices, 36 isometric blocks, 14 tables and 10 chart types. Connectors can be
 orthogonal, straight or curved, with waypoints, line jumps, labels, arrowheads and 20 presets.
-There are layers, groups, align and distribute, auto layout (layered, grid, circle), smart guides,
-rulers, a minimap, find and replace with a preview, a format painter, presentation mode, and
-nested pages with drill-down from a shape to its detail page.
+There are layers, groups, align and distribute, auto layout (layered with zones, grid, circle), smart
+guides, rulers, a minimap, find and replace with a preview, a format painter, presentation mode, and
+nested pages: double-click a shape that has a linked detail page to open it, and create such a page
+from the right-click menu.
 
 **Network model.** Zones define subnets (CIDR) and VLANs, and devices inherit gateway, DNS and
 VLAN from the zone they sit in. Devices can list interfaces (access, trunk, VLAN-aware bridge,
 routed sub-interfaces). Switches, patch panels and wall jacks have individual ports, so a cable
-can be traced end to end through a patch panel. The checks flag duplicate IPs and MACs, addresses
-outside their subnet, gateways off-subnet, VLAN mismatches between link ends, overlapping subnets,
-loose connectors, rack overlaps and more.
+can be traced end to end through a patch panel.
 
-**Homelab.** Hardware, services, apps, VMs and containers, storage pools, Wi-Fi networks, link
-speeds and port forwards can be recorded. YAML import reads both
-[Goblinmine's homelab-diagram](https://github.com/Goblinmine/homelab-diagram) `inventory.yaml` and
-VisionChart's own homelab YAML (`examples/homelab-example.yaml`). The YAML export round-trips.
-The visual report draws an r/homelab-style poster with optional redaction of your domain, IPs,
-MACs, SSIDs and owners.
+**Homelab.** Hardware, services and apps with ports, categories and states, VMs and containers with their
+resources, storage pools and single disks, Wi-Fi networks, link speeds, bonded and power links, named traffic
+flows, groups of devices and port forwards can be recorded in the inspector or in YAML.
 
-**Import and export.** Import VisionChart JSON, draw.io / diagrams.net files (including
-compressed pages), CSV asset inventories, Mermaid flowcharts, a plain `a -> b : label` text
-format, images, and vendor icon packs (SVG or PNG files, or a `.zip`). Export PNG, SVG (optionally
-with fonts embedded), JSON, draw.io, CSV, Mermaid, Markdown and print / PDF. The report builder
-writes PDF, Word (.docx), RTF, Excel (.xlsx), HTML, CSV, Markdown and JSON without any library.
+**Import and export.** See [docs/IMPORTING.md](docs/IMPORTING.md) for imports. Export PNG, SVG (optionally
+with fonts embedded), JSON, draw.io, CSV, Mermaid, Markdown, homelab YAML and print / PDF, with optional
+redaction. The report builder writes PDF, Word (.docx), RTF, Excel (.xlsx), HTML, CSV, Markdown and JSON
+without any library.
 
 **Look and feel.** 50 themes plus a theme maker that checks contrast, customisable keyboard
 shortcuts (68 commands), touch support (pinch, long-press menus), and a layout that adapts from
@@ -263,22 +365,28 @@ chart, charts dashboard, mind map and several circuits.
 
 ## Offline and privacy
 
+This section is about the offline file. The Docker deployment has its own
+[security notes](docs/DEPLOYMENT.md#security-of-the-docker-deployment).
+
 The page's Content Security Policy is
 
 ```
-default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:;
+default-src 'none'; script-src 'sha256-…'; style-src 'unsafe-inline'; font-src data:;
 img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'
 ```
 
-so the browser itself refuses any fetch, script, stylesheet, font or image from the network.
+so the browser itself refuses any fetch, script, stylesheet, font or image from the network, and runs exactly
+one script: the application, named by its hash.
 Data leaves the page only when you act. Exports are files you save. A link you click (an
-ATT&CK technique reference, or a URL you put on a shape) opens in a new tab. The "import from an
+ATT&CK technique reference, or a URL you put on a shape) opens in a new tab; only `http`, `https` and
+`mailto` links are opened. The "import from an
 image" route gives you a prompt to paste into an AI tool of your choice. The app never sends
 anything itself.
 
 Opened files are treated as untrusted input. `src/js/zs_sanitize.js` whitelists every value that
 reaches the markup, images must be `data:` URIs, and YAML is parsed with js-yaml's CORE schema
-and then bounded in size and depth (`src/js/hl_yaml.js`).
+and then bounded in size and depth (`src/js/hl_yaml.js`). The test suite puts script payloads into every
+field of every template and every import format and checks that none becomes live.
 
 Browser storage used (all local to the browser that has the file open):
 
@@ -286,7 +394,8 @@ Browser storage used (all local to the browser that has the file open):
 |---|---|---|
 | localStorage | `patchbay.doc` | autosaved diagram, or a pointer to IndexedDB when it is too large |
 | localStorage | `patchbay.library` | "Save a copy in this browser" (30 newest) |
-| localStorage | `patchbay.*` (17 more) | preferences: theme, custom themes, keys, legend, panels, recent shapes, My shapes, report settings… |
+| localStorage | `patchbay.*` (18 more) | preferences: theme, custom themes, keys, legend, panels, recent shapes, My shapes, report settings… |
+| localStorage | `patchbay.srv` | Docker only: which open diagram belongs to which one on the server |
 | IndexedDB | `visionchart-doc` | large autosaved diagrams |
 | IndexedDB | `visionchart-icons` | imported icon sets |
 
@@ -298,136 +407,85 @@ They are kept so existing files and storage still load.
 `dist/visionchart.html` is built from `src/` by a dependency-free script (Python 3.8+, standard
 library only):
 
-```sh
-python3 build.py            # writes dist/visionchart.html
-python3 build.py --check    # exits 1 if dist/ is out of date with src/
+```bash
+python3 build.py
 ```
 
-These are the same in bash, zsh and fish. On Windows (PowerShell or cmd), run `py build.py`
-or `python build.py` instead.
+```bash
+python3 build.py --check
+```
 
-The build is a lossless stitch. `src/index.html` holds include markers, each one is replaced by
-the named file, and nothing is minified, stripped or reordered. Every file in `src/` must be
-included exactly once.
+The second form exits with 1 if `dist/` is out of date with `src/`. On Windows, run `py build.py` or
+`python build.py` instead. `docker build -t visionchart .` builds the server page and the server; nothing has
+to be installed for it.
 
 There is no bundler and no module system. The JavaScript files are concatenated, in the order
 listed in `src/index.html`, into one classic `<script>` that starts with `'use strict'`. They
 share one global scope, and later files extend earlier ones by wrapping their functions. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Checks
+## Checks and tests
 
-Two scripts in `tools/` test the no-network promise. The workflow in
-`.github/workflows/verify.yml` runs them, after `build.py --check`, on every push and pull
-request. They are for development only: nothing in `tools/` ships in the app, and the app itself
-has no dependencies.
+`.github/workflows/verify.yml` runs all of this on every push and pull request. Everything is in `tools/`
+and `server/`; nothing in `tools/` ships in the app.
 
-**`tools/check-static.js`** reads the built file without running it. It fails if:
+| What | Command (in `tools/`) | Proves |
+|---|---|---|
+| Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
+| Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
+| Functional tests | `npm test` | 40 tests: importing, editing with real mouse and keyboard input, reports and exports, hostile files, speed |
+| Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup, refused requests |
+| Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
+| Measurement | `npm run measure` | the numbers in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
-- the CSP no longer blocks network fetches
-- any script, stylesheet, font, image or link in the markup or CSS points outside the file
-- the JavaScript calls an API that reaches the network or loads code (`fetch`, `XMLHttpRequest`,
-  `WebSocket`, `EventSource`, workers, `sendBeacon`, service workers, dynamic `import()`, `eval`,
-  `new Function` and others)
-- an `http(s)://` string has a host that has not been reviewed
+To run them you need Node 20 or later:
 
-The JavaScript is parsed with acorn rather than searched as text, so comments and strings cannot
-fool the check. Three constructs do open or load URLs: `window.open` (a link the user clicks), `new Image`
-(`data:` and `blob:` images) and `<a>` elements (`blob:` downloads). These were reviewed by hand
-and their number of occurrences is recorded in the script. If the number changes, the check fails
-until the new use has been reviewed and the number updated.
-
-**`tools/check-offline.js`** opens the app in Chromium four ways:
-
-- served over HTTP with the CSP
-- served with the CSP removed
-- from disk with the network switched off
-- from disk with both the CSP removed and the network off
-
-Each run goes through 57 steps: 25 dialogs; seven export formats; every report writer; the
-poster; the YAML, draw.io, CSV, Mermaid, text, image and icon-pack imports; every theme;
-presentation mode; drill-down; find; the diagram checks; print; a download through the app; undo
-and redo; and autosave of a document too large for localStorage, which moves it to IndexedDB.
-Before each run the script hovers over the links a user could follow, without clicking them.
-
-The check fails on:
-
-- any request other than the page itself
-- any CSP violation
-- any page or console error
-- a download that is not a `blob:`
-- an extra request reaching the local test server
-- any host other than the local machine (127.0.0.1 or localhost) in Chromium's own network log,
-  which also records DNS lookups and preconnects that the page never sees
-
-One entry in that log is allowed, in exactly one form. Every Chromium host-resolver request,
-including the one for `127.0.0.1` when the page is served in runs A and B, first checks whether
-IPv6 is reachable. It does that by connecting a UDP socket to Google Public DNS,
-`[2001:4860:4860::8888]:443`, and never sends anything on it (`kIPv6ProbeAddress` in Chromium's
-`net/dns/host_resolver_manager.cc`). It only appears on machines with an IPv6 stack, such as
-GitHub's runners, and does not depend on the page. The check accepts it only when the log also
-holds the resolver's own reachability-check event, every mention is exactly that address and
-port, and no socket that mentions it sent or received a byte. Anything else still fails.
-
-The runs with the CSP removed matter most. Nothing is blocked there, so zero requests means the
-app never even tries.
-
-Both checks were run against deliberately broken copies of the build. The static check caught
-every planted problem: an injected tracking image, a `fetch()` beacon, a same-origin image, a
-weakened CSP, an external script and an external `@import`. The live check was run on the
-tracking image, the beacon and the same-origin image, and caught all three.
-
-To run them locally you need Node 20 or later:
-
-```sh
-cd tools
-npm ci                              # exact versions from package-lock.json
-npx playwright install chromium     # once: the Chromium build that Playwright 1.65.0 uses
-npm run check                       # both checks; or npm run check:static / check:offline
+```bash
+cd tools && npm ci && npx playwright install chromium
 ```
 
-These commands are the same in bash, zsh, fish and PowerShell. On Linux, if Chromium's system
-libraries are missing, use `npx playwright install --with-deps chromium`, which installs them with
-apt on Debian and Ubuntu. You can point either script at another build:
-`node tools/check-static.js path/to/file.html`, or
-`node tools/check-offline.js path/to/file.html [path/to/homelab.yaml]`.
+On Linux, `npx playwright install --with-deps chromium` also installs Chromium's system libraries. To use a
+Chromium or Chrome you already have, set `VISIONCHART_CHROMIUM` to its path.
 
-### Regenerating the screenshots
+**The static check** (`tools/check-static.js`) reads the built file without running it. It fails if the policy no
+longer blocks network fetches or allows any script but the application, if anything in the markup or CSS
+points outside the file, if the JavaScript calls an API that reaches the network or loads code (`fetch`,
+`XMLHttpRequest`, `WebSocket`, workers, `sendBeacon`, dynamic `import()`, `eval` and others), or if an
+`http(s)://` string has a host that has not been reviewed. The JavaScript is parsed with acorn rather than
+searched as text, so comments and strings cannot fool it. Constructs that open or load URLs legitimately
+(`window.open`, `new Image`, download links) were reviewed by hand and their number is recorded; a new one
+fails the check until it has been reviewed. With `--server` it checks the page of the Docker image, which may
+contain exactly one `fetch`, to `/api` on its own origin.
 
-The pictures in `docs/screenshots/` are made by `tools/screenshots.js`, with the same setup as
-the checks. It opens the built file offline in Chromium at 1440 × 900 (2× pixel density), drives
-the app through the same functions its menus call, writes one PNG per view, and fails if any page
-makes a network request. Run it after a change to the interface:
+**The live check** (`tools/check-offline.js`) opens the app in Chromium four ways: served with the policy, served
+with the policy removed, from disk with the network off, and from disk with both removed. Each run goes
+through 60 steps and fails on any request, policy violation, error, download that is not a `blob:`, or any host
+other than the local machine in Chromium's own network log. The runs without the policy matter most: nothing
+is blocked there, so zero requests means the app never even tries. The one log entry that is allowed,
+Chromium's own IPv6 reachability probe, is explained in the script.
 
-```sh
-cd tools
-npm run screenshots                 # or: node tools/screenshots.js [file.html] [homelab.yaml] [out dir]
-```
+**Screenshots.** `npm run screenshots` regenerates `docs/screenshots/` from the built file, offline.
 
 ## Repository layout
 
 ```
-build.py                    build script (src/ → dist/visionchart.html)
+build.py                    build script (src/ → dist/visionchart.html, or the server page)
 dist/visionchart.html       the built app: this is the file you run or ship
+Dockerfile, compose.yaml    the Docker deployment
+server/                     the server (Go, standard library only) and its tests
 src/index.html              page skeleton: CSP, metadata, include markers in load order
-src/head/icons.html         favicon and app icons (inline SVG data URIs)
-src/css/fonts.css           IBM Plex Sans / Sans Condensed / Mono as WOFF2 data URIs
-src/css/app.css             the editor's stylesheet
-src/html/body.html          the editor's static markup
-src/js/*.js                 the application, one file per feature area (36 files, load order below)
+src/head, src/css, src/html icons, fonts and styles, static markup
+src/js/*.js                 the application, one file per feature area (load order below)
+src/js/server/              the browser side of server storage (Docker build only)
 src/js/vendor/              js-yaml 4.1.0 (MIT), unmodified, in a private scope
+examples/                   files to import: CSV, Mermaid, text and homelab YAML
+docs/IMPORTING.md           every import format with examples
+docs/DEPLOYMENT.md          offline file, Docker, settings, proxy, backup, API, security
+docs/PERFORMANCE.md         measurements and what keeps it fast
 docs/ARCHITECTURE.md        data model, rendering, history, extension pattern, security
-docs/screenshots/           the README's pictures, made by tools/screenshots.js
-examples/                   a homelab YAML example for File → Import homelab YAML
-licenses/                   third-party licence texts
-THIRD_PARTY_NOTICES.md      what is bundled, from where, under which licence
-LICENSE                     MIT licence for VisionChart itself
-tools/check-static.js       static check: no external references, no network or code-loading APIs
-tools/check-offline.js      live check: drives the app in Chromium and fails on any request
-tools/screenshots.js        regenerates docs/screenshots/ from the built app
-tools/package.json          the tools' dependencies (acorn, acorn-walk, Playwright), pinned
-tools/package-lock.json     exact versions and sha512 hashes for npm ci
-.github/workflows/verify.yml  CI: build --check and both checks on every push and pull request
+docs/screenshots/           the pictures in these documents, made by tools/screenshots.js
+tools/                      checks, tests, measurement and screenshots; exact versions in package-lock.json
+licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which licence
 ```
 
 ## Module map (load order)
@@ -441,7 +499,9 @@ tools/package-lock.json     exact versions and sha512 hashes for npm ci
 | `f_ui.js` | toolbar, menus, context menu, quick insert, library panel, inspector, page tabs, dialogs |
 | `g_tpl.js` | templates, exports, reports, import from text |
 | `h_ctx.js` | floating selection toolbar, format painter, legend, presentation mode |
-| `j_more.js` | tables, zones, drill-down links, rulers, checks, saved copies, draw.io / CSV / Mermaid import, print |
+| `j_more.js` | tables, zones, drill-down links, rulers, checks, saved copies, draw.io import and export, print |
+| `ja_layout.js` | automatic layout that keeps zones around their members |
+| `jb_import.js` | text, Mermaid and CSV import, CSV export, file type detection, icon guessing |
 | `k_themes.js`, `kk_themes2.js` | theme engine, themes, picker, theme maker |
 | `l_net.js` | subnets, inherited network settings, network checks and report |
 | `m_find.js` | find and replace across every field |
@@ -462,12 +522,13 @@ tools/package-lock.json     exact versions and sha512 hashes for npm ci
 | `zr_reports.js` | report builder and its writers |
 | `zs_sanitize.js` | import sanitiser |
 | `vendor/js-yaml-4.1.0.js` | YAML parser |
-| `hl_model.js`, `hl_yaml.js`, `hl_report.js` | homelab model, YAML import / export, visual report |
+| `hl_model.js`, `hl_yaml.js`, `hl_json.js` | homelab model, YAML import / export, homelab-diagram import |
+| `hl_report.js`, `hl_board.js` | visual reports: poster; board, service catalogue, IP plan, redacted exports |
+| `server/srv_store.js` | saving to the server and version history (Docker build only) |
 | `i_init.js` | start-up |
 
 Every file starts with a header comment describing its job, and every function and data
-structure carries a comment. The comments were added without changing a single code token (see
-Verification below).
+structure carries a comment.
 
 ## Browser support
 
@@ -478,26 +539,21 @@ matrix for this release.
 
 ## Verification for this release
 
-The commented sources were checked against the previously tested build:
+Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated with the commands above.
 
-- **JavaScript.** Every module, and the built `<script>` as a whole (338,911 tokens), tokenises
-  to exactly the same token stream as before (acorn tokenizer). Only comments and whitespace
-  changed.
-- **HTML and CSS.** Removing the added comments restores the previous text exactly. In
-  Chromium the CSSOM of all 26 style sheets and the DOM (ignoring comment nodes and script or
-  style text) are identical.
-- **Runtime** (Chromium 158, light and dark colour schemes). The start screen is pixel-identical,
-  SVG exports of all 31 templates are identical, there are no console errors or warnings, and the
-  page makes zero network requests.
-- `examples/homelab-example.yaml` imports with no warnings (10 devices, 6 guests, 9 links). Its
-  export re-imports to the same counts, a second export is identical to the first, and the
-  poster renders.
-- **No network.** Both checks in `tools/` pass on this build. In the live check (Chromium 158),
-  all four runs completed 57 of 57 steps with zero requests, zero CSP violations and zero errors,
-  and Chromium's network log shows no host but 127.0.0.1.
+- **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
+  steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
+  but 127.0.0.1.
+- **Functional tests.** 40 of 40 pass. Every example file imports without warnings; a 51-asset CSV comes back
+  the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
+- **Hostile files.** No script payload became live in any template, dialog, report or import format, and with the
+  app's own escaping bypassed the policy still stopped all of them.
+- **Docker.** The server's tests pass with the race detector. The two-browser test passes against a container
+  with a read-only file system, no capabilities and 256 MB of memory. The backup was restored into an empty
+  volume with the documented command.
+- **Speed.** See [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-The functional, visual, fuzz and accessibility test suites used during development are not part
-of this repository; the two checks above are.
+Not tested: Firefox, Safari on real devices, and more than two people editing one diagram at the same time.
 
 ## Licence
 
