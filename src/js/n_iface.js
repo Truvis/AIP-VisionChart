@@ -223,9 +223,9 @@ document.addEventListener('pointerdown',e=>{if(ifConnect&&!svg.contains(e.target
 // duplicate IPs across interfaces, and VLAN mismatches on links.
 const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});
   doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);const zv=new Map(zoneVlanList(p));const ips={};
-    for(const n of p.nodes){if(isAsset(n)&&n.data?.ip&&ipv4(n.data.ip)){const k=ipv4(n.data.ip).n;(ips[k]=ips[k]||[]).push(nm(n));}
+    for(const n of p.nodes){if(isAsset(n))for(const t of ipList(n.data?.ip)){const a=ipv4(t);if(a)(ips[a.n]=ips[a.n]||[]).push(nm(n));}
       for(const i of n.ifaces||[]){const where=`${nm(n)} ${i.name||'(unnamed interface)'}`;
-        if(i.ip){const a=ipv4(i.ip);if(!a)add('error',`${where}: “${i.ip}” is not a valid IPv4 address`,pi,[n.id]);else{if(String(i.ip).split('/')[0]!==String(n.data?.ip||'').split('/')[0])(ips[a.n]=ips[a.n]||[]).push(where);
+        if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a)add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);else{if(!ipList(n.data?.ip).some(t=>t.split('/')[0]===a.str))(ips[a.n]=ips[a.n]||[]).push(where);
           if(i.vlan&&zv.has(String(i.vlan))){const zn=zoneNet(zv.get(String(i.vlan)));if(zn&&!inNet(a,zn))add('error',`${where}: ${i.ip} is outside VLAN ${i.vlan}’s subnet ${zn.cidr}`,pi,[n.id]);else if(zn&&(a.n===zn.network||a.n===zn.broadcast)&&zn.p<31)add('error',`${where}: ${i.ip} is the network or broadcast address`,pi,[n.id]);}}}
         if(i.vlan&&!/^\d{1,4}$/.test(String(i.vlan))||(+i.vlan>4094))add('warn',`${where}: VLAN “${i.vlan}” isn’t a VLAN ID (1-4094)`,pi,[n.id]);
         if(isTrunkIf(i)&&i.vlans&&!parseVlans(i.vlans).size)add('warn',`${where}: allowed VLANs “${i.vlans}” couldn’t be read`,pi,[n.id]);

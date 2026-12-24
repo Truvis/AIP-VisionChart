@@ -369,7 +369,7 @@ function renderProps(){
   body.innerHTML=h;body.scrollTop=scroll;
 }
 // Human-readable kind for the inspector title.
-function kindName(n){if(!n)return'';if(n.kind==='icon'){const it=LIB.find(i=>i.kind==='icon'&&i.type===n.type);return it?it.name:'Icon';}if(n.kind==='container')return n.type==='rack'?'Rack':'Zone';if(n.kind==='rackdev')return'Rack device';if(n.kind==='iso')return'Isometric block';if(n.kind==='image')return'Image';return n.type==='text'?'Text':n.type==='note'?'Sticky note':'Shape';}
+function kindName(n){if(!n)return'';if(n.kind==='icon'){const it=iconItem(n.type,n.style?.badge);return it?it.name:'Icon';}if(n.kind==='container')return n.type==='rack'?'Rack':'Zone';if(n.kind==='rackdev')return'Rack device';if(n.kind==='iso')return'Isometric block';if(n.kind==='image')return'Image';return n.type==='text'?'Text':n.type==='note'?'Sticky note':'Shape';}
 $('#propTabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;const mode=selNodes().length?'node':selEdges().length?'edge':'page';propTab[mode]=b.dataset.tab;renderProps();});
 function targets(scope){return scope==='n'?selNodes():scope==='e'?selEdges():[pg()];}
 // Convert a control's raw value: numbers are clamped to the input's min / max and rotation is

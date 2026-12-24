@@ -107,19 +107,20 @@ const hrev=(k,v)=>typeof v==='string'&&v.charCodeAt(0)===0xE000&&v.startsWith(HT
 // the previous entry (prev), so unchanged nodes cost a pointer instead of a copy.
 function hsnap(prev){prev=prev&&typeof prev==='object'?prev:null;const keep=(s,old)=>old!==undefined&&old===s?old:s;
   // Document-level JSON with pages emptied (pages are stored separately below).
-  const dh=JSON.stringify(doc,function(k,v){return this===doc&&k==='pages'?[]:hrep(k,v);});const pp=new Map((prev?prev.P:[]).map(e=>[e.id,e]));
+  // Which page is open is kept beside it: switching pages is not a change.
+  const dh=JSON.stringify(doc,function(k,v){return this===doc&&k==='pages'?[]:this===doc&&k==='active'?0:hrep(k,v);});const pp=new Map((prev?prev.P:[]).map(e=>[e.id,e]));
   // Per page: the page JSON without its nodes and edges, then one JSON string per node and per edge
   // (id list plus string list), each reused from the previous entry when identical.
   const P=doc.pages.map(p=>{const o=pp.get(p.id);const ph=JSON.stringify(p,function(k,v){return this===p&&(k==='nodes'||k==='edges')?[]:hrep(k,v);});
     const part=(arr,oi,os)=>{const m=new Map();if(oi)for(let i=0;i<oi.length;i++)m.set(oi[i],os[i]);const ids=[],strs=[];for(const x of arr||[]){const t=JSON.stringify(x,hrep);ids.push(x&&x.id);strs.push(keep(t,m.get(x&&x.id)));}return[ids,strs];};
     const[Ni,N]=part(p.nodes,o&&o.Ni,o&&o.N),[Ei,E]=part(p.edges,o&&o.Ei,o&&o.E);return{id:p.id,h:keep(ph,o&&o.h),Ni,N,Ei,E};});
-  return{h:keep(dh,prev&&prev.h),P};}
+  return{h:keep(dh,prev&&prev.h),P,a:doc.active};}
 // True when two history entries describe the same document (used to skip no-op commits).
 function hEq(a,b){if(a===b)return true;if(!a||!b)return false;if(typeof a==='string'||typeof b==='string')return histJSON(a)===histJSON(b);
-  if(a.h!==b.h||a.P.length!==b.P.length)return false;const same=(x,y)=>x.length===y.length&&x.every((s,i)=>s===y[i]);
-  return a.P.every((e,i)=>{const f=b.P[i];return e.id===f.id&&e.h===f.h&&same(e.N,f.N)&&same(e.E,f.E);});}
+  return a.h===b.h&&a.P.length===b.P.length&&a.P.every((e,i)=>hSamePage(e,b.P[i]));}
+function hSamePage(e,f){const same=(x,y)=>x.length===y.length&&x.every((s,i)=>s===y[i]);return e.id===f.id&&e.h===f.h&&same(e.N,f.N)&&same(e.E,f.E);}
 // Rebuild a document object from a history entry (inverse of hsnap).
-function hdoc(e){if(typeof e==='string')return JSON.parse(e);const d=JSON.parse(e.h,hrev);d.pages=e.P.map(x=>{const p=JSON.parse(x.h,hrev);p.nodes=x.N.map(s=>JSON.parse(s,hrev));p.edges=x.E.map(s=>JSON.parse(s,hrev));return p;});return d;}
+function hdoc(e){if(typeof e==='string')return JSON.parse(e);const d=JSON.parse(e.h,hrev);d.active=e.a||0;d.pages=e.P.map(x=>{const p=JSON.parse(x.h,hrev);p.nodes=x.N.map(s=>JSON.parse(s,hrev));p.edges=x.E.map(s=>JSON.parse(s,hrev));return p;});return d;}
 function histJSON(e){return typeof e==='string'?e:JSON.stringify(hdoc(e),(k,v)=>k==='view'?undefined:v);}
 /* pictures no step refers to any more are let go */
 // Forget big strings that no history entry references any more (for example a deleted photo once
@@ -131,10 +132,15 @@ let hpruneN=0;
 // change clears the redo stack.
 function commit(){docRev++;const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
 // Make a history entry the live document, keeping each page's current view (undo should not jump
-// the camera around).
-function restore(s){const views={};doc.pages.forEach(p=>views[p.id]=p.view);const d=hdoc(s);d.pages.forEach(p=>p.view=views[p.id]||{x:80,y:60,z:1});doc=d;doc.active=clamp(doc.active,0,doc.pages.length-1);cleanSel();refreshAll();scheduleSave();}
-function undo(){if(!hist.undo.length)return;hist.redo.push(hist.cur);hist.cur=hist.undo.pop();restore(hist.cur);updateUndo();toast('Undone');}
-function redo(){if(!hist.redo.length)return;hist.undo.push(hist.cur);hist.cur=hist.redo.pop();restore(hist.cur);updateUndo();}
+// the camera around) and the open page. from: the entry being left; if what changed is on another page,
+// that page is shown, so undo never changes something out of sight.
+function restore(s,from){const views={},here=pg().id;doc.pages.forEach(p=>views[p.id]=p.view);const d=hdoc(s);d.pages.forEach(p=>p.view=views[p.id]||{x:80,y:60,z:1});doc=d;
+  let at=d.pages.findIndex(p=>p.id===here);if(at<0)at=clamp(d.active,0,d.pages.length-1);else if(from&&from.P&&s.P){const old=new Map(from.P.map(x=>[x.id,x]));const moved=x=>!old.has(x.id)||!hSamePage(old.get(x.id),x);if(!moved(s.P[at])){const k=s.P.findIndex(moved);if(k>=0)at=k;}}doc.active=at;cleanSel();refreshAll();scheduleSave();}
+function undo(){if(settle())return;if(!hist.undo.length)return;const was=hist.cur;hist.redo.push(was);hist.cur=hist.undo.pop();restore(hist.cur,was);updateUndo();toast('Undone');}
+function redo(){if(settle())return;if(!hist.redo.length)return;const was=hist.cur;hist.undo.push(was);hist.cur=hist.redo.pop();restore(hist.cur,was);updateUndo();}
+// Before undo or redo: a drag in progress is cancelled (that is the undo then: returns true), and an arrow-key
+// move that is still waiting for more presses becomes a step of its own.
+function settle(){if(op){const dragging=op.moved&&op.type!=='pan'&&op.type!=='pinch';abortOp();if(dragging)return true;}nudgeDone();return false;}
 function updateUndo(){$('#btnUndo').disabled=!hist.undo.length;$('#btnRedo').disabled=!hist.redo.length;}
 let saveT=0;
 // Autosave half a second after the last change.
@@ -280,7 +286,9 @@ let op=null,lpT=0,lastTap={t:0,x:0,y:0,key:''},spaceDown=false;
 // What is under the pointer: a handle (data-h), a connection port, a node (data-nid) or an edge
 // (data-eid), found by walking up from the event target.
 function hitTest(t){if(!t||!t.closest)return null;let h=t.closest('[data-h]');if(h)return{type:'handle',h:h.dataset.h,id:h.dataset.id,idx:+h.dataset.idx};
-  h=t.closest('[data-port]');if(h)return{type:'port',id:h.dataset.id,side:h.dataset.port};h=t.closest('[data-nid]');if(h)return{type:'node',id:h.dataset.nid};
+  // Sockets drawn on a device carry no data-id: pressing one is pressing the device (the connect tool then picks
+  // the nearest socket).
+  h=t.closest('[data-port]');if(h&&h.dataset.id)return{type:'port',id:h.dataset.id,side:h.dataset.port};h=t.closest('[data-nid]');if(h)return{type:'node',id:h.dataset.nid};
   h=t.closest('[data-eid]');if(h)return{type:'edge',id:h.dataset.eid};return null;}
 // Topmost node under a screen point (used while dragging, when the target is the dragged item).
 function nodeAtPoint(cx,cy,exclude){const els=document.elementsFromPoint(cx,cy);for(const el of els){const g=el.closest&&el.closest('[data-nid]');if(g&&g.dataset.nid!==exclude){const n=nodeById(g.dataset.nid);if(n&&editable(n))return n;}}
@@ -361,14 +369,14 @@ svg.addEventListener('pointermove',e=>{
   if(op.type==='pinch'){if(pointers.size<2)return;const ps=[...pointers.values()];const r=svg.getBoundingClientRect();const d=Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y);const mx=(ps[0].x+ps[1].x)/2,my=(ps[0].y+ps[1].y)/2;
     const v=pg().view;v.z=clamp(op.z0*d/op.d0,.1,6);v.x=mx-r.left-op.wx*v.z;v.y=my-r.top-op.wy*v.z;requestView();return;}
   const dxs=e.clientX-op.sx,dys=e.clientY-op.sy;
-  if(!op.moved){if(Math.hypot(dxs,dys)<thr())return;op.moved=true;clearTimeout(lpT);op.snapshot=hist.cur;beginDrag(e);}
+  if(!op.moved){if(Math.hypot(dxs,dys)<thr())return;op.moved=true;clearTimeout(lpT);nudgeDone();op.snapshot=hist.cur;beginDrag(e);}
   dragTo(e,w);
 });
 // First movement of a drag: snapshot the document (for abort) and prepare the operation. Moving a
 // container also moves everything inside it (unless "carry contents" is off); Alt-drag moves copies.
 function beginDrag(e){
   if(op.type==='move'){
-    if(op.alt){const copies=duplicate(selNodes(),selEdges(),0,true);selectOnly(copies);}
+    if(op.alt){const copies=duplicate(selNodes(),selEdges(),0,true);selectOnly(copies);}   // no step of its own: the drag commits
     const ids=new Set(selNodes().filter(n=>!n.locked&&editable(n)).map(n=>n.id));
     for(const id of [...ids]){const c=nodeById(id);if(c.kind==='container'&&c.style.carry!==false){const cb=nodeBox(c);for(const n of pg().nodes)if(!ids.has(n.id)&&!n.locked&&editable(n)&&n!==c&&inside(nodeBox(n),cb)&&!(n.kind==='rackdev'&&c.type==='rack'&&typeof rackOf==='function'&&rackOf(n)!==c))ids.add(n.id);}}
     op.ids=[...ids];op.orig={};op.ids.forEach(id=>{const n=nodeById(id);op.orig[id]={x:n.x,y:n.y};});
@@ -536,7 +544,10 @@ ed_.addEventListener('blur',()=>setTimeout(()=>{if(!ui.editing)return;if(perform
 
 /* ---------- document operations ---------- */
 // Add nodes to the page: containers go underneath other nodes, everything else on top.
-function addNodes(ns,select=true){const p=pg();for(const n of ns){if(n.kind==='container'){const i=p.nodes.findIndex(m=>m.kind!=='container');p.nodes.splice(i<0?p.nodes.length:i,0,n);}else p.nodes.push(n);}if(select)selectOnly(ns.map(n=>n.id));requestRender();}
+function addNodes(ns,select=true){const p=pg();
+  // Something added to a hidden layer would be there but invisible.
+  for(const l of p.layers)if(l.visible===false&&ns.some(n=>n.layer===l.id)){l.visible=true;toast(`Layer “${l.name}” was hidden and is shown again`,4000);}
+  for(const n of ns){if(n.kind==='container'){const i=p.nodes.findIndex(m=>m.kind!=='container');p.nodes.splice(i<0?p.nodes.length:i,0,n);}else p.nodes.push(n);}if(select)selectOnly(ns.map(n=>n.id));requestRender();}
 // Insert a library item at (cx, cy) (snapped), optionally connected from an existing node. Racks
 // size themselves from their unit count; rack devices snap into a rack they land on.
 function insertItem(item,cx,cy,connectFrom){
@@ -558,21 +569,23 @@ function fragmentOf(nodes,edges){const ids=new Set(nodes.map(n=>n.id));const es=
   return{patchbay:'fragment',nodes:clone(nodes),edges:clone(es.filter(e=>(!e.s.id||ids.has(e.s.id))&&(!e.t.id||ids.has(e.t.id))||sel.has(e.id)).map(e=>{const c=clone(e);if(c.s.id&&!ids.has(c.s.id)){const g=edgeGeom(e).A;c.s={x:Math.round(g.x),y:Math.round(g.y)};}if(c.t.id&&!ids.has(c.t.id)){const g=edgeGeom(e).B;c.t={x:Math.round(g.x),y:Math.round(g.y)};}return c;}))};}
 // Paste a fragment with fresh ids (edge ends and groups remapped) centred on (cx, cy), onto the
 // active layer when the original layer does not exist here.
-function pasteFragment(frag,cx,cy,offset){
+function pasteFragment(frag,cx,cy,offset,noCommit){
   const map={};const ns=frag.nodes.map(n=>{const c=clone(n);map[n.id]=c.id=uid();c.layer=pg().layers.some(l=>l.id===c.layer)?c.layer:pg().activeLayer;return c;});
   const gmap={};ns.forEach(n=>{if(n.group){n.group=gmap[n.group]||(gmap[n.group]=uid());}});
   const es=frag.edges.map(e=>{const c=clone(e);c.id=uid();if(c.s.id)c.s.id=map[c.s.id];if(c.t.id)c.t.id=map[c.t.id];c.layer=pg().layers.some(l=>l.id===c.layer)?c.layer:pg().activeLayer;return c;}).filter(e=>(!e.s.id||e.s.id)&&(!e.t.id||e.t.id));
   const b=unionBox([...ns.map(nodeBox),...es.flatMap(e=>[e.s,e.t,...e.pts].filter(q=>q.x!=null).map(q=>({x:q.x,y:q.y,w:0,h:0})))])||{x:0,y:0,w:0,h:0};
   let dx,dy;if(cx!=null){dx=cx-(b.x+b.w/2);dy=cy-(b.y+b.h/2);const s=snapP(b.x+dx,b.y+dy);dx=s.x-b.x;dy=s.y-b.y;}else{dx=offset??20;dy=offset??20;}
   ns.forEach(n=>{n.x+=dx;n.y+=dy;});es.forEach(e=>{e.pts=e.pts.map(q=>({x:q.x+dx,y:q.y+dy}));if(!e.s.id)e.s={x:e.s.x+dx,y:e.s.y+dy};if(!e.t.id)e.t={x:e.t.x+dx,y:e.t.y+dy};});
-  addNodes(ns,false);pg().edges.push(...es);selectOnly([...ns.map(n=>n.id),...es.map(e=>e.id)]);commit();requestRender();return[...ns.map(n=>n.id),...es.map(e=>e.id)];}
+  addNodes(ns,false);pg().edges.push(...es);selectOnly([...ns.map(n=>n.id),...es.map(e=>e.id)]);if(!noCommit)commit();requestRender();return[...ns.map(n=>n.id),...es.map(e=>e.id)];}
 // In-app clipboard. Copy also writes the fragment to the system clipboard as JSON so it can be
 // pasted into another VisionChart tab or window.
 let clip=null;
 function copySel(){if(!sel.size)return false;clip=fragmentOf(selNodes(),selEdges());clip.ts=Date.now();try{navigator.clipboard?.writeText(JSON.stringify(clip)).catch(()=>{});}catch(_){}toast(`Copied ${sel.size} item${sel.size>1?'s':''}`);return true;}
 function cutSel(){if(copySel())deleteSel();}
-function pasteClip(at){if(!clip)return toast('Nothing copied yet');if(at)pasteFragment(clip,at.x,at.y);else pasteFragment(clip,null,null,20);}
-function duplicate(nodes,edges,off=20,noCommit){const f=fragmentOf(nodes||selNodes(),edges||selEdges());return pasteFragment(f,null,null,off);}
+function pasteClip(at){if(!clip)return toast('Nothing copied yet');if(at)pasteFragment(clip,at.x,at.y);else pasteFragment(clip,null,null,pasteOff(clip.ts));}
+// Each further paste of the same copy lands 20 px on, not exactly on top of the one before.
+let pasteN=0,pasteTs=0;function pasteOff(ts){if(ts!==pasteTs){pasteTs=ts;pasteN=0;}return 20*++pasteN;}
+function duplicate(nodes,edges,off=20,noCommit){const f=fragmentOf(nodes||selNodes(),edges||selEdges());return pasteFragment(f,null,null,off,noCommit);}
 // Duplicate a node next to itself on one side and connect the two (the quick-add arrows).
 function cloneDir(id,side){const n=nodeById(id);if(!n)return;const gap=n.kind==='icon'?110:70;const d=PORTS[side];const c=clone(n);c.id=uid();c.x=n.x+d[2]*(n.w+gap);c.y=n.y+d[3]*(n.h+gap+(n.kind==='icon'&&side==='s'?20:0));
   c.data={};c.group=undefined;addNodes([c]);const opp={n:'s',s:'n',e:'w',w:'e'}[side];pg().edges.push(makeEdge({id:n.id,port:side},{id:c.id,port:opp}));commit();renderProps();}
@@ -603,39 +616,12 @@ function copyStyle(){const o=selNodes()[0]||selEdges()[0];if(!o)return;styleClip
 function pasteStyle(){if(!styleClip)return toast('Copy a style first');if(styleClip.kind==='node')selNodes().forEach(n=>{if(n.kind===styleClip.nk)n.style=Object.assign(n.style,clone(styleClip.style));else for(const k of['fill','stroke','text','fs','sw','dash','opacity','color'])if(k in styleClip.style&&k in n.style)n.style[k]=styleClip.style[k];});
   else selEdges().forEach(e=>{e.style=clone(styleClip.style);e.route=styleClip.route;});commit();requestRender();renderProps();}
 function selectAll(){sel=new Set([...pg().nodes,...pg().edges].filter(o=>editable(o)).map(o=>o.id));selChanged();}
-function nudge(dx,dy){const ns=selNodes().filter(n=>!n.locked);if(!ns.length)return;ns.forEach(n=>{n.x+=dx;n.y+=dy;});const ids=new Set(ns.map(n=>n.id));pg().edges.forEach(e=>{if(e.s.id&&e.t.id&&ids.has(e.s.id)&&ids.has(e.t.id))e.pts=e.pts.map(q=>({x:q.x+dx,y:q.y+dy}));});requestRender();clearTimeout(nudge.t);nudge.t=setTimeout(commit,350);}
+function nudge(dx,dy){const ns=selNodes().filter(n=>!n.locked);if(!ns.length)return;ns.forEach(n=>{n.x+=dx;n.y+=dy;});const ids=new Set(ns.map(n=>n.id));pg().edges.forEach(e=>{if(e.s.id&&e.t.id&&ids.has(e.s.id)&&ids.has(e.t.id))e.pts=e.pts.map(q=>({x:q.x+dx,y:q.y+dy}));});requestRender();clearTimeout(nudge.t);nudge.t=setTimeout(nudgeDone,350);}
+function nudgeDone(){if(!nudge.t)return;clearTimeout(nudge.t);nudge.t=0;commit();}
 // Rotate shapes, icons and images by d degrees (other kinds do not rotate).
 function rotateSel(d){selNodes().forEach(n=>{if(['shape','icon','image'].includes(n.kind))n.rot=(((n.rot||0)+d)%360+360)%360;});commit();requestRender();}
 
-/* ---------- auto layout ---------- */
-// Arrange the selection (or the whole page): 'grid', 'circle', or a layered layout that follows
-// the connections.
-function autoLayout(kind,dir='LR'){
-  const p=pg();let ns=selNodes().filter(n=>n.kind!=='container'&&!n.locked);if(ns.length<2)ns=p.nodes.filter(n=>n.kind!=='container'&&editable(n)&&!n.locked);if(ns.length<2)return toast('Need at least two shapes');
-  const b0=unionBox(ns.map(nodeBox));const ids=new Set(ns.map(n=>n.id));const gapX=dir==='LR'?90:50,gapY=dir==='LR'?50:80;
-  const lblH=n=>n.kind==='icon'||n.kind==='iso'?40:0;
-  if(kind==='grid'){const cols=Math.ceil(Math.sqrt(ns.length));const cw=Math.max(...ns.map(n=>n.w))+gapX,chh=Math.max(...ns.map(n=>n.h+lblH(n)))+gapY;ns.forEach((n,i)=>{n.x=b0.x+(i%cols)*cw;n.y=b0.y+Math.floor(i/cols)*chh;});}
-  else if(kind==='circle'){const R=Math.max(160,ns.length*34);const cx=b0.x+R,cy=b0.y+R;ns.forEach((n,i)=>{const a=-Math.PI/2+i*2*Math.PI/ns.length;n.x=Math.round(cx+R*Math.cos(a)-n.w/2);n.y=Math.round(cy+R*Math.sin(a)-n.h/2);});}
-  else{
-  // Layered layout: rank each node by the longest chain of incoming edges (cycles broken), order each
-  // rank by the average position of its parents (three barycentre passes to reduce crossings), then
-  // place ranks left to right (LR) or top to bottom (TB).
-  const out={},inn={};ns.forEach(n=>{out[n.id]=[];inn[n.id]=[];});
-    for(const e of p.edges)if(e.s.id&&e.t.id&&ids.has(e.s.id)&&ids.has(e.t.id)&&e.s.id!==e.t.id){out[e.s.id].push(e.t.id);inn[e.t.id].push(e.s.id);}
-    const rank={};const visiting=new Set();const dfs=id=>{if(rank[id]!=null)return rank[id];if(visiting.has(id))return 0;visiting.add(id);let r=0;for(const s of inn[id])r=Math.max(r,dfs(s)+1);visiting.delete(id);return rank[id]=r;};ns.forEach(n=>dfs(n.id));
-    const layers=[];ns.forEach(n=>{(layers[rank[n.id]]=layers[rank[n.id]]||[]).push(n);});
-    const pos={};layers.forEach(L=>L.forEach((n,i)=>pos[n.id]=i));
-    for(let pass=0;pass<3;pass++)layers.forEach((L,li)=>{if(!li)return;L.forEach(n=>{const ps=inn[n.id].filter(id=>rank[id]<li);n._b=ps.length?ps.reduce((a,id)=>a+pos[id],0)/ps.length:pos[n.id];});L.sort((a,b)=>a._b-b._b);L.forEach((n,i)=>{pos[n.id]=i;delete n._b;});});
-    let cursor=dir==='LR'?b0.x:b0.y;
-    layers.forEach(L=>{if(!L)return;const thick=Math.max(...L.map(n=>dir==='LR'?n.w:n.h+lblH(n)));let across=dir==='LR'?b0.y:b0.x;
-      const tot=L.reduce((a,n)=>a+(dir==='LR'?n.h+lblH(n):n.w)+(dir==='LR'?gapY:gapX),0);
-      L.forEach(n=>{if(dir==='LR'){n.x=Math.round(cursor+(thick-n.w)/2);n.y=Math.round(across);across+=n.h+lblH(n)+gapY;}else{n.y=Math.round(cursor+(thick-n.h-lblH(n))/2);n.x=Math.round(across);across+=Math.max(n.w,n.kind==='icon'?110:0)+gapX;}});
-      cursor+=thick+(dir==='LR'?gapX+40:gapY);});
-    // center each layer around the widest
-  }
-  for(const e of p.edges)if((e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))e.pts=[];
-  ns.forEach(n=>{const s=snapP(n.x,n.y);n.x=s.x;n.y=s.y;});commit();requestRender();fit();toast('Layout applied');
-}
+let autoLayout;   // Arrange > Auto layout: ja_layout.js
 
 /* ---------- keyboard ---------- */
 // True when keystrokes belong to a text field rather than to canvas shortcuts.
@@ -688,7 +674,7 @@ let pasteSeen=false;
 // text becomes a text label (up to 2,000 characters).
 window.addEventListener('paste',e=>{if(isTyping(e.target))return;pasteSeen=true;const dt=e.clipboardData;if(!dt)return;
   for(const it of dt.items||[]){if(it.kind==='file'&&it.type.startsWith('image/')){e.preventDefault();readImage(it.getAsFile());return;}}
-  const txt=dt.getData('text/plain');if(txt){try{const o=JSON.parse(txt);if(o&&o.patchbay==='fragment'){e.preventDefault();const use=clip&&(!o.ts||clip.ts>o.ts)?clip:o;clip=use;pasteFragment(use,null,null,20);return;}if(o&&o.app==='patchbay'&&o.pages){e.preventDefault();openDoc(o);return;}}catch(_){}
+  const txt=dt.getData('text/plain');if(txt){try{const o=JSON.parse(txt);if(o&&o.patchbay==='fragment'){e.preventDefault();const use=clip&&(!o.ts||clip.ts>o.ts)?clip:o;clip=use;pasteFragment(use,null,null,pasteOff(use.ts));return;}if(o&&o.app==='patchbay'&&o.pages){e.preventDefault();openDoc(o);return;}}catch(_){}
     if(clip&&txt===JSON.stringify(clip)){e.preventDefault();pasteClip();return;}
     e.preventDefault();const c=viewCenter();const n=makeNode(LIB.find(i=>i.id==='s_text_basic'),c.x,c.y);n.label=txt.slice(0,2000);n.w=Math.min(400,Math.max(140,measure(txt.split('\n')[0],13)+20));n.h=Math.max(36,txt.split('\n').length*17+10);addNodes([n]);commit();return;}
   if(clip){e.preventDefault();pasteClip();}});

@@ -47,7 +47,7 @@ function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[]
       for(const fld of itemFields(it,isEdge)){if(o.field&&o.field!=='*'){if(fld.f!==o.field)continue;}
         else if(o.where==='labels'&&!fld.lab)continue;else if(o.where==='data'&&fld.lab)continue;
         const s=String(fld.v);re.lastIndex=0;if(!re.test(s))continue;re.lastIndex=0;
-        let after=s;if(repl!=null){try{after=s.replace(re,repl);}catch(_){after=s;}}
+        let after=s;if(repl!=null){try{after=s.replace(re,o.regex?repl:()=>repl);}catch(_){after=s;}}
         rows.push({pi,item:it,isEdge,fld,before:s,after,key:`${pi}|${it.id}|${fld.f}|${fld.at||''}`});}};
     p.nodes.forEach(n=>scan(n,false));p.edges.forEach(e=>scan(e,true));}
   return rows;}

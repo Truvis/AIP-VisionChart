@@ -5,8 +5,9 @@
  *
  *   1. compoundLayout() treats each zone as a box: the contents of the innermost zones are laid out
  *      first, then each zone takes part in its parent's layout as a single item of known size.
- *   2. Within one level, connected items are placed in layers (layerItems) and unconnected items in
- *      a grid; the resulting blocks are packed next to each other.
+ *   2. Within one level, connected items are placed in layers (layerItems) and unconnected items of
+ *      similar size in grids; the resulting blocks are packed next to each other. Arrange > Grid and
+ *      Circle use the same first step with a simpler second one (LEVELS).
  *   3. Positions within a layer come from an exact least-squares fit (spreadRow), so parents sit
  *      centred over their children instead of everything being left-aligned.
  *
@@ -73,6 +74,25 @@ function layerItems(items,links,dir,rankGap=LAY.rank){
   const res=new Map();for(const o of items){const q=pos.get(o.id);const a=dir==='RL'||dir==='BT'?depth-q.a-along(o):q.a;res.set(o.id,LR?{x:a,y:q.c-minC}:{x:q.c-minC,y:a});}
   return LR?{pos:res,w:depth,h:maxC-minC}:{pos:res,w:maxC-minC,h:depth};}
 
+// Grid of unconnected items: about 1.6 times as wide as it is tall. A handful in a diagram that runs
+// sideways goes in one column (narrow), so links to one do not cross the others.
+function gridBlock(list,narrow){
+  const cw=Math.max(...list.map(o=>o.w))+LAY.sib,ch=Math.max(...list.map(o=>o.h))+LAY.sib;const cols=narrow?1:Math.max(1,Math.min(list.length,Math.round(Math.sqrt(list.length*1.6*ch/cw))||1));
+  // Every second row is shifted by half a cell: a cable from above to the second row then passes
+  // between two shapes of the first row instead of through one.
+  const rows=Math.ceil(list.length/cols),shift=rows>1&&cols>1?cw/2:0;
+  const pos=new Map();list.forEach((o,i)=>pos.set(o.id,{x:(i%cols)*cw+(cw-LAY.sib-o.w)/2+(Math.floor(i/cols)%2?shift:0),y:Math.floor(i/cols)*ch+(ch-LAY.sib-o.h)/2}));
+  return{pos,w:Math.min(cols,list.length)*cw-LAY.sib+(shift&&list.length>=cols*2?shift:0),h:rows*ch-LAY.sib};}
+
+// Arrange > Grid and Circle: one level each, without looking at the links.
+const LEVELS={
+  grid(items){const cols=Math.ceil(Math.sqrt(items.length)),W=[],H=[];items.forEach((o,i)=>{const c=i%cols,r=Math.floor(i/cols);W[c]=Math.max(W[c]||0,o.w);H[r]=Math.max(H[r]||0,o.h);});
+    const at=L=>{let v=0;return L.map(x=>{const r=v;v+=x+LAY.sib+14;return r;});},X=at(W),Y=at(H);
+    return{pos:new Map(items.map((o,i)=>{const c=i%cols,r=Math.floor(i/cols);return[o.id,{x:X[c]+(W[c]-o.w)/2,y:Y[r]+(H[r]-o.h)/2}];})),w:X[X.length-1]+W[W.length-1],h:Y[Y.length-1]+H[H.length-1]};},
+  circle(items){const n=items.length;if(n<3)return LEVELS.grid(items);const d=Math.max(...items.map(o=>Math.hypot(o.w,o.h)))+LAY.sib,R=Math.max(160,d/2/Math.sin(Math.PI/n));
+    const raw=items.map((o,i)=>{const a=-Math.PI/2+i*2*Math.PI/n;return{o,x:R*Math.cos(a)-o.w/2,y:R*Math.sin(a)-o.h/2};}),x0=Math.min(...raw.map(q=>q.x)),y0=Math.min(...raw.map(q=>q.y));
+    return{pos:new Map(raw.map(q=>[q.o.id,{x:q.x-x0,y:q.y-y0}])),w:Math.max(...raw.map(q=>q.x+q.o.w))-x0,h:Math.max(...raw.map(q=>q.y+q.o.h))-y0};}};
+
 // One level of the layout: split into connected components, lay each out in layers, put unconnected
 // items in a grid, then pack the blocks into rows of roughly screen-shaped width.
 function layoutLevel(items,links,dir,rankGap){
@@ -81,16 +101,13 @@ function layoutLevel(items,links,dir,rankGap){
   for(const[a,b]of links)if(parent.has(a)&&parent.has(b))parent.set(root(a),root(b));
   const comps=new Map();for(const o of items){const r=root(o.id);if(!comps.has(r))comps.set(r,[]);comps.get(r).push(o);}
   const blocks=[],single=[];for(const c of comps.values()){if(c.length===1){single.push(c[0]);continue;}const ids=new Set(c.map(o=>o.id));blocks.push(layerItems(c,links.filter(l=>ids.has(l[0])),dir,rankGap));}
+  // Unconnected items go into grids. The cells of one grid are as big as its biggest item, so items of very
+  // different size (a zone of 60 hosts, zones of one) get grids of their own.
+  const side=dir==='LR'||dir==='RL',bySize=[...single].sort((a,b)=>a.w*a.h-b.w*b.h),groups=[];
+  for(const o of bySize){const g=groups[groups.length-1];if(g&&o.w*o.h<=3*g[0].w*g[0].h)g.push(o);else groups.push([o]);}
+  const order=new Map(items.map((o,i)=>[o.id,i]));
+  for(const g of groups){g.sort((a,b)=>order.get(a.id)-order.get(b.id));blocks.push(gridBlock(g,side&&groups.length===1&&g.length<=4&&links.length+blocks.length===0));}
   blocks.sort((a,b)=>b.w*b.h-a.w*a.h);
-  if(single.length){
-    // Grid of the unconnected items: about 1.6 times as wide as it is tall. A handful in a diagram that
-    // runs sideways goes in one column, so links to one do not cross the others.
-    const cw=Math.max(...single.map(o=>o.w))+LAY.sib,ch=Math.max(...single.map(o=>o.h))+LAY.sib;const side=dir==='LR'||dir==='RL';const cols=side&&single.length<=4&&links.length+blocks.length===0?1:Math.max(1,Math.min(single.length,Math.round(Math.sqrt(single.length*1.6*ch/cw))||1));
-    // Every second row is shifted by half a cell: a cable from above to the second row then passes
-    // between two shapes of the first row instead of through one.
-    const rows=Math.ceil(single.length/cols),shift=rows>1&&cols>1?cw/2:0;
-    const pos=new Map();single.forEach((o,i)=>pos.set(o.id,{x:(i%cols)*cw+(cw-LAY.sib-o.w)/2+(Math.floor(i/cols)%2?shift:0),y:Math.floor(i/cols)*ch+(ch-LAY.sib-o.h)/2}));
-    blocks.push({pos,w:Math.min(cols,single.length)*cw-LAY.sib+(shift&&single.length>=cols*2?shift:0),h:Math.ceil(single.length/cols)*ch-LAY.sib});}
   if(blocks.length===1)return blocks[0];
   const area=blocks.reduce((a,b)=>a+(b.w+LAY.block)*(b.h+LAY.block),0),maxW=Math.max(Math.max(...blocks.map(b=>b.w)),Math.sqrt(area*1.7));
   const pos=new Map();let x=0,y=0,rowH=0,W=0;
@@ -105,8 +122,9 @@ const isPair=(e,a,b)=>a&&b&&a.kind!=='container'&&b.kind!=='container'&&(e.style
 
 // Lay out nodes and zones together. nodes: shapes to place; zones: containers that may be resized
 // around their members; parentOf: Map id -> id of the zone it belongs to (missing = top level).
-// Mutates x / y (and w / h of zones), with the whole result starting at (x0, y0).
-function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40){
+// Mutates x / y (and w / h of zones), with the whole result starting at (x0, y0). level: how one level is
+// arranged.
+function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40,level=layoutLevel){
   const zoneIds=new Set(zones.map(z=>z.id)),kids=new Map([[null,[]]]);zones.forEach(z=>kids.set(z.id,[]));
   const par=id=>{const q=parentOf.get(id);return q&&zoneIds.has(q)&&q!==id?q:null;};
   for(const o of[...zones,...nodes])kids.get(par(o.id)).push(o);
@@ -123,7 +141,7 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40){
   const box=new Map(nodes.map(n=>{const b=labelBox(n);return[n.id,{id:n.id,w:b.w,h:b.h,dx:n.x-b.x,dy:n.y-b.y}];}));
   const placed=new Map();
   const solve=zid=>{for(const o of kids.get(zid))if(zoneIds.has(o.id)&&kids.get(o.id).length)solve(o.id);
-    const items=kids.get(zid).map(o=>box.get(o.id)||{id:o.id,w:o.w,h:o.h,dx:0,dy:0});const r=layoutLevel(items,linksAt.get(zid),dir,rankGap);placed.set(zid,r);
+    const items=kids.get(zid).map(o=>box.get(o.id)||{id:o.id,w:o.w,h:o.h,dx:0,dy:0});const r=items.length?level(items,linksAt.get(zid),dir,rankGap):layoutLevel(items);placed.set(zid,r);
     if(zid){const z=byId.get(zid);const title=measure(z.label||'',z.style.fs||13,true)+(z.style.tag?z.style.tag.length*6.6+40:0)+40;
       const w=Math.max(r.w+LAY.padX*2,title,120);box.set(zid,{id:zid,w,h:r.h+LAY.padTop+LAY.padBottom,dx:0,dy:0,inset:(w-r.w)/2});}};
   solve(null);
@@ -143,18 +161,25 @@ function layoutToFit(p,nodes,zones,parentOf,x0=40,y0=40){const off=dir=>{compoun
 function zoneParents(items,zones){const m=new Map();const boxes=zones.map(z=>({z,b:nodeBox(z)})).sort((a,b)=>a.b.w*a.b.h-b.b.w*b.b.h);
   for(const n of items){const c=center(n),area=n.w*n.h;const hit=boxes.find(({z,b})=>z!==n&&(n.kind!=='container'||b.w*b.h>area)&&c.x>=b.x&&c.x<=b.x+b.w&&c.y>=b.y&&c.y<=b.y+b.h);if(hit)m.set(n.id,hit.z.id);}return m;}
 
-// Arrange > Auto layout > layered. With a selection, only the selected shapes move. Without one, the
-// whole page is laid out and zones move with, and are fitted to, their contents. Grid and circle keep
-// the original behaviour in e_app.js.
-const _alJ0=autoLayout;autoLayout=function(kind,dir='LR'){
-  if(kind==='grid'||kind==='circle')return _alJ0.apply(this,arguments);
-  const p=pg(),free=n=>editable(n)&&!n.locked;const picked=selNodes().filter(n=>n.kind!=='container'&&free(n));const whole=picked.length<2;
-  // Rack devices belong to their rack: the rack moves as one item and takes them along.
-  const racks=p.nodes.filter(n=>n.kind==='container'&&n.type==='rack'&&free(n)),inRack=zoneParents(p.nodes.filter(n=>n.kind==='rackdev'),racks);
-  const nodes=whole?p.nodes.filter(n=>free(n)&&n.kind!=='container'&&!inRack.has(n.id)).concat(racks):picked;
-  if(nodes.length<2)return toast('Need at least two shapes');
-  const zones=whole?p.nodes.filter(n=>n.kind==='container'&&free(n)&&!['rack','swimlane','column'].includes(n.type)):[];
-  const from=new Map(racks.map(r=>[r.id,{x:r.x,y:r.y}]));const b=unionBox(nodes.map(nodeBox));
-  compoundLayout(p,nodes,zones,zoneParents([...nodes,...zones],zones),dir,b.x,b.y);
-  for(const n of p.nodes){const r=inRack.get(n.id);if(!r)continue;const now=p.nodes.find(z=>z.id===r),o=from.get(r);n.x+=now.x-o.x;n.y+=now.y-o.y;}
+// Arrange > Auto layout: 'layered' (follows the connections), 'grid' or 'circle'. With a selection, only the
+// selected shapes move. Without one, the whole page is laid out: zones move with, and are fitted to, their
+// contents, and racks take their devices along. Swimlanes and columns mean something by where they are, and
+// locked items must not move; a zone tree that contains any of these stays exactly as it is.
+autoLayout=function(kind,dir='LR'){
+  const p=pg(),free=n=>editable(n)&&!n.locked,lane=n=>n.kind==='container'&&['swimlane','column'].includes(n.type),rack=n=>n.kind==='container'&&n.type==='rack';
+  const picked=selNodes().filter(n=>n.kind!=='container'&&free(n)),whole=picked.length<2;
+  const byId=new Map(p.nodes.map(n=>[n.id,n])),home=zoneParents(p.nodes,p.nodes.filter(n=>n.kind==='container'));
+  const root=n=>{for(let k=0;k<60&&home.has(n.id);k++)n=byId.get(home.get(n.id));return n;};
+  const stay=new Set();if(whole)for(const n of p.nodes)if(!free(n)||lane(n))stay.add(root(n).id);
+  const move=n=>free(n)&&!stay.has(root(n).id);
+  const racks=whole?p.nodes.filter(n=>rack(n)&&move(n)):[],inRack=zoneParents(p.nodes.filter(n=>n.kind==='rackdev'),racks);
+  const nodes=whole?p.nodes.filter(n=>n.kind!=='container'&&move(n)&&!inRack.has(n.id)).concat(racks):picked;
+  if(nodes.length<2)return toast(stay.size&&whole?'Nothing to arrange: swimlanes, columns and zones with something locked in them stay as they are':'Need at least two shapes',4500);
+  const zones=whole?p.nodes.filter(n=>n.kind==='container'&&!rack(n)&&move(n)):[],all=[...nodes,...zones];
+  const from=new Map(racks.map(r=>[r.id,{x:r.x,y:r.y}])),before=unionBox(all.map(labelBox));
+  compoundLayout(p,nodes,zones,zoneParents(all,zones),dir,before.x,before.y,LEVELS[kind]||layoutLevel);
+  // Do not land on what stayed. Something that lay behind everything (a floor plan) is a background.
+  if(whole){const now=unionBox(all.map(labelBox)),rest=p.nodes.filter(n=>!all.includes(n)&&!inRack.has(n.id)&&visible(n,p)).map(labelBox).filter(b=>!inside(before,b));
+    if(rest.some(b=>overlap(b,now))){const u=unionBox(rest),dy=Math.round(u.y+u.h+LAY.block-now.y);for(const n of all)n.y+=dy;}}
+  for(const n of p.nodes){const r=inRack.get(n.id);if(!r)continue;const now=byId.get(r),o=from.get(r);n.x+=now.x-o.x;n.y+=now.y-o.y;}
   commit();requestRender();fit();toast('Layout applied');};

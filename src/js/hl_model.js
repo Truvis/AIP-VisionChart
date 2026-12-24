@@ -122,7 +122,7 @@ const HL_ISO_ROLE={server:'server',rack:'device',firewall:'firewall',switch:'swi
 // type, then a guess from its type text, label or kind name; 'device' when nothing fits.
 function hlRole(n){const d=n.data||{};if(d.role&&HL_ROLE_SET.has(d.role))return d.role;
   if(d.gkind==='VM')return'vm';if(d.gkind==='CT'||d.gkind==='Docker')return'container';
-  if(n.kind==='icon'){const it=LIB.find(i=>i.kind==='icon'&&i.type===n.type);const r=it&&HL_ROLE_BY_LIB[it.id];if(r)return r;}
+  if(n.kind==='icon'){const it=iconItem(n.type,n.style?.badge);const r=it&&HL_ROLE_BY_LIB[it.id];if(r)return r;}
   if(n.kind==='shape'&&n.type==='portpanel'){const r=(n.style||{}).role;return r==='switch'?'switch':r==='jack'?'patch':'patch';}
   if(n.kind==='rackdev')return HL_RACK_ROLE[n.type]||hlRoleFromText(n.label)||'device';
   if(n.kind==='iso')return HL_ISO_ROLE[n.type]||'device';

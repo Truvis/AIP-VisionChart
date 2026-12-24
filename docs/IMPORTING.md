@@ -42,7 +42,7 @@ core-sw,switch,core-sw,10.0.10.2,10,Core,10.0.10.0/24,high,NetOps,pve01; nas01
   Cells that a spreadsheet would run as a formula are neutralised with a leading apostrophe, which the
   import removes.
 
-[`examples/enterprise-network.csv`](../examples/enterprise-network.csv) has 51 assets in 7 zones.
+[`examples/enterprise-network.csv`](../examples/enterprise-network.csv) has 51 assets in 8 zones.
 
 ![The enterprise CSV after import: WAN, perimeter, core, security, DMZ, users and servers as zones, laid out left to right](screenshots/import.png)
 

@@ -32,7 +32,7 @@ the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | File | Shows |
 |---|---|
 | [`architecture-board.yaml`](examples/architecture-board.yaml) | two hypervisors, containers, apps, disks, flows |
-| [`enterprise-network.csv`](examples/enterprise-network.csv) | 51 assets in 7 zones from a spreadsheet |
+| [`enterprise-network.csv`](examples/enterprise-network.csv) | 51 assets in 8 zones from a spreadsheet |
 | [`hybrid-platform.mmd`](examples/hybrid-platform.mmd) | a Mermaid flowchart with nested subnets |
 | [`topology.txt`](examples/topology.txt) | the quickest way to type a network |
 | [`homelab-example.yaml`](examples/homelab-example.yaml) | switch ports, VLANs, port forwards, a request path |
@@ -398,7 +398,7 @@ Browser storage used (all local to the browser that has the file open):
 | Where | Name | What |
 |---|---|---|
 | localStorage | `patchbay.doc` | autosaved diagram, or a pointer to IndexedDB when it is too large |
-| localStorage | `patchbay.library` | "Save a copy in this browser" (30 newest) |
+| localStorage | `patchbay.library` | "Save a copy in this browser" (at most 30) |
 | localStorage | `patchbay.*` (18 more) | preferences: theme, custom themes, keys, legend, panels, recent shapes, My shapes, report settings… |
 | localStorage | `patchbay.srv` | Docker only: which open diagram belongs to which one on the server |
 | IndexedDB | `visionchart-doc` | large autosaved diagrams |

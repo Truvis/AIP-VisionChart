@@ -141,6 +141,10 @@ function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!prese
 // length or null, str }. Returns null for anything else, including octets over 255 and prefixes
 // over 32.
 function ipv4(s){const m=String(s||'').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);if(!m)return null;const o=m.slice(1,5).map(Number);if(o.some(x=>x>255))return null;const p=m[5]!=null?+m[5]:null;if(p!=null&&p>32)return null;return{n:((o[0]*16777216)+(o[1]<<16)+(o[2]<<8)+o[3])>>>0,p,str:o.join('.')};}
+// True for an IPv6 address, with or without zone id and prefix length.
+const isIPv6=s=>{s=String(s||'').trim().replace(/\/\d{1,3}$/,'').replace(/%[\w.-]+$/,'');if(!/^[0-9a-f:.]+$/i.test(s)||!s.includes(':'))return false;try{return new URL(`http://[${s}]/`).hostname.length>2;}catch(_){return false;}};
+// The addresses in a field that may hold several.
+const ipList=s=>String(s||'').split(/[\s,;]+/).filter(Boolean);
 const looksIPv4=s=>/^\s*\d+\.\d+\.\d+\.\d+(\/\d+)?\s*$/.test(String(s||''));
 // The first CIDR written in a zone's tag or label (for example "VLAN 20 · 10.0.20.0/24").
 function cidrOf(tag){const m=String(tag||'').match(/(\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2})/);return m?ipv4(m[1]):null;}
@@ -156,10 +160,12 @@ function inNet(ip,net){const mask=net.p===0?0:(0xFFFFFFFF<<(32-net.p))>>>0;retur
 function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const ipSeen={},hostSeen={};
   doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);const wired=new Set();for(const e of p.edges){wired.add(e.s.id);wired.add(e.t.id);}
     for(const n of p.nodes){const d=n.data||{};
-      if(d.ip&&String(d.ip).trim()){if(looksIPv4(d.ip)){const ip=ipv4(d.ip);if(!ip)add('error',`${nm(n)}: “${d.ip}” is not a valid IPv4 address`,pi,[n.id]);
-          else{if(ip.p==null||ip.p===32){(ipSeen[ip.str]=ipSeen[ip.str]||[]).push({pi,id:n.id,name:nm(n)});}
-            const c=center(n);const zs=zones.filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h);
-            if(zs[0]&&ip.p==null&&!inNet(ip,zoneNet(zs[0])))add('warn',`${nm(n)} (${ip.str}) sits in “${zs[0].label}” but is outside ${zoneNet(zs[0]).cidr}`,pi,[n.id,zs[0].id]);}}}
+      {const mine=[];for(const t of ipList(d.ip)){if(!looksIPv4(t))continue;const ip=ipv4(t);if(!ip){add('error',`${nm(n)}: “${t}” is not a valid IPv4 address`,pi,[n.id]);continue;}
+          if(ip.p==null||ip.p===32)(ipSeen[ip.str]=ipSeen[ip.str]||[]).push({pi,id:n.id,name:nm(n)});
+          if(ip.p==null||(ip.n&~maskOf(ip.p))>>>0)mine.push(ip);}   // 10.0.0.0/8 is a network, not the address of a device
+        // A device with several addresses or interfaces belongs in the zone if one of them does.
+        if(mine.length){const c=center(n);const z=zones.filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h)[0];
+          if(z&&![...mine,...(n.ifaces||[]).map(i=>ipv4(i.ip)).filter(Boolean)].some(ip=>inNet(ip,zoneNet(z))))add('warn',`${nm(n)} (${mine.map(i=>i.str).join(', ')}) sits in “${z.label}” but is outside ${zoneNet(z).cidr}`,pi,[n.id,z.id]);}}
       if(d.host){const k=d.host.trim().toLowerCase();(hostSeen[k]=hostSeen[k]||[]).push({pi,id:n.id,name:nm(n)});}
       if((d.crit==='high'||d.crit==='critical')&&!d.owner)add('info',`${nm(n)} is ${d.crit} but has no owner`,pi,[n.id]);
       if(d.link&&!doc.pages.some(q=>q.id===d.link))add('warn',`${nm(n)} links to a page that no longer exists`,pi,[n.id]);
@@ -182,12 +188,11 @@ function openCheck(){const is=checkDiagram();const c={error:0,warn:0,info:0};is.
   d.addEventListener('click',e=>{const r=e.target.closest('[data-is]');if(!r)return;const x=is[+r.dataset.is];closeDialog();if(x.pi!==doc.active)switchPage(x.pi);const ids=x.ids.filter(id=>nodeById(id)||edgeById(id));selectOnly(ids);const b=unionBox(ids.map(id=>{const n=nodeById(id);if(n)return nodeBox(n);const g=edgeGeom(edgeById(id));const xs=g.pts.map(q=>q.x),ys=g.pts.map(q=>q.y);return{x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};}));if(b)fit({x:b.x-120,y:b.y-120,w:b.w+240,h:b.h+240});});}
 
 /* ---------- local document library ---------- */
-// Saved copies: whole diagrams stored in this browser (localStorage patchbay.library, thirty
-// newest kept). They are separate from the autosave and never leave the browser.
+// Saved copies: whole diagrams stored in this browser (localStorage patchbay.library, at most thirty). They are separate from the autosave and never leave the browser.
 const libDocs=()=>{try{return JSON.parse(LS.get('patchbay.library')||'[]');}catch(_){return[];}};
 function saveCopy(){openDialog('Save a copy in this browser',`<div class="fld"><span>Name</span><input id="scName" type="text" value="${esc(doc.title||'Untitled diagram')}"></div><p class="muted" style="margin:0">Copies stay in this browser only. Use Export → VisionChart file to keep one elsewhere.</p>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="scGo">Save copy</button>`,'sm');
   const i=$('#scName');i.focus();i.select();i.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();if(e.key==='Enter')$('#scGo').click();});
-  $('#scGo').onclick=()=>{const l=libDocs();l.unshift({id:uid(),name:i.value.trim()||'Untitled diagram',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});if(!LS.set('patchbay.library',JSON.stringify(l.slice(0,30)))){toast('Browser storage is full or unavailable. Export the file instead.');return;}closeDialog();toast('Copy saved in this browser');};}
+  $('#scGo').onclick=()=>{const l=libDocs();if(l.length>=30){toast('There are 30 saved copies, which is the most this browser keeps. Delete one first, or export the file.',7000);openSaved();return;}l.unshift({id:uid(),name:i.value.trim()||'Untitled diagram',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});if(!LS.set('patchbay.library',JSON.stringify(l))){toast('Browser storage is full or unavailable. Export the file instead.');return;}closeDialog();toast('Copy saved in this browser');};}
 // List, open (replaces the diagram on screen; undo brings it back) or delete saved copies.
 function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Saved</th><th>Pages</th><th></th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.name)}</td><td class="mono">${new Date(x.ts).toLocaleString()}</td><td class="mono">${x.pages}</td><td style="text-align:right"><button class="btn primary" data-open="${x.id}">Open</button> <button class="btn danger" data-del="${x.id}">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">No saved copies yet. Use File → Save a copy in this browser.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Opening a copy replaces the diagram on screen. Undo brings it back.</p>`,`<button class="btn" data-x>Close</button>`);
   d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{openDoc(JSON.parse(it.doc));toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
@@ -240,7 +245,7 @@ async function inflateRaw(b64){const bin=Uint8Array.from(atob(b64.replace(/\s+/g
 function parseStyle(st){const o={};String(st||'').split(';').forEach((kv,i)=>{if(!kv)return;const k=kv.indexOf('=');if(k<0){o['_'+kv]=1;if(i===0)o._first=kv;}else o[kv.slice(0,k)]=kv.slice(k+1);});return o;}
 // Plain text from a draw.io label that may contain HTML. The HTML is parsed into an inert
 // DOMParser document (scripts never run, nothing is loaded) and only its text is kept.
-function htmlText(v){if(!v)return'';if(!/[<&]/.test(v))return v;const d=new DOMParser().parseFromString('<div>'+String(v).replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p|li)>/gi,'\n')+'</div>','text/html');return d.body.textContent.replace(/\n{2,}/g,'\n').trim();}
+function htmlText(v){if(!v)return'';if(!/[<&]/.test(v))return v;const d=new DOMParser().parseFromString('<div>'+String(v).replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p|li|h\d|tr)>/gi,'\n').replace(/<(div|p|li|h\d|tr)\b/gi,'\n<$1')+'</div>','text/html');return d.body.textContent.replace(/\s*\n\s*/g,'\n').trim();}
 // draw.io shape names -> VisionChart shape types.
 const DIO_SHAPE={ellipse:'ellipse',doubleEllipse:'ellipse',rhombus:'diamond',triangle:'triangle',hexagon:'hexagon',cylinder:'cylinder',cylinder3:'cylinder',datastore:'cylinder',cloud:'cloud',document:'document',parallelogram:'parallelogram',trapezoid:'trapezoid',process:'predefined',note:'note',card:'card',step:'chevron',callout:'callout',singleArrow:'arrowR',flexArrow:'arrowR',actor:'actor',umlActor:'actor',cube:'cube',cross:'plus',manualInput:'manual',delay:'delay',offPageConnector:'offpage',
   'mxgraph.flowchart.terminator':'terminator','mxgraph.flowchart.decision':'diamond','mxgraph.flowchart.database':'cylinder','mxgraph.flowchart.document':'document','mxgraph.flowchart.process':'rect','mxgraph.flowchart.start_1':'ellipse','mxgraph.basic.star':'star'};
@@ -272,34 +277,42 @@ async function importDrawio(text,name){let xml=new DOMParser().parseFromString(t
 function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.querySelector('root');if(!root)throw new Error('the diagram “'+name+'” is empty');const cells=Object.create(null),order=[];
   for(const el of root.children){let c=el,wrap=null;if(el.tagName!=='mxCell'){wrap=el;c=el.querySelector('mxCell');if(!c)continue;}const id=(wrap||c).getAttribute('id');
     const geo=c.querySelector(':scope > mxGeometry');const g=geo?{x:+geo.getAttribute('x')||0,y:+geo.getAttribute('y')||0,w:+geo.getAttribute('width')||0,h:+geo.getAttribute('height')||0,rel:geo.getAttribute('relative')==='1',el:geo}:null;
-    cells[id]={id,props:wrap?Object.fromEntries([...wrap.attributes].filter(a=>DIO_DATA.has(a.name)&&a.value.trim()).map(a=>[a.name,a.value.slice(0,2000)])):null,value:wrap?(wrap.getAttribute('label_only')||wrap.getAttribute('label')||''):(c.getAttribute('value')||''),style:parseStyle(c.getAttribute('style')),vertex:c.getAttribute('vertex')==='1',edge:c.getAttribute('edge')==='1',parent:c.getAttribute('parent'),source:c.getAttribute('source'),target:c.getAttribute('target'),g,tip:wrap?(wrap.getAttribute('tooltip')||''):''};order.push(id);}
+    cells[id]={id,props:wrap?Object.fromEntries([...wrap.attributes].filter(a=>DIO_DATA.has(a.name)&&a.value.trim()).map(a=>[a.name,a.value.slice(0,2000)])):null,value:wrap?(wrap.getAttribute('label_only')||wrap.getAttribute('label')||''):(c.getAttribute('value')||''),style:parseStyle(c.getAttribute('style')),vertex:c.getAttribute('vertex')==='1',edge:c.getAttribute('edge')==='1',hidden:c.getAttribute('visible')==='0',parent:c.getAttribute('parent'),source:c.getAttribute('source'),target:c.getAttribute('target'),g,tip:wrap?(wrap.getAttribute('tooltip')||''):''};order.push(id);}
   // Children by parent: edge labels and the contents of containers are looked up from here.
   const kidsOf=new Map();for(const id of order){const k=cells[id];if(!kidsOf.has(k.parent))kidsOf.set(k.parent,[]);kidsOf.get(k.parent).push(k);}
   const holds=c=>(kidsOf.get(c.id)||[]).some(k=>k.vertex&&k.g&&!k.g.rel&&k.g.w>0&&k.g.h>0);
   const layerOfCell={};const isLayer=c=>c&&c.parent==='0'&&!c.vertex&&!c.edge;
-  for(const id of order){const c=cells[id];if(isLayer(c)){const L={id:'L'+uid(),name:htmlText(c.value)||(p.layers.length?'Layer '+(p.layers.length+1):'Base'),visible:c.style.visible!=='0',locked:false};p.layers.push(L);layerOfCell[id]=L.id;}}
+  for(const id of order){const c=cells[id];if(isLayer(c)){const L={id:'L'+uid(),name:htmlText(c.value)||(p.layers.length?'Layer '+(p.layers.length+1):'Base'),visible:!c.hidden,locked:c.style.locked==='1'};p.layers.push(L);layerOfCell[id]=L.id;}}
   if(!p.layers.length)p.layers.push({id:'L1',name:'Base',visible:true,locked:false});p.activeLayer=p.layers[0].id;
-  const absMemo={};const abs=id=>{if(absMemo[id])return absMemo[id];const c=cells[id];if(!c||!c.vertex||!c.g){return{x:0,y:0};}const pa=abs(c.parent);return absMemo[id]={x:pa.x+c.g.x,y:pa.y+c.g.y};};
+  const absMemo={};const abs=id=>{if(absMemo[id])return absMemo[id];const c=cells[id];if(!c||!c.vertex||!c.g){return{x:0,y:0};}const pa=abs(c.parent),q=cells[c.parent];
+    // Relative geometry (ports, badges): a fraction of the parent's size, plus an offset in pixels.
+    if(c.g.rel&&q&&q.vertex&&q.g){const o=c.g.el.querySelector(':scope > mxPoint[as="offset"]');return absMemo[id]={x:pa.x+c.g.x*q.g.w+(o?+o.getAttribute('x')||0:0),y:pa.y+c.g.y*q.g.h+(o?+o.getAttribute('y')||0:0)};}
+    return absMemo[id]={x:pa.x+c.g.x,y:pa.y+c.g.y};};
   const topLayer=id=>{let c=cells[id],k=0;while(c&&k++<50){if(layerOfCell[c.id])return layerOfCell[c.id];c=cells[c.parent];}return p.layers[0].id;};
-  const map={};const groups=new Set();
+  // A plain group is only dissolved when no connector ends on it.
+  const map={},inTable=new Set(),linked=new Set();for(const id of order){const c=cells[id];if(c.edge){linked.add(c.source);linked.add(c.target);}}
   for(const id of order){const c=cells[id];if(!c.vertex||!c.g)continue;if(cells[c.parent]?.edge)continue;const st=c.style;const a=abs(id);const label=htmlText(c.value);
-    if((st._group||st.group)&&!label){groups.add(id);continue;}
+    const plainGroup=(st._group||st.group)&&!label;if(plainGroup&&!linked.has(id))continue;
     const shp=st.shape||st._first||'';let n;const base={id:uid(),x:Math.round(a.x),y:Math.round(a.y),w:Math.round(c.g.w)||80,h:Math.round(c.g.h)||40,rot:+st.rotation||0,label,data:{},layer:topLayer(id)};
     if(c.tip)base.data.notes=htmlText(c.tip);if(c.props){Object.assign(base.data,c.props);if(c.props.host||c.props.ip)base.data.show=true;}
-    if(st._swimlane||st.swimlane||st.container==='1'||shp==='swimlane'||/\.group(Center)?$/i.test(shp)||(holds(c)&&!/^(image|table)/.test(shp)&&!st._text)){const nl=base.label.indexOf('\n');const ztag=nl>0?base.label.slice(nl+1).trim():'';if(nl>0)base.label=base.label.slice(0,nl).trim();n=Object.assign(base,{kind:'container',type:st.dashed==='1'?'group':'zone',style:Object.assign(defaultStyle('container'),{color:dioCol(st.strokeColor,'#64748b')==='none'?'#64748b':dioCol(st.strokeColor,'#64748b'),dash:st.dashed==='1'?'8 6':''},ztag?{tag:ztag}:{})});}
+    if(st._swimlane||st.swimlane||st.container==='1'||shp==='swimlane'||/\.group(Center)?$/i.test(shp)||(holds(c)&&!/^(image|table)/.test(shp)&&!st._text)){const nl=base.label.indexOf('\n');const ztag=nl>0?base.label.slice(nl+1).trim():'';if(nl>0)base.label=base.label.slice(0,nl).trim();n=Object.assign(base,{kind:'container',type:st.dashed==='1'||plainGroup?'group':'zone',style:Object.assign(defaultStyle('container'),{color:dioCol(st.strokeColor,'#64748b')==='none'?'#64748b':dioCol(st.strokeColor,'#64748b'),dash:st.dashed==='1'?'8 6':''},ztag?{tag:ztag}:{})});}
     // An icon this app exported (vcIcon) comes back as the icon, not as a picture of it.
-    else if(st.vcIcon&&Object.prototype.hasOwnProperty.call(G,st.vcIcon)){const li=LIB.find(i=>i.kind==='icon'&&i.type===st.vcIcon);n=Object.assign(base,{kind:'icon',type:st.vcIcon,style:Object.assign(defaultStyle('icon'),li?clone(li.style):{})});}
+    else if(st.vcIcon&&Object.prototype.hasOwnProperty.call(G,st.vcIcon)){const li=iconItem(st.vcIcon,st.vcBadge);n=Object.assign(base,{kind:'icon',type:st.vcIcon,style:Object.assign(defaultStyle('icon'),li?clone(li.style):{})});}
     else if(shp==='image'||st.image){const src=st.image||'';if(/^data:image\//.test(src)){n=Object.assign(base,{kind:'image',type:'image',src:src.includes(';base64')?src:src.replace(/^data:(image\/[\w.+-]+),(?!%3C|%3c|<)/,'data:$1;base64,'),style:defaultStyle('image')});}
       else n=Object.assign(base,{kind:'shape',type:'rect',label:label||'image',style:Object.assign(defaultStyle('shape'),{dash:'4 4'})});}
     else{const sname=DIO_SHAPE[shp]||DIO_SHAPE[st._first]||(st._ellipse?'ellipse':st._rhombus?'diamond':st._text||shp==='text'?'text':st._triangle?'triangle':null);
       // Vendor icon sets keep the actual icon in resIcon / prIcon; the shape itself is a generic tile.
       const sten=st.resIcon||st.prIcon||shp;const netHint=!sname&&/mxgraph\.(cisco|network|aws|azure|gcp|veeam|citrix|kubernetes|rack|office|mscae|ibm|alibaba)/i.test(sten)?sten.split('.').pop():null;
       const gi=netHint?guessItem(netHint.replace(/_/g,' '),DIO_NET[netHint]):null;
-      if(gi&&gi.id!=='i_compute_server'||netHint&&/server/i.test(netHint)){const sz=Math.max(40,Math.min(base.w,base.h,96));n=Object.assign(base,{kind:'icon',type:gi.type,w:sz,h:sz,x:Math.round(a.x+(base.w-sz)/2),y:Math.round(a.y+(base.h-sz)/2),style:Object.assign(defaultStyle('icon'),clone(gi.style))});}
+      if(gi&&(gi.id!=='i_compute_server'||DIO_NET[netHint]||/server/i.test(netHint))){const sz=Math.max(40,Math.min(base.w,base.h,96));n=Object.assign(base,{kind:'icon',type:gi.type,w:sz,h:sz,x:Math.round(a.x+(base.w-sz)/2),y:Math.round(a.y+(base.h-sz)/2),style:Object.assign(defaultStyle('icon'),clone(gi.style))});}
       else{const t=sname||(st.rounded==='1'?'rounded':'rect');n=Object.assign(base,{kind:'shape',type:t,style:Object.assign(defaultStyle('shape'),{
         fill:t==='text'?'none':dioCol(st.fillColor,'auto'),stroke:t==='text'?'none':dioCol(st.strokeColor,'auto'),text:dioCol(st.fontColor,'auto'),fs:+st.fontSize||13,sw:st.strokeWidth?+st.strokeWidth:1.5,dash:st.dashed==='1'?'8 6':'',
         bold:!!(+st.fontStyle&1),italic:!!(+st.fontStyle&2),underline:!!(+st.fontStyle&4),align:st.align==='left'||st.align==='right'?st.align:'center',valign:st.verticalAlign==='top'?'top':st.verticalAlign==='bottom'?'bottom':'middle',opacity:st.opacity?+st.opacity/100:1})});}}
-    if(n.kind==='icon'||n.kind==='container')Object.assign(n.style,{fs:+st.fontSize||n.style.fs});map[id]=n;p.nodes.push(n);}
+    if(n.kind==='icon'||n.kind==='container')Object.assign(n.style,{fs:+st.fontSize||n.style.fs});map[id]=n;p.nodes.push(n);if(/^table/.test(shp)||inTable.has(c.parent)&&!holds(c)&&/^(partialRectangle|swimlane|)$/.test(shp)&&/tableRow/.test(cells[c.parent]?.style.shape||''))inTable.add(id).add(n);}
+  // draw.io paints in one order; here connectors run below shapes and above zones. A rectangle with shapes on it
+  // (a background, a cell of a cross-functional pool) therefore becomes a zone, or it would hide them.
+  for(const n of p.nodes){if(n.kind!=='shape'||!['rect','rounded'].includes(n.type)||n.rot)continue;const b=nodeBox(n),area=n.w*n.h;
+    if(!p.nodes.some(m=>m!==n&&!inTable.has(m)&&m.type!=='text'&&m.w*m.h<area*.8&&inside(nodeBox(m),b)))continue;const s=n.style,c=[s.stroke,s.fill].find(x=>/^#/.test(x||''))||'#64748b';n.kind='container';n.type=s.dash?'group':'zone';n.style=Object.assign(defaultStyle('container'),{color:c,dash:s.dash||'',fs:s.fs});}
   p.nodes.sort((a,b)=>(a.kind==='container'?0:1)-(b.kind==='container'?0:1));
   const side=(x,y)=>x==null?'auto':+x===0?'w':+x===1?'e':+y===0?'n':+y===1?'s':'auto';
   for(const id of order){const c=cells[id];if(!c.edge)continue;const st=c.style;const g=c.g;const off=abs(c.parent);
@@ -329,11 +342,11 @@ const ARROW_DIO={none:'none',arrow:'classic',open:'open',triangle:'block;endFill
 // resolved to fixed values because draw.io has no theme variables.
 function exportDrawio(){const cs=getComputedStyle(document.documentElement);const rv=(v,auto)=>!v||v==='auto'?cs.getPropertyValue('--d-'+auto).trim():v;
   const pages=doc.pages.map(p=>{let x=`<diagram id="${xa(p.id)}" name="${xa(p.name)}"><mxGraphModel dx="0" dy="0" grid="1" gridSize="${p.settings.gridSize||20}" guides="1" page="0" math="0" shadow="0"><root><mxCell id="0"/>`;
-    p.layers.forEach((l,i)=>x+=`<mxCell id="${i?xa(l.id):'1'}" value="${xa(l.name)}" parent="0"${l.visible===false?' visible="0"':''}/>`);const lid=id=>{const i=p.layers.findIndex(l=>l.id===id);return i>0?xa(p.layers[i].id):'1';};
+    p.layers.forEach((l,i)=>x+=`<mxCell id="${i?xa(l.id):'1'}" value="${xa(l.name)}" parent="0"${l.locked?' style="locked=1"':''}${l.visible===false?' visible="0"':''}/>`);const lid=id=>{const i=p.layers.findIndex(l=>l.id===id);return i>0?xa(p.layers[i].id):'1';};
     for(const n of p.nodes){const s=n.style;let st;const font=`fontColor=${rv(s.text,'text')};fontSize=${s.fs||12};`;
       if(n.kind==='shape'&&!CUSTOM_SHAPES.has(n.type)){st=(SHAPE_DIO[n.type]||'rounded=0')+`;whiteSpace=wrap;html=1;fillColor=${s.fill==='none'?'none':rv(s.fill,'fill')};strokeColor=${s.stroke==='none'?'none':rv(s.stroke,'stroke')};strokeWidth=${s.sw??1.5};`+(s.dash?'dashed=1;':'')+font+`fontStyle=${(s.bold?1:0)|(s.italic?2:0)|(s.underline?4:0)};align=${s.align||'center'};verticalAlign=${s.valign||'middle'};`+(s.rx&&n.type==='rect'?`rounded=1;arcSize=${Math.round(s.rx/Math.min(n.w,n.h)*100)};absoluteArcSize=0;`:'')+(s.flipH?'flipH=1;':'')+(s.flipV?'flipV=1;':'')+(s.shadow?'shadow=1;':'');}
       else if(n.kind==='container')st=`rounded=1;arcSize=3;container=1;collapsible=0;whiteSpace=wrap;html=1;fillColor=${s.color};opacity=${Math.round((s.fillOp??.05)*100+10)};strokeColor=${s.color};`+(s.dash?'dashed=1;':'')+`verticalAlign=top;align=left;spacingLeft=10;fontStyle=1;`+font;
-      else st=(n.kind==='icon'&&G[n.type]?`vcIcon=${n.type};`:'')+`shape=image;html=1;imageAspect=0;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;image=${nodeAsSvgData(n,p)};`+font+'fontStyle=1;';
+      else st=(n.kind==='icon'&&G[n.type]?`vcIcon=${n.type};`+(s.badge&&s.badge!=='none'?`vcBadge=${s.badge};`:''):'')+`shape=image;html=1;imageAspect=0;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;image=${nodeAsSvgData(n,p)};`+font+'fontStyle=1;';
       if(n.rot)st+=`rotation=${n.rot};`;const val=n.kind==='table'?'':n.kind==='container'&&s.tag?`${esc(n.label)}<br>${esc(s.tag)}`:n.label;
       // Host, IP, VLAN and the other plain data fields travel as draw.io shape properties (Edit > Edit Data),
       // and the details shown on the canvas are added to the visible label. label_only is the label

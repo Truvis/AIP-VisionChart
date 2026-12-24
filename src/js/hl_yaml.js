@@ -42,7 +42,7 @@ const arr=v=>Array.isArray(v)?v:v==null?[]:[v];
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
 // Normalise a speed ("10 Gbit", "2.5GbE", "100 Mbps") to one of HL_SPEEDS.
 function hlySpeed(t){t=String(t||'').toLowerCase();const m=t.match(/(100|40|25|10|5|2\.5|1)\s*g(?:bit|b|be)?\b/)||t.match(/\b(100)\s*m(?:bit|b)?\b/);if(!m)return'';return m[0].includes('m')&&m[1]==='100'?'100M':m[1]+'G';}
-function hlyVlanList(v){if(v==null||v==='')return'';if(Array.isArray(v))return v.map(x=>String(x).trim()).filter(x=>/^\d{1,4}$/.test(x)).join(',');const s=String(v);return[...parseVlans(s)].filter(x=>/^\d{1,4}$/.test(x)).join(',');}
+function hlyVlanList(v){if(v==null||v==='')return'';return compactVlans(parseVlans(Array.isArray(v)?v.join(','):String(v)));}
 const hlySlug=(s,used)=>{let b=String(s||'device').toLowerCase().normalize('NFKD').replace(/[^\w]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)||'device';let k=b,i=2;while(used.has(k))k=b+'-'+i++;used.add(k);return k;};
 // Join a subnet and a host suffix ("192.168.10.0/24" + ".5" -> "192.168.10.5"); a full address
 // is kept as is.
@@ -338,7 +338,7 @@ function openSpecImport(read,name){let spec;try{spec=read();}catch(e){openDialog
 function pickYamlFile(){const i=document.createElement('input');i.type='file';i.accept='.yaml,.yml,.txt,.json,text/yaml,application/yaml,application/json';i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>HLY_MAX*4){toast('That file is larger than 8 MB');return;}const t=await f.text();if(/^\s*\{/.test(t)&&/\.json$/i.test(f.name)){importText(t,f.name);return;}openYamlImport(t,f.name);};i.click();}
 // .yaml / .yml files opened or dropped anywhere go to the YAML import.
 const _itH0=importText;importText=async function(t,name=''){name=String(name??'');const nm=name.toLowerCase();if(/\.(ya?ml)$/.test(nm)){openYamlImport(t,name);return;}
-  const s=String(t||'').trim();if(s&&!s.startsWith('{')&&!s.startsWith('<')&&!/^\s*(flowchart|graph)\b/m.test(s)&&/^(visionchart|vlans|devices|meta)\s*:/m.test(s)){try{const d=hlyParse(s);if(hlyDetect(d)){openYamlImport(t,name||'pasted YAML');return;}}catch(_){}}
+  const s=String(t||'').trim();if(s&&!s.startsWith('{')&&!s.startsWith('<')&&!MM_HEAD.test(s)&&/^(visionchart|vlans|devices|meta)\s*:/m.test(s)){try{const d=hlyParse(s);if(hlyDetect(d)){openYamlImport(t,name||'pasted YAML');return;}}catch(_){}}
   return _itH0.call(this,t,name);};
 /* ---------- export: diagram → VisionChart homelab YAML ---------- */
 // Quote a YAML scalar only when needed: strings that YAML would read as booleans, null or numbers,
@@ -372,7 +372,7 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
     return o;};
   const devices=m.devices.map(r=>dev(r,false));
   const portOut=(r,pid,name)=>{if(r.ports&&/^p\d+$/.test(pid))return+pid.slice(1);return name||undefined;};
-  const links=m.links.filter(l=>!l.guest).map(l=>({from:keyFor(l.from),from_port:portOut(l.from,l.fromPid,l.fromPort),to:keyFor(l.to),to_port:portOut(l.to,l.toPid,l.toPort),speed:l.speed,medium:l.medium,vlans:l.vlans.length?l.vlans.join(','):undefined,untagged:l.native,label:l.label,bond:l.bond,flow:l.flow,color:l.flow?l.color:undefined}));
+  const links=m.links.filter(l=>!l.guest).map(l=>({from:keyFor(l.from),from_port:portOut(l.from,l.fromPid,l.fromPort),to:keyFor(l.to),to_port:portOut(l.to,l.toPid,l.toPort),speed:l.speed,medium:l.medium,vlans:l.vlans.length?compactVlans(new Set(l.vlans)):undefined,untagged:l.native,label:l.label,bond:l.bond,flow:l.flow,color:l.flow?l.color:undefined}));
   const gl=(m.meta.flows||[]).map(f=>({from:f.from,to:f.to,label:f.label,flow:f.flow,color:f.color,dashed:f.dashed==='true'||undefined}));
   for(const l of m.links)if(l.guest&&l.from.hostKey&&l.to.hostKey)gl.push({from:l.from.name,to:l.to.name,label:l.label,flow:l.flow,color:l.color||undefined,dashed:l.dashed||undefined});links.push(...gl);
   return{visionchart:'homelab/1',title:m.meta.title,subtitle:m.meta.subtitle,author:m.meta.author,date:m.meta.date,domain:m.meta.domain,internet:{down:m.meta.down,up:m.meta.up,note:m.meta.inet},
