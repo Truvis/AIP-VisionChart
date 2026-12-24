@@ -37,13 +37,17 @@ Whatever the source, the result is an ordinary page:
 | [GraphML](#graphml-bpmn-mind-maps) | `.graphml` (yEd and others) | nodes, nested groups, edges, positions, data |
 | [BPMN](#graphml-bpmn-mind-maps) | `.bpmn` | events, tasks, gateways, pools, lanes, flows, positions |
 | [Mind maps](#graphml-bpmn-mind-maps) | `.opml`, `.mm` (FreeMind), `.xmind` | the tree and its notes |
+| **Graph data** | | |
+| [JSON with nodes and edges](#graph-data) | `.json` | React Flow, Cytoscape.js, vis.js, D3, NetworkX, graphology, GoJS, JointJS |
+| [GEXF, GML](#graph-data) | `.gexf` (Gephi), `.gml` | nodes, groups, edges, positions, colours, attributes |
+| [Lists of pairs](#graph-data) | `.txt`, `.csv`, `.tsv` | one connection in every line |
 | **Everything else** | | |
 | [CSV inventory](#csv-inventory) | `.csv`, `.tsv`, pasted cells | assets, zones, subnets, links, owners, criticality |
 | [Text topology](#text) | `.txt` | devices, addresses, zones, links |
 | [Notes and loose text](#notes-and-loose-text) | `.txt`, `.md`, `.html`, `.rtf`, `.docx`, pasted text | things and how they are connected; the rest as notes |
 | [Drawings made of characters](#drawings-made-of-characters) | in any text | boxes, nested boxes, lines, arrows, labels |
-| [SVG drawings](#pictures) | `.svg` from any tool | rebuilt from the geometry |
-| [Pictures](#pictures) | PNG, JPEG, WebP, GIF | boxes and lines, a layer to trace, or read by an AI of your choice |
+| [SVG drawings](#svg-drawings) | `.svg` | the embedded source, the marks of the tool, or rebuilt from the geometry |
+| [Pictures](#pictures) | PNG, JPEG, WebP, GIF | the embedded source, boxes and lines, a layer to trace, or read by an AI of your choice |
 | [Homelab YAML](#homelab-yaml) | `.yaml` | devices, ports, VLANs, VMs, containers, apps, storage, flows |
 | [homelab-diagram](#homelab-diagram-projects) | `.homelab.json`, older `inventory.yaml` | the same, from Goblinmine's editor |
 | VisionChart | `.json` | everything |
@@ -179,6 +183,23 @@ Includes, macros of other libraries and layout hints are left out; lines that ar
 readers for Graphviz, D2 and Mermaid were compared with the original libraries on two dozen sample charts: the same
 shapes, zones and connections, apart from how a shape without a name is shown.
 
+## Graph data
+
+Libraries and scripts that draw graphs name the same things differently: `nodes` and `edges` or `links`, `source` and
+`target` or `from` and `to`. VisionChart looks for each piece under all its names. Parents and groups become areas, other
+fields become data, positions are kept if there are any. An arrow is drawn when the file says that the graph is directed.
+
+In a **list of pairs**, every line holds two names and perhaps a label, separated by a tab, a comma or a semicolon:
+
+```text
+sw01,pc1
+sw01,pc2,port 3
+pc2,printer
+```
+
+At least one name has to stand on both sides. Otherwise it could just as well be a list of servers and their owners, and
+it becomes a table.
+
 ## GraphML, BPMN, mind maps
 
 Positions in the file are kept. Without them, the drawing is laid out. In GraphML, node data named `ip`, `host`, `os`
@@ -306,6 +327,24 @@ unless you carry it somewhere.
 
 After 1, the picture stays under the shapes as a faded, locked layer, so nothing in it is lost.
 
-**SVG drawings** are not pictures to VisionChart: rectangles, circles, paths, lines and texts are put together again as
-shapes, labels, zones and connectors, whichever tool made them. **PDF** files cannot be read; export SVG or take a
-screenshot.
+How well does 1 work? In simulated photos (slanted, blurred, badly lit, grainy, drawn with a shaking pen), 72 pictures that
+were not used for tuning, it found all 432 boxes and 97 % of the lines, with 9 wrong lines. Real photos have not been
+measured. Boxes have to be closed or nearly closed, and lines that cross or touch are the most likely mistakes.
+
+A **PNG that carries its source** needs none of this: draw.io (“Include a copy of my diagram”), Excalidraw (with the scene embedded)
+and PlantUML can put the diagram itself into the picture, and VisionChart opens that. **PDF** files cannot be read; export
+SVG or take a screenshot.
+
+## SVG drawings
+
+An SVG is not a picture to VisionChart. In this order:
+
+1. **The source inside the file:** draw.io, Excalidraw and PlantUML can embed it.
+2. **The marks of the tool:** Graphviz, D2, PlantUML and Mermaid write which part is a shape, an area or a connector, and
+   what a connector joins.
+3. **The geometry:** rectangles, circles, paths, lines and texts are put together again as shapes, labels, areas and
+   connectors. That works for any tool, also for hand-drawn styles, and it can be wrong where things overlap: a label that
+   lies on another shape, or two lines on top of each other.
+
+Tested with files these programs wrote themselves: Graphviz, D2 (also its hand-drawn style), Mermaid, PlantUML (2020 and
+2026) and Excalidraw, six charts each. Sequence diagrams are recognised, too.

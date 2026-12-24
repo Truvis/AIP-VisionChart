@@ -57,7 +57,7 @@ the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | You have | Do this | You get |
 |---|---|---|
 | an asset list in Excel | copy the cells, **File → Import CSV** | zones by subnet, icons, links, and a check for duplicate or misplaced addresses |
-| a drawing from another tool | open or drop the file: Visio, PowerPoint, LibreOffice Draw, draw.io, Lucidchart, Excalidraw, tldraw, Obsidian Canvas, Gliffy, yEd, BPMN, mind maps, SVG | the same drawing with real shapes and connectors |
+| a drawing from another tool | open or drop the file: Visio, PowerPoint, LibreOffice Draw, draw.io, Lucidchart, Excalidraw, tldraw, Obsidian Canvas, Gliffy, yEd, Gephi, BPMN, mind maps, SVG, or a PNG with the diagram inside | the same drawing with real shapes and connectors |
 | a chart as code | open or paste Mermaid, PlantUML, Graphviz DOT or D2 | an editable diagram with nested zones |
 | notes of a meeting, a list, a mail | paste them on the canvas | the things in them and how they are connected; everything else as notes beside them |
 | a draw.io file | drag it onto the canvas | the same pages, with shapes, containers and shape data |
@@ -450,7 +450,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 109 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 117 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -528,9 +528,10 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `jd_office.js` | Visio, PowerPoint, LibreOffice Draw, Excel, Word |
 | `je_boards.js` | Excalidraw, tldraw, JSON Canvas, Gliffy, Lucidchart CSV |
 | `jf_lang.js` | Graphviz DOT, PlantUML, D2, further Mermaid charts |
-| `jg_xml.js` | GraphML (yEd), BPMN, mind maps, SVG drawings |
+| `jg_xml.js` | GraphML (yEd), BPMN, mind maps, SVG drawings and the sources in them |
 | `jh_notes.js` | loose notes, lists, tables, drawings made of characters |
 | `ji_picture.js` | shapes in pictures, naming them, built-in AI |
+| `jk_graphs.js` | graph data: JSON with nodes and edges, GEXF, GML, lists of pairs |
 | `jz_open.js` | opening and pasting anything |
 | `k_themes.js`, `kk_themes2.js` | theme engine, themes, picker, theme maker |
 | `l_net.js` | subnets, inherited network settings, network checks and report |
@@ -580,14 +581,21 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 109 of 109 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 117 of 117 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
-  here, among them 37 with difficult names. Visio, PowerPoint and LibreOffice files were tested with samples written
-  after the specifications, Gliffy files and Lucidchart CSV with samples from general knowledge only.
+  here, among them 37 with difficult names, and mxgraph, the library behind draw.io, reads 71 draw.io exports. Two to six
+  charts each, saved by Graphviz, D2, Mermaid, PlantUML, Excalidraw, tldraw, NetworkX, graphology, Cytoscape.js, GoJS,
+  JointJS and bpmn-moddle themselves, come back with every name, area, connector and label; a selection of these files is
+  part of the tests. Visio, PowerPoint and LibreOffice files were tested with samples written after the
+  specifications, Gliffy files and Lucidchart CSV with samples from general knowledge only.
 - **Pictures.** In 28 drawn test pictures (line widths, colours, areas, dashes, labels, arrow heads) every shape and
-  connector is found. Real photos are harder; look the result over.
+  connector is found. In 72 simulated photos that were not used for tuning, all 432 boxes and 315 of 324 lines are
+  found, with 9 wrong lines. Real photos were not measured; look the result over.
+- **Damaged files.** 6,139 files, made by cutting, shuffling and mixing real ones at random: each is opened, or refused with a
+  message, and none stops the app. All regular expressions were checked with
+  [recheck](https://makenowjust-labs.github.io/recheck/); the two whose run time grew exponentially are gone.
 - **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
   open, draw, export and check without an error.
 - **Hostile files.** No script payload became live in any template, dialog, report or import format, and with the

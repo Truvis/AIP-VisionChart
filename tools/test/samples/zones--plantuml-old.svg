@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" contentScriptType="application/ecmascript" contentStyleType="text/css" height="426px" preserveAspectRatio="none" style="width:206px;height:426px;" version="1.1" viewBox="0 0 206 426" width="206px" zoomAndPan="magnify"><defs><filter height="300%" id="f1u27zv0jfdzm6" width="300%" x="-1" y="-1"><feGaussianBlur result="blurOut" stdDeviation="2.0"/><feColorMatrix in="blurOut" result="blurOut2" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .4 0"/><feOffset dx="4.0" dy="4.0" in="blurOut2" result="blurOut3"/><feBlend in="SourceGraphic" in2="blurOut3" mode="normal"/></filter></defs><g><!--MD5=[861e9615b474e047d3d0f80708c13e90]
+cluster n1w252i--><rect fill="#FFFFFF" filter="url(#f1u27zv0jfdzm6)" height="88" style="stroke: #000000; stroke-width: 1.5;" width="173" x="22" y="92"/><text fill="#000000" font-family="sans-serif" font-size="14" font-weight="bold" lengthAdjust="spacingAndGlyphs" textLength="32" x="92.5" y="107.5625">DMZ</text><!--MD5=[fe56bb0e500409a365ccabd8a5cfcbf5]
+cluster n241t26--><rect fill="#FFFFFF" filter="url(#f1u27zv0jfdzm6)" height="186" style="stroke: #000000; stroke-width: 1.5;" width="86" x="67" y="229"/><text fill="#000000" font-family="sans-serif" font-size="14" font-weight="bold" lengthAdjust="spacingAndGlyphs" textLength="29" x="95.5" y="244.5625">LAN</text><!--MD5=[864af2058026a0bfa79c60282f827698]
+entity n2836333c3d--><rect fill="#FEFECE" filter="url(#f1u27zv0jfdzm6)" height="36.9395" style="stroke: #000000; stroke-width: 1.5;" width="58" x="38" y="127"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacingAndGlyphs" textLength="38" x="48" y="150.5625">Proxy</text><!--MD5=[24fef0d20f20aaa5d71ae932fdc2bd4b]
+entity n252p2x30--><rect fill="#FEFECE" filter="url(#f1u27zv0jfdzm6)" height="36.9395" style="stroke: #000000; stroke-width: 1.5;" width="47" x="131.5" y="127"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacingAndGlyphs" textLength="27" x="141.5" y="150.5625">Mail</text><!--MD5=[cb93fb9d35fc4f80c2c449f9452c1f19]
+entity n1t3434--><rect fill="#FEFECE" filter="url(#f1u27zv0jfdzm6)" height="36.9395" style="stroke: #000000; stroke-width: 1.5;" width="48" x="86" y="264"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacingAndGlyphs" textLength="28" x="96" y="287.5625">App</text><!--MD5=[14c72afbd82ecd167a0e4202b89b0e01]
+entity n1w1u1c1d--><rect fill="#FEFECE" filter="url(#f1u27zv0jfdzm6)" height="36.9395" style="stroke: #000000; stroke-width: 1.5;" width="54" x="83" y="362"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacingAndGlyphs" textLength="34" x="93" y="385.5625">DB01</text><!--MD5=[1ddd862bdbc102015124151c78ff70a2]
+entity n2132382t36322t38--><rect fill="#FEFECE" filter="url(#f1u27zv0jfdzm6)" height="36.9395" style="stroke: #000000; stroke-width: 1.5;" width="71" x="31.5" y="8"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacingAndGlyphs" textLength="51" x="41.5" y="31.5625">Internet</text><!--MD5=[2c70314f8eaefb28fa3964065f01154e]
+link n2132382t36322t38 to n2836333c3d--><path d="M67,45.02 C67,65.44 67,99.24 67,121.7 " fill="none" id="n2132382t36322t38-&gt;n2836333c3d" style="stroke: #A80036; stroke-width: 1.0;"/><polygon fill="#A80036" points="67,126.86,71,117.86,67,121.86,63,117.86,67,126.86" style="stroke: #A80036; stroke-width: 1.0;"/><!--MD5=[061440aa5409939d5ba24e5ef8f81121]
+link n2836333c3d to n1t3434--><path d="M63.49,164.11 C61.48,177.75 60.2,196.95 65,213 C70.13,230.15 81.08,246.98 90.9,259.67 " fill="none" id="n2836333c3d-&gt;n1t3434" style="stroke: #A80036; stroke-width: 1.0;"/><polygon fill="#A80036" points="94.17,263.81,91.7181,254.2712,91.0658,259.8904,85.4466,259.238,94.17,263.81" style="stroke: #A80036; stroke-width: 1.0;"/><text fill="#000000" font-family="sans-serif" font-size="13" lengthAdjust="spacingAndGlyphs" textLength="61" x="66" y="209.5938">port 8080</text><!--MD5=[b85f99d8ae71e4593f301108f5e9b0e0]
+link n1t3434 to n1w1u1c1d--><path d="M110,301.11 C110,316.71 110,339.58 110,356.6 " fill="none" id="n1t3434-&gt;n1w1u1c1d" style="stroke: #A80036; stroke-width: 1.0;"/><polygon fill="#A80036" points="110,361.68,114,352.68,110,356.68,106,352.68,110,361.68" style="stroke: #A80036; stroke-width: 1.0;"/><!--MD5=[071b25cdf9b40caeb9c701e8af7d544e]
+link n252p2x30 to n1t3434--><path d="M149.12,164.15 C141,188.51 126.36,232.43 117.47,259.08 " fill="none" id="n252p2x30-&gt;n1t3434" style="stroke: #A80036; stroke-width: 1.0;"/><polygon fill="#A80036" points="115.88,263.85,122.5274,256.5828,117.4654,259.108,114.9402,254.0461,115.88,263.85" style="stroke: #A80036; stroke-width: 1.0;"/><!--MD5=[5cf22143b3301088df801b880edbc2da]
+@startuml
+rectangle "Internet" as n2132382t36322t38
+rectangle "DMZ" as n1w252i {
+rectangle "Proxy" as n2836333c3d
+rectangle "Mail" as n252p2x30
+}
+rectangle "LAN" as n241t26 {
+rectangle "App" as n1t3434
+rectangle "DB01" as n1w1u1c1d
+}
+n2132382t36322t38 - -> n2836333c3d
+n2836333c3d - -> n1t3434 : port 8080
+n1t3434 - -> n1w1u1c1d
+n252p2x30 - -> n1t3434
+@enduml
+
+PlantUML version 1.2020.02(Sun Mar 01 10:22:07 UTC 2020)
+(GPL source distribution)
+Java Runtime: OpenJDK Runtime Environment
+JVM: OpenJDK 64-Bit Server VM
+Java Version: 21.0.13.1+2-1-24.04.1-Ubuntu
+Operating System: Linux
+Default Encoding: UTF-8
+Language: en
+Country: US
+--></g></svg>

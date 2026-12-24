@@ -1,0 +1,51 @@
+{
+ "nodes": [
+  {
+   "id": 1,
+   "label": "App",
+   "group": "LAN"
+  },
+  {
+   "id": 2,
+   "label": "DB01",
+   "group": "LAN"
+  },
+  {
+   "id": 3,
+   "label": "Internet"
+  },
+  {
+   "id": 4,
+   "label": "Mail",
+   "group": "DMZ"
+  },
+  {
+   "id": 5,
+   "label": "Proxy",
+   "group": "DMZ"
+  }
+ ],
+ "edges": [
+  {
+   "from": 3,
+   "to": 5,
+   "arrows": "to"
+  },
+  {
+   "from": 5,
+   "to": 1,
+   "label": "port 8080",
+   "arrows": "to"
+  },
+  {
+   "from": 1,
+   "to": 2,
+   "arrows": "to"
+  },
+  {
+   "from": 4,
+   "to": 1,
+   "arrows": "to"
+  }
+ ]
+}

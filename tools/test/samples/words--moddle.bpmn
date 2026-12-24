@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="d" targetNamespace="http://x">
+  <bpmn:process id="p" isExecutable="false">
+    <bpmn:task id="n0" name="Büro München">
+      <bpmn:outgoing>f0</bpmn:outgoing>
+    </bpmn:task>
+    <bpmn:userTask id="n1" name="R&#38;D &#60;test&#62;">
+      <bpmn:incoming>f2</bpmn:incoming>
+      <bpmn:outgoing>f1</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="n2" name="Zürich 10.0.0.1">
+      <bpmn:incoming>f0</bpmn:incoming>
+      <bpmn:outgoing>f2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:task id="n3" name="東京">
+      <bpmn:incoming>f1</bpmn:incoming>
+    </bpmn:task>
+    <bpmn:sequenceFlow id="f0" name="1 Gbit/s" sourceRef="n0" targetRef="n2" />
+    <bpmn:sequenceFlow id="f1" sourceRef="n1" targetRef="n3" />
+    <bpmn:sequenceFlow id="f2" sourceRef="n2" targetRef="n1" />
+  </bpmn:process>
+</bpmn:definitions>

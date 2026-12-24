@@ -1,0 +1,157 @@
+{
+ "nodes": [
+  {
+   "id": "z0",
+   "type": "group",
+   "data": {
+    "label": "DMZ"
+   },
+   "position": {
+    "x": 0,
+    "y": 400
+   },
+   "style": {
+    "width": 420,
+    "height": 200
+   }
+  },
+  {
+   "id": "z1",
+   "type": "group",
+   "data": {
+    "label": "LAN"
+   },
+   "position": {
+    "x": 500,
+    "y": 400
+   },
+   "style": {
+    "width": 420,
+    "height": 200
+   }
+  },
+  {
+   "id": "n0",
+   "type": "default",
+   "data": {
+    "label": "App"
+   },
+   "position": {
+    "x": 20,
+    "y": 60
+   },
+   "parentId": "z1",
+   "extent": "parent",
+   "measured": {
+    "width": 150,
+    "height": 40
+   }
+  },
+  {
+   "id": "n1",
+   "type": "default",
+   "data": {
+    "label": "DB01"
+   },
+   "position": {
+    "x": 220,
+    "y": 60
+   },
+   "parentId": "z1",
+   "extent": "parent",
+   "measured": {
+    "width": 150,
+    "height": 40
+   }
+  },
+  {
+   "id": "n2",
+   "type": "default",
+   "data": {
+    "label": "Internet"
+   },
+   "position": {
+    "x": 360,
+    "y": 0
+   },
+   "measured": {
+    "width": 150,
+    "height": 40
+   }
+  },
+  {
+   "id": "n3",
+   "type": "default",
+   "data": {
+    "label": "Mail"
+   },
+   "position": {
+    "x": 220,
+    "y": 60
+   },
+   "parentId": "z0",
+   "extent": "parent",
+   "measured": {
+    "width": 150,
+    "height": 40
+   }
+  },
+  {
+   "id": "n4",
+   "type": "default",
+   "data": {
+    "label": "Proxy"
+   },
+   "position": {
+    "x": 20,
+    "y": 60
+   },
+   "parentId": "z0",
+   "extent": "parent",
+   "measured": {
+    "width": 150,
+    "height": 40
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "source": "n2",
+   "target": "n4",
+   "markerEnd": {
+    "type": "arrowclosed"
+   }
+  },
+  {
+   "id": "e1",
+   "source": "n4",
+   "target": "n0",
+   "label": "port 8080",
+   "markerEnd": {
+    "type": "arrowclosed"
+   }
+  },
+  {
+   "id": "e2",
+   "source": "n0",
+   "target": "n1",
+   "markerEnd": {
+    "type": "arrowclosed"
+   }
+  },
+  {
+   "id": "e3",
+   "source": "n3",
+   "target": "n0",
+   "markerEnd": {
+    "type": "arrowclosed"
+   }
+  }
+ ],
+ "viewport": {
+  "x": 0,
+  "y": 0,
+  "zoom": 1
+ }
+}

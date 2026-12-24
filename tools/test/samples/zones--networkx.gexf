@@ -1,0 +1,40 @@
+<?xml version='1.0' encoding='utf-8'?>
+<gexf xmlns="http://www.gexf.net/1.2draft" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.gexf.net/1.2draft http://www.gexf.net/1.2draft/gexf.xsd" version="1.2">
+  <meta lastmodifieddate="2026-12-24">
+    <creator>NetworkX 3.7</creator>
+  </meta>
+  <graph defaultedgetype="directed" mode="static" name="">
+    <attributes mode="static" class="node">
+      <attribute id="0" title="group" type="string" />
+    </attributes>
+    <nodes>
+      <node id="App" label="App">
+        <attvalues>
+          <attvalue for="0" value="LAN" />
+        </attvalues>
+      </node>
+      <node id="DB01" label="DB01">
+        <attvalues>
+          <attvalue for="0" value="LAN" />
+        </attvalues>
+      </node>
+      <node id="Internet" label="Internet" />
+      <node id="Mail" label="Mail">
+        <attvalues>
+          <attvalue for="0" value="DMZ" />
+        </attvalues>
+      </node>
+      <node id="Proxy" label="Proxy">
+        <attvalues>
+          <attvalue for="0" value="DMZ" />
+        </attvalues>
+      </node>
+    </nodes>
+    <edges>
+      <edge source="App" target="DB01" id="0" weight="1.5" />
+      <edge source="Internet" target="Proxy" id="1" weight="1.5" />
+      <edge source="Mail" target="App" id="2" weight="1.5" />
+      <edge source="Proxy" target="App" id="3" label="port 8080" weight="1.5" />
+    </edges>
+  </graph>
+</gexf>

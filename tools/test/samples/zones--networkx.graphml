@@ -1,0 +1,31 @@
+<?xml version='1.0' encoding='utf-8'?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://graphml.graphdrawing.org/xmlns http://graphml.graphdrawing.org/xmlns/1.0/graphml.xsd"><key id="d2" for="edge" attr.name="label" attr.type="string"/>
+<key id="d1" for="edge" attr.name="weight" attr.type="double"/>
+<key id="d0" for="node" attr.name="group" attr.type="string"/>
+<graph edgedefault="directed"><node id="App">
+  <data key="d0">LAN</data>
+</node>
+<node id="DB01">
+  <data key="d0">LAN</data>
+</node>
+<node id="Internet"/>
+<node id="Mail">
+  <data key="d0">DMZ</data>
+</node>
+<node id="Proxy">
+  <data key="d0">DMZ</data>
+</node>
+<edge source="App" target="DB01">
+  <data key="d1">1.5</data>
+</edge>
+<edge source="Internet" target="Proxy">
+  <data key="d1">1.5</data>
+</edge>
+<edge source="Mail" target="App">
+  <data key="d1">1.5</data>
+</edge>
+<edge source="Proxy" target="App">
+  <data key="d2">port 8080</data>
+  <data key="d1">1.5</data>
+</edge>
+</graph></graphml>

@@ -7,3 +7,6 @@
 dist/visionchart.html linguist-generated=true
 src/css/fonts.css linguist-vendored=true
 src/js/vendor/** linguist-vendored=true
+
+# Files as other programs wrote them, byte for byte.
+tools/test/samples/** -text linguist-vendored=true

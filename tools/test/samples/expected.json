@@ -1,0 +1,41 @@
+{
+ "zones": {
+  "shapes": [
+   "App",
+   "DB01",
+   "Internet",
+   "Mail",
+   "Proxy"
+  ],
+  "zones": [
+   "DMZ",
+   "LAN"
+  ],
+  "links": [
+   "App > DB01",
+   "Internet > Proxy",
+   "Mail > App",
+   "Proxy > App"
+  ],
+  "labels": [
+   "port 8080"
+  ]
+ },
+ "words": {
+  "shapes": [
+   "Büro München",
+   "R&D <test>",
+   "Zürich 10.0.0.1",
+   "東京"
+  ],
+  "zones": [],
+  "links": [
+   "Büro München > Zürich 10.0.0.1",
+   "R&D <test> > 東京",
+   "Zürich 10.0.0.1 > R&D <test>"
+  ],
+  "labels": [
+   "1 Gbit/s"
+  ]
+ }
+}

@@ -291,7 +291,7 @@ function renderMinimap(){const mm=$('#mm');if(!mm||!canvasRect().map)return;cons
   el.addEventListener('pointerdown',e=>{dragging=true;el.setPointerCapture(e.pointerId);go(e);});el.addEventListener('pointermove',e=>{if(dragging)go(e);});el.addEventListener('pointerup',()=>dragging=false);el.addEventListener('pointercancel',()=>dragging=false);})();
 
 /* ---------- pointer interaction ---------- */
-let lastLongPress=0;
+let lastLongPress=-1e9;
 // Active pointers by id, for pinch detection.
 const pointers=new Map();
 // op: the drag operation in progress (null when idle). lastTap: for double-tap detection on touch.
