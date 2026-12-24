@@ -591,7 +591,8 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
   open, draw, export and check without an error.
 - **Hostile files.** No script payload became live in any template, dialog, report or import format, and with the
-  app's own escaping bypassed the policy still stopped all of them.
+  app's own escaping bypassed the policy still stopped all of them. Files in 16 formats of other tools were
+  also opened with the policy switched off: nothing ran.
 - **Docker.** The server's tests pass with the race detector. The two-browser test passes against a container
   with a read-only file system, no capabilities and 256 MB of memory. In that memory, eight 25 MB diagrams can be
   saved at once (peak about 170 MB), and 6,000 half-open sign-ins leave it at 16 MB. The backup was restored into a

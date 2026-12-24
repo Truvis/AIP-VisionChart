@@ -1,7 +1,7 @@
 // Reports and exports: every style and format is well formed, complete and redacted when asked.
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict');
 const { launch, openApp, example } = require('./lib');
-let browser, app, page; before(async () => { browser = await launch(); app = await openApp(browser); page = app.page; }); after(async () => { await app.close(); await browser.close(); });
+let browser, app, page; before(async () => { browser = await launch(); app = await openApp(browser); page = app.page; }); after(async () => { try { await app.close(); } finally { await browser.close(); } });   // an open browser would keep a failed run waiting
 const load = f => page.evaluate(async ([t, f]) => { blank(); if (/yaml$/.test(f)) hlyBuild(hlyRead(t, f), 'replace'); else await importText(t, f); await vrFontsReady(); }, [example(f), f]);
 const build = (style, o = {}) => page.evaluate(([style, o]) => { const v = vrBuild(Object.assign({}, VR_DEFAULT, { style }, o)); const x = new DOMParser().parseFromString(v.svg, 'text/xml'); const T = [...x.querySelectorAll('text')].map(t => t.textContent); let out = 0; for (const e of x.querySelectorAll('rect,text')) { if (e.closest('[transform],svg svg')) continue; const a = +e.getAttribute('x') || 0, b = +e.getAttribute('y') || 0; if (a < -1 || b < -1 || a > v.w + 1 || b > v.h + 1) out++; } return { w: v.w, h: v.h, ok: !x.querySelector('parsererror') && !/NaN|undefined|Infinity/.test(v.svg), out, T, vars: /var\(/.test(v.svg) }; }, [style, o]);
 const STYLES = ['board', 'poster', 'catalogue', 'ipplan'];

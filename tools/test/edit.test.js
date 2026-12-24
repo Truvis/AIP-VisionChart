@@ -1,7 +1,7 @@
 // Editing by hand: real mouse and keyboard input on an imported diagram.
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict');
 const { launch, openApp } = require('./lib');
-let browser, app, page; before(async () => { browser = await launch(); app = await openApp(browser); page = app.page; }); after(async () => { await app.close(); await browser.close(); });
+let browser, app, page; before(async () => { browser = await launch(); app = await openApp(browser); page = app.page; }); after(async () => { try { await app.close(); } finally { await browser.close(); } });   // an open browser would keep a failed run waiting
 // The app draws in the next animation frame, which on a busy machine can take a while.
 const drawn = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 const setup = async () => { await page.evaluate(async () => { blank(); buildFromText('fw01 [firewall] 10.0.0.1\nfw01 -> sw01 : trunk\nsw01 -> nas01\nsw01 -> pve01\nzone Servers 10.0.20.0/24: nas01, pve01', false); fit(); await new Promise(r => setTimeout(r, 120)); }); await drawn(); };

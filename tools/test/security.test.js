@@ -1,7 +1,7 @@
 // Hostile files. The canaries only set window.__x: a hit proves that markup from a file became live.
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict'), fs = require('fs');
 const { launch, openApp, file, example } = require('./lib');
-let browser, shared, page; before(async () => { browser = await launch(); shared = await openApp(browser, { context: {} }); page = shared.page; }); after(async () => { await shared.close(); await browser.close(); });
+let browser, shared, page; before(async () => { browser = await launch(); shared = await openApp(browser, { context: {} }); page = shared.page; }); after(async () => { try { await shared.close(); } finally { await browser.close(); } });   // an open browser would keep a failed run waiting
 const P = ['1" onload="__x=1" onmouseover="__x=1" a="', '"><img src=x onerror="__x=1">', '</text><image href=x onerror="__x=1"/>', '\'><script>__x=1</script>', '</style><svg onload="__x=1">', 'url(javascript:__x=1)', '}</style><img src=x onerror=__x=1>'];
 const probe = page => page.evaluate(() => { window.__x = 0; window.live = () => { const on = [...document.querySelectorAll('*')].filter(e => [...e.attributes].some(a => /^on/i.test(a.name) || /^\s*javascript:/i.test(a.value))).map(e => e.outerHTML.slice(0, 90)); return on.concat(window.__x ? ['canary fired'] : []); }; });
 

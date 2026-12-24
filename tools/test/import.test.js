@@ -1,7 +1,7 @@
 // Importers: every supported format builds the diagram it describes, and says so when it cannot.
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict'), path = require('path');
 const { launch, openApp, example, root } = require('./lib');
-let browser, app; before(async () => { browser = await launch(); app = await openApp(browser); }); after(async () => { await app.close(); await browser.close(); });
+let browser, app; before(async () => { browser = await launch(); app = await openApp(browser); }); after(async () => { try { await app.close(); } finally { await browser.close(); } });   // an open browser would keep a failed run waiting
 const imp = (text, name) => app.page.evaluate(async ([t, n]) => { blank(); await importText(t, n); return view(); }, [text, name]);
 
 test('Mermaid: chains, & lists, link text, shapes and classes', async () => {
