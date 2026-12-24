@@ -138,7 +138,10 @@ function redo(){if(!hist.redo.length)return;hist.undo.push(hist.cur);hist.cur=hi
 function updateUndo(){$('#btnUndo').disabled=!hist.undo.length;$('#btnRedo').disabled=!hist.redo.length;}
 let saveT=0;
 // Autosave half a second after the last change.
-function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(saveLocal,500);}
+function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;saveLocal();},500);}
+// Leaving or hiding the page inside that half second must not lose the change: save at once.
+const flushSave=()=>{if(!saveT)return;clearTimeout(saveT);saveT=0;saveLocal();};
+window.addEventListener('pagehide',flushSave);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
 /* Autosave. localStorage holds a few MB; a document past that (a traced photo, a big picture) goes to IndexedDB and
    localStorage keeps only a pointer, so it still comes back after a reload. If neither can take it, the status bar says so
    and a toast says it once, instead of the old quiet "storage unavailable". */
@@ -164,6 +167,11 @@ function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const when=
       LS.set('patchbay.doc',JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length}));$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
     .catch(()=>{if(seq!==saveSeq)return;$('#stSave').textContent='Not saved: too big for this browser’s storage';
       if(!saveWarned){saveWarned=true;toast('This diagram is too big to keep in this browser. Use File › Export & download… to keep it as a file.',9000);}});}
+// Two tabs of the same browser share one autosave, so the last one to save wins. When another tab
+// saves, say so once and offer to load its version; the user can also keep working here and save again.
+let otherTabTold=false;
+window.addEventListener('storage',e=>{if(e.key!=='patchbay.doc'||!e.newValue||otherTabTold||restoring)return;otherTabTold=true;
+  confirmBox('This diagram was changed in another tab','Both tabs save to the same place, so the last change wins. Load the other tab’s version here, or cancel to keep this one. This version stays in Undo.','Load the other version',()=>{otherTabTold=false;const load=s=>{try{const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.pages&&d.pages.length)openDoc(d,true);}catch(_){toast('The other version could not be read');}};let p=null;try{p=JSON.parse(LS.get('patchbay.doc')||'null');}catch(_){}if(p&&p.idb)DOCDB.get().then(load).catch(()=>toast('The other version could not be read'));else load(LS.get('patchbay.doc'));});});
 // Drop selected ids that no longer exist (after undo, delete, page switch).
 function cleanSel(){for(const id of [...sel])if(!nodeById(id)&&!edgeById(id))sel.delete(id);}
 

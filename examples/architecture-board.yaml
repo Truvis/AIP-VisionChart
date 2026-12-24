@@ -1,0 +1,191 @@
+# VisionChart homelab YAML: a fictional two-node homelab that shows what the architecture board can draw.
+# Import it with File → Import homelab file, then open Reports → Visual report.
+# Every name, address and number here is made up.
+visionchart: homelab/1
+title: Northwind Homelab
+subtitle: Two Proxmox nodes · 60 TB pool with parity · local AI and home automation
+author: u/example
+domain: example.com
+internet: {down: 1 Gbit/s, up: 500 Mbit/s}
+
+vlans:
+  - {id: 10, name: Servers, subnet: 10.20.10.0/24, gateway: 10.20.10.1, color: "#4cb8f5", note: hosts and containers}
+  - {id: 20, name: Clients, subnet: 10.20.20.0/24, gateway: 10.20.20.1, color: "#4ade80", note: laptops and phones}
+  - {id: 30, name: IoT, subnet: 10.20.30.0/24, gateway: 10.20.30.1, color: "#fbbf24", note: internet only}
+networks:
+  - {name: Overlay, tag: Mesh VPN, subnet: 100.64.0.0/10, color: "#a78bfa", note: remote access}
+
+devices:
+  - {id: inet, name: Internet, role: internet}
+  - {id: modem, name: ISP modem, role: isp, model: Fibre ONT, ip: 192.168.0.1, notes: bridge mode}
+  - {id: gw, name: gateway-01, role: firewall, status: running, model: Mini PC N305, os: OPNsense 26.7, ip: 10.20.10.1, uptime: up 71 days,
+     services: [{name: unbound, port: 53, category: network}, {name: kea-dhcp, category: network}, {name: crowdsec, category: security}]}
+  - {id: sw, name: core-switch, role: switch, status: running, model: 24 × 2.5G + 4 × 10G, ip: 10.20.10.2}
+  - {id: ap1, name: "AP: ground floor", role: ap, status: running, ip: 10.20.10.11, ssids: [{name: Home, vlan: 20}, {name: IoT, vlan: 30}]}
+  - {id: ap2, name: "AP: first floor", role: ap, status: running, ip: 10.20.10.12, ssids: [{name: Home, vlan: 20}, {name: IoT, vlan: 30}]}
+  - {id: tunnel, name: Web tunnel, role: vpn, hostname: apps.example.com, notes: public apps without open ports}
+  - {id: mesh, name: Mesh VPN, role: vpn, ip: 100.64.0.1, notes: phones and laptops}
+  - {id: offsite, name: Object storage, role: cloud, notes: "encrypted copy, nightly"}
+  - id: node1
+    name: node-01
+    role: hypervisor
+    status: running
+    ip: 10.20.10.21
+    os: Proxmox VE 9.1
+    uptime: up 19 weeks
+    hardware: [{part: CPU, value: N150 4C/4T}, {part: MEMORY, value: 32 GB RAM}, {part: NVME, value: 2 TB NVMe}]
+    guests:
+      - id: 100
+        kind: CT
+        name: media
+        status: running
+        ip: 10.20.10.40
+        vlan: 10
+        resources: 4C / 8 GB
+        apps:
+          - {name: jellyfin, port: 8096, category: media}
+          - {name: sonarr, port: 8989, category: media}
+          - {name: radarr, port: 7878, category: media}
+          - {name: bazarr, port: 6767, category: media}
+          - {name: prowlarr, port: 9696, category: network}
+          - {name: gluetun, port: 8000, category: network}
+          - {name: qbittorrent, port: tun0, category: network}
+          - {name: jellyseerr, port: 5055, category: media}
+          - {name: tdarr, port: 8265, category: media, state: ondemand}
+          - {name: navidrome, port: 4533, category: media}
+          - {name: homepage, port: 3000, category: monitoring}
+          - {name: uptime-kuma, port: 3001, category: monitoring}
+      - id: 101
+        kind: CT
+        name: documents
+        status: running
+        ip: 10.20.10.41
+        vlan: 10
+        resources: 2C / 4 GB
+        apps:
+          - {name: paperless-web, port: 8010, category: data}
+          - {name: paperless-db, port: pg17, category: data}
+          - {name: paperless-broker, port: valkey, category: data}
+          - {name: linkwarden, port: 3100, category: data}
+          - {name: actual-budget, port: 5006, category: data}
+      - id: 102
+        kind: VM
+        name: home-assistant
+        status: running
+        ip: 10.20.30.10
+        vlan: 30
+        resources: 2C / 4 GB
+        exposure: local
+        apps:
+          - {name: home-assistant, port: 8123, category: home}
+          - {name: mosquitto, port: 1883, category: home}
+          - {name: zigbee2mqtt, port: 8080, category: home}
+          - {name: matter-server, port: 5580, category: home}
+      - {id: 103, kind: CT, name: vpn-router, status: running, ip: 10.20.10.43, vlan: 10, resources: 1C / 512 MB, apps: [{name: mesh-subnet-router, port: 41641, category: network}]}
+      - {id: 104, kind: CT, name: notify, status: running, ip: 10.20.10.44, vlan: 10, resources: 1C / 512 MB, exposure: public, hostname: ntfy.example.com, apps: [{name: ntfy, port: 8090, category: alerts}, {name: apprise, port: 8001, category: alerts}]}
+      - {id: 109, kind: CT, name: sandbox, status: stopped, resources: 2C / 2 GB, apps: [{name: test-stack, state: stopped}]}
+  - id: node2
+    name: node-02
+    role: hypervisor
+    status: running
+    ip: 10.20.10.22
+    os: Proxmox VE 9.1
+    uptime: up 14 weeks
+    hardware: [{part: CPU, value: Core Ultra 5 14C}, {part: MEMORY, value: 64 GB RAM}, {part: GPU, value: Arc iGPU + NPU}]
+    guests:
+      - id: 200
+        kind: CT
+        name: ai
+        status: running
+        ip: 10.20.10.50
+        vlan: 10
+        resources: 12C / 32 GB
+        apps:
+          - {name: ollama, port: 11434, category: ai}
+          - {name: open-webui, port: 8080, category: ai}
+          - {name: faster-whisper, port: 9000, category: ai}
+          - {name: comfyui, port: 8188, category: ai, state: ondemand}
+      - id: 201
+        kind: CT
+        name: photos
+        status: running
+        ip: 10.20.10.51
+        vlan: 10
+        resources: 6C / 8 GB
+        exposure: public
+        hostname: photos.example.com
+        apps:
+          - {name: immich-server, port: 2283, category: media}
+          - {name: immich-ml, port: OpenVINO, category: ai}
+          - {name: immich-postgres, port: 5432, category: data}
+          - {name: immich-redis, port: 6379, category: data}
+      - id: 202
+        kind: CT
+        name: monitoring
+        status: running
+        ip: 10.20.10.52
+        vlan: 10
+        resources: 2C / 4 GB
+        apps:
+          - {name: prometheus, port: 9090, category: monitoring}
+          - {name: grafana, port: 3000, category: monitoring}
+          - {name: loki, port: 3100, category: monitoring}
+          - {name: alertmanager, port: 9093, category: alerts}
+      - {id: 203, kind: CT, name: git, status: running, ip: 10.20.10.53, vlan: 10, resources: 2C / 2 GB, apps: [{name: forgejo, port: 3000, category: infra}, {name: runner, category: infra}]}
+      - {id: 204, kind: VM, name: backup-server, status: warning, ip: 10.20.10.54, vlan: 10, resources: 2C / 4 GB, apps: [{name: proxmox-backup, port: 8007, category: backup}]}
+  - id: das
+    name: Storage shelf
+    role: nas
+    status: running
+    model: 6-bay USB 3.2 enclosure
+    notes: attached to node-01
+    pools:
+      - name: Pool
+        layout: MergerFS + SnapRAID
+        used_pct: 56
+        used: 31 T of 56 T
+        disks:
+          - {name: disk1, role: Data, used: 4.8T, size: 11T, free: 6.2T, used_pct: 44}
+          - {name: disk2, role: Data, used: 6.4T, size: 7.2T, free: 0.8T, used_pct: 89}
+          - {name: disk3, role: Data, used: 5.2T, size: 11T, free: 5.8T, used_pct: 47}
+          - {name: disk4, role: Data, used: 8.0T, size: 14T, free: 6.0T, used_pct: 57}
+          - {name: disk5, role: Data, used: 6.6T, size: 13T, free: 6.4T, used_pct: 51}
+          - {name: parity1, role: Parity, used: 8.1T, size: 18T, free: 9.9T, used_pct: 45}
+    services: [{name: NFS export, note: /mnt/pool/media to node-02}, {name: Backups, note: Sunday 03:00}, {name: Parity, note: sync nightly · scrub weekly}]
+  - {id: ups, name: ups-01, role: power, status: running, model: 1500 VA, notes: 22 min runtime}
+  - {id: pi, name: pi-dns, role: server, status: running, ip: 10.20.10.5, model: Raspberry Pi 4, notes: secondary DNS}
+  - {id: desk, name: workstation, role: workstation, status: running, ip: 10.20.20.10, os: Fedora 43}
+  - {id: tab, name: wall-tablet, role: mobile, status: running, ip: 10.20.20.31, notes: dashboard in the kitchen}
+  - {id: lights, name: Lighting, role: iot, count: 26/28, ip: 10.20.30.50 to .77, notes: dimmers and bulbs}
+  - {id: cams, name: Cameras, role: camera, count: 4/4, ip: 10.20.30.80 to .83, notes: "door, garden, garage, hall"}
+  - {id: tv, name: Media players, role: media, count: 2/3, ip: 10.20.20.40 to .42, notes: "living room, bedroom, kitchen"}
+
+links:
+  - {from: inet, to: modem, medium: wan}
+  - {from: modem, to: gw, speed: 1G, medium: wan}
+  - {from: gw, to: sw, speed: 10G}
+  - {from: sw, to: ap1, speed: 2.5G}
+  - {from: sw, to: ap2, speed: 2.5G}
+  - {from: sw, to: node1, speed: 2.5G}
+  - {from: sw, to: node2, speed: 10G, bond: 2}
+  - {from: sw, to: pi, speed: 1G}
+  - {from: sw, to: desk, speed: 2.5G}
+  - {from: ap1, to: tab, medium: wifi}
+  - {from: ap2, to: lights, medium: wifi}
+  - {from: sw, to: cams, speed: 1G}
+  - {from: ap1, to: tv, medium: wifi}
+  - {from: ups, to: node1, medium: power}
+  - {from: ups, to: node2, medium: power}
+  - {from: ups, to: sw, medium: power}
+  - {from: mesh, to: gw, medium: vpn}
+  - {from: tunnel, to: gw, medium: vpn}
+  - {from: node1, to: das, label: USB 3.2 · 10 Gbit/s, flow: Storage and backups, color: "#34d399"}
+  - {from: das, to: node2, label: NFS, flow: Storage and backups, color: "#34d399", dashed: true}
+  - {from: backup-server, to: das, label: nightly, flow: Storage and backups, color: "#34d399", dashed: true}
+  - {from: documents, to: ai, label: OCR and tags, flow: Local AI, color: "#fbbf24"}
+  - {from: home-assistant, to: ai, label: voice, flow: Local AI, color: "#fbbf24", dashed: true}
+  - {from: monitoring, to: notify, label: alerts, flow: Alerts, color: "#fb7185"}
+  - {from: home-assistant, to: notify, flow: Alerts, color: "#fb7185"}
+
+callouts:
+  - {title: Hardware acceleration, text: "The iGPU is shared with ai, photos and media. The NPU is used by immich-ml only.", host: node-02, color: "#fbbf24"}

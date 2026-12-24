@@ -120,19 +120,23 @@ function hlyFromGoblinmine(d){const W=[];const meta=obj(d.meta);const dom=S_(met
   return spec;}
 /* ---------- VisionChart homelab YAML → spec ---------- */
 // Top-level keys of the VisionChart format; any other key produces a warning.
-const HLY_KNOWN=new Set(['visionchart','title','author','date','domain','internet','vlans','networks','devices','links','port_forwards','forwards','racks','flows','notes']);
+const HLY_KNOWN=new Set(['visionchart','title','subtitle','callouts','author','date','domain','internet','vlans','networks','devices','links','port_forwards','forwards','racks','flows','notes']);
 // VisionChart homelab YAML -> spec (the format "Export homelab YAML" writes).
-function hlyFromVisionChart(d){const W=[];const spec={meta:{title:S_(d.title)||'My Homelab',author:S_(d.author),date:S_(d.date),domain:S_(d.domain,253)},vlans:[],networks:[],devices:[],links:[],forwards:[],flows:[],racks:[],warnings:W,source:'VisionChart homelab YAML'};
+function hlyFromVisionChart(d){const W=[];const spec={meta:{title:S_(d.title)||'My Homelab',subtitle:S_(d.subtitle),author:S_(d.author),date:S_(d.date),domain:S_(d.domain,253)},vlans:[],networks:[],devices:[],links:[],forwards:[],flows:[],racks:[],callouts:arr(d.callouts).map(obj).map(c=>({title:S_(c.title),text:S_(c.text||c.note),color:S_(c.color),host:S_(c.host||c.device)})),warnings:W,source:'VisionChart homelab YAML'};
+  const app=a=>{const o=typeof a==='string'||typeof a==='number'?{name:a}:obj(a);return{name:S_(o.name),port:S_(o.port),cat:S_(o.category||o.cat),host:S_(o.hostname||o.host),note:S_(o.note),state:hlStatus(o.state??o.status)};};
   for(const k of Object.keys(d))if(!HLY_KNOWN.has(k))W.push(`Top-level key “${k}” is not part of the format and was ignored.`);
   const inet=obj(d.internet);spec.meta.down=S_(inet.down);spec.meta.up=S_(inet.up);spec.meta.inet=S_(inet.note);
   for(const v of arr(d.vlans)){const o=obj(v);const id=S_(o.id);if(!/^\d{1,4}$/.test(id)){W.push(`VLAN “${id||o.name||'?'}” has no number (1–4094); add it under networks instead.`);continue;}spec.vlans.push({id,name:S_(o.name),subnet:S_(o.subnet),gateway:S_(o.gateway),color:S_(o.color),note:S_(o.note)});}
   for(const v of arr(d.networks)){const o=obj(v);spec.networks.push({name:S_(o.name),tag:S_(o.tag),subnet:S_(o.subnet),color:S_(o.color),note:S_(o.note)});}
-  const dev=(o,isGuest)=>{const name=S_(o.name)||S_(o.id);if(!name)return null;const role=HL_ROLE_SET.has(S_(o.role))?S_(o.role):(hlRoleFromText(o.role)||hlRoleFromText(o.type)||(isGuest?(/vm/i.test(S_(o.kind))?'vm':'container'):'device'));
+  // Fields a device or guest may have. Anything else is reported: the usual cause is an unquoted comma in
+  // a one-line entry ({notes: door, garden}), which YAML reads as a second, empty field.
+  const KNOWN=new Set('id name role type model os ip hostname host vlan mac owner url notes note criticality exposure expose kind gid group hardware services apps ssids pools interfaces rack ports port_map guests status state uptime resources res count'.split(' '));
+  const dev=(o,isGuest)=>{const name=S_(o.name)||S_(o.id);if(!name)return null;const odd=Object.keys(o).filter(k=>!KNOWN.has(k));if(odd.length)W.push(`“${name}”: ${odd.length>1?'fields':'field'} ${odd.slice(0,4).map(k=>`“${k}”`).join(', ')} not known and ignored.${odd.some(k=>o[k]==null)?' Put text that contains a comma in quotes.':''}`);const role=HL_ROLE_SET.has(S_(o.role))?S_(o.role):(hlRoleFromText(o.role)||hlRoleFromText(o.type)||(isGuest?(/vm/i.test(S_(o.kind))?'vm':'container'):'device'));
     const r={id:S_(o.id)||name,name,role,type:S_(o.type),model:S_(o.model),os:S_(o.os),ip:S_(o.ip),host:S_(o.hostname||o.host),vlan:S_(o.vlan),mac:S_(o.mac),owner:S_(o.owner),url:S_(o.url),notes:S_(o.notes||o.note),crit:S_(o.criticality),
       expose:S_(o.exposure||o.expose),kind:S_(o.kind),gid:S_(o.gid??(isGuest?o.id:'')),group:S_(o.group),
-      hardware:arr(o.hardware).map(obj).map(h=>({label:S_(h.part||h.label),value:S_(h.value||h.model),sub:S_(h.note||h.sub)})),services:arr(o.services).map(obj).map(s=>({name:S_(s.name),note:S_(s.note)})),
-      apps:arr(o.apps).map(a=>typeof a==='string'?{name:S_(a)}:obj(a)).map(a=>({name:S_(a.name),host:S_(a.hostname||a.host),note:S_(a.note)})),ssids:arr(o.ssids).map(obj).map(s=>({name:S_(s.name),vlan:S_(s.vlan)})),
-      pools:arr(o.pools).map(obj).map(p=>({name:S_(p.name),layout:S_(p.layout),used:S_(p.used),pct:p.used_pct!=null?String(p.used_pct):p.pct!=null?String(p.pct):'',note:S_(p.note),groups:arr(p.groups||p.vdevs).map(obj).map(q=>({kind:S_(q.kind),count:q.count!=null?String(q.count):'',label:S_(q.label),sub:S_(q.sub||q.note)}))})),
+      hardware:arr(o.hardware).map(obj).map(h=>({label:S_(h.part||h.label),value:S_(h.value||h.model),sub:S_(h.note||h.sub)})),services:arr(o.services).map(app),status:hlStatus(o.status??o.state),uptime:S_(o.uptime),res:S_(o.resources||o.res),count:S_(o.count),
+      apps:arr(o.apps).map(app),ssids:arr(o.ssids).map(obj).map(s=>({name:S_(s.name),vlan:S_(s.vlan)})),
+      pools:arr(o.pools).map(obj).map(p=>({name:S_(p.name),layout:S_(p.layout),used:S_(p.used),pct:p.used_pct!=null?String(p.used_pct):p.pct!=null?String(p.pct):'',note:S_(p.note),groups:arr(p.groups||p.vdevs).map(obj).map(q=>({kind:S_(q.kind),count:q.count!=null?String(q.count):'',label:S_(q.label),sub:S_(q.sub||q.note)})),disks:arr(p.disks).map(obj).map(q=>({name:S_(q.name),role:S_(q.role),used:S_(q.used),size:S_(q.size),free:S_(q.free),pct:q.used_pct!=null?String(q.used_pct):q.pct!=null?String(q.pct):''}))})),
       interfaces:arr(o.interfaces).map(obj).map(i=>({name:S_(i.name),mode:S_(i.mode),vlan:S_(i.vlan),vlans:hlyVlanList(i.vlans),ip:S_(i.ip),mac:S_(i.mac),note:S_(i.note),speed:HL_SPEEDS.includes(S_(i.speed))?S_(i.speed):hlySpeed(i.speed)})),
       rack:o.rack?{name:S_(obj(o.rack).name)||'Rack',u:parseInt(obj(o.rack).u,10)||0,height:parseInt(obj(o.rack).height,10)||0}:null};
     if(o.ports!=null){const P=typeof o.ports==='number'||typeof o.ports==='string'?{count:o.ports}:obj(o.ports);const cnt=Math.max(1,Math.min(96,parseInt(P.count,10)||arr(P.map).length||8));
@@ -141,7 +145,7 @@ function hlyFromVisionChart(d){const W=[];const spec={meta:{title:S_(d.title)||'
     return r;};
   for(const v of arr(d.devices)){const r=dev(obj(v),false);if(!r){W.push('A device without a name was skipped.');continue;}spec.devices.push(r);}
   for(const v of arr(d.links)){const o=obj(v);spec.links.push({from:S_(o.from),fromPort:S_(o.from_port??o.fromPort),to:S_(o.to),toPort:S_(o.to_port??o.toPort),speed:HL_SPEEDS.includes(S_(o.speed))?S_(o.speed):hlySpeed(o.speed),
-    medium:S_(o.medium),vlans:hlyVlanList(o.vlans),native:S_(o.untagged??o.native),label:S_(o.label)});}
+    medium:S_(o.medium),vlans:hlyVlanList(o.vlans),native:S_(o.untagged??o.native),label:S_(o.label),bond:S_(o.bond),flow:S_(o.flow),color:S_(o.color),dashed:o.dashed===true});}
   for(const f of arr(d.port_forwards||d.forwards)){const o=obj(f);spec.forwards.push({port:S_(o.port),proto:S_(o.proto),to:S_(o.to),note:S_(o.note||o.what)});}
   for(const r of arr(d.racks)){const o=obj(r);spec.racks.push({name:S_(o.name)||'Rack',units:Math.max(4,Math.min(52,parseInt(o.units,10)||12))});}
   for(const f of arr(d.flows)){const o=obj(f);spec.flows.push({name:S_(o.name)||'Flow',note:S_(o.note),nodes:arr(o.nodes).map(obj).map(n=>({id:S_(n.id||n.name),name:S_(n.name||n.id),role:S_(n.role)||'container',note:S_(n.note),ip:S_(n.ip)})),edges:arr(o.edges).map(obj).map(e=>({from:S_(e.from),to:S_(e.to),label:S_(e.label)}))});}
@@ -158,10 +162,15 @@ function hlyResolve(spec){const W=spec.warnings;const ids=new Map();const used=n
   for(const d of spec.devices){const k=d.name.toLowerCase();if(dup.has(k)){W.push(`Two devices are called “${d.name}”; links by name go to the first.`);continue;}dup.add(k);
     if(ids.has(k)){if(ids.get(k)!==d._id)W.push(`“${d.name}” is also the id of another device; links to “${d.name}” go to that device.`);continue;}ids.set(k,d._id);}
   const find=k=>{k=String(k||'').toLowerCase();return k?ids.get(k)||null:null;};
+  /* a link to or from a VM or container: both on one host -> a connector on that host's page; otherwise it is kept by name,
+     because a connector cannot join shapes on two pages, and the board report draws it */
+  const gHost=new Map();for(const d of spec.devices)for(const g of d.guests||[])for(const k of[g.id,g.gid,g.name])if(k){const q=String(k).toLowerCase();if(!ids.has(q)&&!gHost.has(q))gHost.set(q,{g,d});}
+  spec.guestLinks=[];spec.links=spec.links.filter(l=>{const A=gHost.get(String(l.from).toLowerCase()),B=gHost.get(String(l.to).toLowerCase());if(!A&&!B)return true;const nm=(x,raw)=>x?x.g.name:(spec.devices.find(d=>d._id===find(raw))||{}).name;const a=nm(A,l.from),b=nm(B,l.to);if(!a||!b){W.push(`Link ${l.from||'?'} → ${l.to||'?'} skipped: ${!a?`“${l.from}”`:`“${l.to}”`} is not in the file.`);return false;}
+    spec.guestLinks.push(Object.assign({},l,{from:a,to:b,_g:A&&B&&A.d===B.d?[A.g,B.g]:null}));return false;});
   spec.links=spec.links.filter(l=>{const a=find(l.from),b=find(l.to);if(!a||!b){W.push(`Link ${l.from||'?'} → ${l.to||'?'} skipped: ${!a?`“${l.from}”`:`“${l.to}”`} is not a device in the file.`);return false;}if(a===b){W.push(`Link from “${l.from}” to itself skipped.`);return false;}l._a=a;l._b=b;return true;});
   for(const f of spec.flows)f.edges=f.edges.filter(e=>f.nodes.some(n=>n.id===e.from)&&f.nodes.some(n=>n.id===e.to));
   const guests=spec.devices.reduce((a,d)=>a+(d.guests||[]).length,0);const roles={};spec.devices.forEach(d=>roles[d.role]=(roles[d.role]||0)+1);
-  spec.counts={devices:spec.devices.length,guests,links:spec.links.length,vlans:spec.vlans.length,networks:spec.networks.length,ports:spec.devices.reduce((a,d)=>a+(d.ports?(d.ports.map||[]).filter(m=>m.untagged||m.tagged||m.label).length:0),0),
+  spec.counts={devices:spec.devices.length,guests,links:spec.links.length+spec.guestLinks.length,vlans:spec.vlans.length,networks:spec.networks.length,ports:spec.devices.reduce((a,d)=>a+(d.ports?(d.ports.map||[]).filter(m=>m.untagged||m.tagged||m.label).length:0),0),
     pools:spec.devices.reduce((a,d)=>a+(d.pools||[]).length+(d.guests||[]).reduce((b,g)=>b+(g.pools||[]).length,0),0),forwards:spec.forwards.length,flows:spec.flows.length,racks:spec.racks.length,roles};
   return spec;}
 /* ---------- build pages from a spec ---------- */
@@ -176,7 +185,7 @@ function hlyLibFor(d){if(d.ports&&(d.role==='switch'||d.role==='patch')){const c
 function hlyNode(d,p,cx,cy,opt={}){const it=LIB.find(i=>i.id===hlyLibFor(d))||LIB.find(i=>i.id==='i_compute_server');const n=makeNode(it,cx,cy);n.layer=p.activeLayer||p.layers[0].id;n.label=d.name;
   const D=n.data;const put=(k,v)=>{if(v!=null&&v!==''&&!(Array.isArray(v)&&!v.length))D[k]=v;};
   put('host',d.host);put('ip',d.ip);put('vlan',d.vlan);put('os',d.os);put('owner',d.owner);put('url',/^https?:\/\//i.test(d.url||'')?d.url:'');put('notes',d.notes);put('mac',d.mac);
-  if(['low','medium','high','critical'].includes(d.crit))D.crit=d.crit;put('devtype',d.type);put('model',d.model);
+  if(['low','medium','high','critical'].includes(d.crit))D.crit=d.crit;put('devtype',d.type);put('model',d.model);put('status',d.status);put('uptime',d.uptime);put('res',d.res);put('count',d.count);
   if(d.role&&hlRole(Object.assign({},n,{data:{}}))!==d.role)D.role=d.role;
   if(opt.guest){if(['VM','CT','Docker'].includes(d.kind))D.gkind=d.kind;else D.gkind=d.role==='vm'?'VM':'CT';{const g=String(d.gid??'').replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,24);if(g)D.gid=g;}}
   if(['public','local','internal'].includes(d.expose))D.expose=d.expose;
@@ -200,11 +209,12 @@ function hlyLink(p,A,B,l){const a=hlyEndPort(A.d,A.n,l.fromPort),b=hlyEndPort(B.
   const dy=(B.n.y+B.n.h/2)-(A.n.y+A.n.h/2);if(Math.abs(dy)>40){if(a.port==='auto'&&A.n.kind==='icon')a.port=dy>0?'s':'n';if(b.port==='auto'&&B.n.kind==='icon')b.port=dy>0?'n':'s';}const e=makeEdge({id:A.n.id,port:a.port},{id:B.n.id,port:b.port});e.layer=p.activeLayer||p.layers[0].id;
   e.style.end='none';if(a.iface)e.data.sif=a.iface.id;if(b.iface)e.data.tif=b.iface.id;if(a.text)e.data.sport=a.text;if(b.text)e.data.tport=b.text;
   if(HL_SPEEDS.includes(l.speed))e.data.speed=l.speed;if(l.medium&&HL_MEDIA.some(m=>m[0]===l.medium))e.data.medium=l.medium;const vl=hlyVlanList(l.vlans);if(vl)e.data.vlan=vl;if(/^\d{1,4}$/.test(l.native||''))e.data.native=l.native;
-  if(l.label)e.label=l.label.slice(0,120);if(e.data.medium==='vpn'||e.data.medium==='logical')e.style.dash='2 5';if(e.data.medium==='console')e.style.dash='7 5';if(e.data.medium==='wan')e.style.stroke='#e5534b';return e;}
+  if(/^[2-8]$/.test(l.bond||''))e.data.bond=l.bond;if(l.flow)e.data.flow=l.flow.slice(0,40);if(l.color&&/^#[0-9a-f]{6}$/i.test(l.color))e.style.stroke=l.color;if(e.data.medium==='power'){e.style.stroke='#d9a521';e.style.sw=1.25;}if(e.data.medium==='wifi')e.style.dash='1 6';
+  if(l.label)e.label=l.label.slice(0,120);if(l.dashed)e.style.dash='6 5';if(e.data.medium==='vpn'||e.data.medium==='logical')e.style.dash='2 5';if(e.data.medium==='console')e.style.dash='7 5';if(e.data.medium==='wan')e.style.stroke='#e5534b';return e;}
 // Lay out the main page in tiers, ordering each tier under its parents (a switch's devices in port
 // order) so cables do not cross, and frame groups that share a VLAN.
 function hlyMainLayout(spec,p,made){const devs=spec.devices.filter(d=>made.has(d._id));const cab=new Map(devs.map(d=>[d._id,[]]));
-  for(const l of spec.links){if(['vpn','logical','console','wifi'].includes(l.medium))continue;if(cab.has(l._a)&&cab.has(l._b)){cab.get(l._a).push(l);cab.get(l._b).push(l);}}
+  for(const l of spec.links){if(['vpn','logical','console','wifi','power'].includes(l.medium))continue;if(cab.has(l._a)&&cab.has(l._b)){cab.get(l._a).push(l);cab.get(l._b).push(l);}}
   const byId=new Map(devs.map(d=>[d._id,d]));const depth=new Map();const roots=devs.filter(d=>d.role==='internet');const start=roots.length?roots:devs.filter(d=>d.role==='isp').length?devs.filter(d=>d.role==='isp'):devs.filter(d=>d.role==='firewall'||d.role==='router');
   const q=start.map(d=>{depth.set(d._id,HLY_TIER[d.role]??0);return d._id;});while(q.length){const id=q.shift();for(const l of cab.get(id)||[]){const o=l._a===id?l._b:l._a;if(!depth.has(o)){depth.set(o,depth.get(id)+1);q.push(o);}}}
   const tierOf=d=>d.role==='cloud'||d.role==='user'||d.role==='vpn'?0:depth.has(d._id)?Math.max(depth.get(d._id),HLY_TIER[d.role]??0):(HLY_TIER[d.role]??(HL_HOSTISH.has(d.role)?5:4));
@@ -241,6 +251,7 @@ function hlyGuestPage(spec,host,hostNode,mainPage){const p=newPage(uniquePageNam
       bw=Math.max(...zs.map(z=>z.x+z.w))-bx+20,bh=Math.max(...zs.map(z=>z.y+z.h))-by+20;const vn=(spec.vlans.find(x=>x.id===v)||{}).name||'';
     const f=makeNode(LIB.find(i=>i.id==='z_dmz'),0,0);Object.assign(f,{x:bx,y:by,w:bw,h:bh,label:`${vn||'Zone'} · VLAN ${v}`,layer:p.layers[0].id});f.data.vlan=v;p.nodes.unshift(f);}
   const rank=n=>n.kind==='container'?0:1;p.nodes.sort((a,b)=>rank(a)-rank(b));
+  for(const l of spec.guestLinks||[])if(l._g&&host.guests.includes(l._g[0])){const a=l._g[0]._node,b=l._g[1]._node;if(a&&b)p.edges.push(Object.assign(hlyLink(p,{n:a,d:{}},{n:b,d:{}},l),{style:Object.assign(makeEdge({id:a.id},{id:b.id}).style,{end:'arrow',dash:l.dashed?'6 5':''},/^#[0-9a-f]{6}$/i.test(l.color)?{stroke:l.color}:{})}));}
   hostNode.data.link=p.id;return p;}
 /* A flow is laid out left to right: columns by longest path (back edges removed), rows kept straight where they can be.
    Forward cables get their own vertical channel in the gap before the target; back edges (a loop, "available") run
@@ -295,8 +306,8 @@ function hlyBuild(spec,mode){if(!spec.counts)hlyResolve(spec);const main=newPage
     const racked=spec.devices.filter(d=>d.rack&&d.rack.name);if(racked.length||spec.racks.length){const rp=hlyRackPage(spec,racked,main);pages.push(rp);doc.pages.push(rp);}
   }finally{doc=saved;}
   const clean=sanitizeDoc({app:'patchbay',version:1,title:'import',pages:JSON.parse(JSON.stringify(pages)),active:0});const built=clean.doc.pages;const mainId=main.id;
-  const meta=Object.assign({},mode==='replace'?{}:hlMeta(),{title:spec.meta.title,author:spec.meta.author,date:spec.meta.date,domain:spec.meta.domain,down:spec.meta.down,up:spec.meta.up,inet:spec.meta.inet});
-  if(spec.forwards.length)meta.forwards=spec.forwards;if(spec.networks.length)meta.networks=spec.networks;const cm=hlCleanDocMeta(meta);
+  const meta=Object.assign({},mode==='replace'?{}:hlMeta(),{title:spec.meta.title,subtitle:spec.meta.subtitle,author:spec.meta.author,date:spec.meta.date,domain:spec.meta.domain,down:spec.meta.down,up:spec.meta.up,inet:spec.meta.inet});
+  if(spec.forwards.length)meta.forwards=spec.forwards;if(spec.networks.length)meta.networks=spec.networks;if(spec.callouts&&spec.callouts.length)meta.callouts=spec.callouts;{const f=(spec.guestLinks||[]).filter(l=>!l._g);if(f.length)meta.flows=f.map(l=>({from:l.from,to:l.to,label:l.label,flow:l.flow||(l.medium==='vpn'?'VPN':''),color:l.color,dashed:l.dashed||l.medium==='vpn'?'true':''}));}const cm=hlCleanDocMeta(meta);
   if(mode==='replace'){const nd=newDoc();nd.title=spec.meta.title||'My Homelab';nd.pages=built;nd.active=Math.max(0,built.findIndex(q=>q.id===mainId));hlyUpsertVlans(nd,spec);if(cm.v)nd.homelab=cm.v;
     if(typeof navStack!=='undefined')navStack.length=0;openDoc(nd,true);}
   else{for(const q of built){q.name=uniquePageName(q.name);doc.pages.push(q);}hlyUpsertVlans(doc,spec);if(cm.v)doc.homelab=cm.v;
@@ -309,10 +320,12 @@ function hlyRead(text,name){const d=hlyParse(text);const f=hlyDetect(d);if(!f)th
 // Import dialog: a preview of what will be built (counts and warnings), then add the result as new
 // pages or replace the document (the current diagram is first kept as a saved copy in this
 // browser).
-function openYamlImport(text,name){let spec;try{spec=hlyRead(text,name);}catch(e){openDialog('Import homelab YAML',`<p class="hly-err" role="alert">${esc(e.message)}</p><p class="muted">Nothing was changed.</p>`,`<button class="btn" data-x>Close</button>`,'sm');return null;}
+function openYamlImport(text,name){return openSpecImport(()=>hlyRead(text,name),name);}
+// The same dialog for any reader that returns a resolved spec (hl_json.js uses it too).
+function openSpecImport(read,name){let spec;try{spec=read();}catch(e){openDialog('Import homelab',`<p class="hly-err" role="alert">${esc(e.message)}</p><p class="muted">Nothing was changed.</p>`,`<button class="btn" data-x>Close</button>`,'sm');return null;}
   const C=spec.counts;const roleNames=Object.entries(C.roles).sort((a,b)=>b[1]-a[1]).map(([r,k])=>`${k} ${((HL_ROLES.find(x=>x[0]===r)||[])[1]||r).toLowerCase()}`).join(', ');
   const row=(l,v)=>v?`<tr><th>${l}</th><td>${v}</td></tr>`:'';
-  const d=openDialog('Import homelab YAML',`<p style="margin:0 0 8px">Read <b>${esc(name||'pasted YAML')}</b> as <b>${esc(spec.source)}</b>. This is what will be built:</p>
+  const d=openDialog('Import homelab',`<p style="margin:0 0 8px">Read <b>${esc(name||'pasted text')}</b> as <b>${esc(spec.source)}</b>. This is what will be built:</p>
     <table class="hly-sum">${row('Title',esc(spec.meta.title))}${row('Devices',`${C.devices} <span class="muted">(${esc(roleNames)})</span>`)}${row('VMs and containers',C.guests)}${row('Cables and links',C.links)}${row('VLANs',C.vlans)}${row('Other networks',C.networks)}
       ${row('Switch ports with settings',C.ports)}${row('Storage pools',C.pools)}${row('Port forwards',C.forwards)}${row('Flows',C.flows)}${row('Racks',C.racks)}</table>
     ${spec.warnings.length?`<details class="hly-warn"${spec.warnings.length<=4?' open':''}><summary>${spec.warnings.length} note${spec.warnings.length>1?'s':''}</summary><ul>${spec.warnings.slice(0,60).map(w=>`<li>${esc(w)}</li>`).join('')}</ul></details>`:''}
@@ -322,11 +335,11 @@ function openYamlImport(text,name){let spec;try{spec=hlyRead(text,name);}catch(e
     if(mode==='replace'){try{const l=libDocs();l.unshift({id:uid(),name:(doc.title||'Untitled diagram')+' (before YAML import)',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});LS.set('patchbay.library',JSON.stringify(l.slice(0,30)));}catch(_){}}
     closeDialog();const r=hlyBuild(spec,mode);toast(`Built ${C.devices} devices${C.guests?`, ${C.guests} guests`:''} on ${r.pages} page${r.pages>1?'s':''}. Ctrl+Z undoes the whole import.`);};
   return spec;}
-function pickYamlFile(){const i=document.createElement('input');i.type='file';i.accept='.yaml,.yml,.txt,text/yaml,application/yaml';i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>HLY_MAX){toast('That file is larger than 2 MB');return;}openYamlImport(await f.text(),f.name);};i.click();}
+function pickYamlFile(){const i=document.createElement('input');i.type='file';i.accept='.yaml,.yml,.txt,.json,text/yaml,application/yaml,application/json';i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>HLY_MAX*4){toast('That file is larger than 8 MB');return;}const t=await f.text();if(/^\s*\{/.test(t)&&/\.json$/i.test(f.name)){importText(t,f.name);return;}openYamlImport(t,f.name);};i.click();}
 // .yaml / .yml files opened or dropped anywhere go to the YAML import.
-const _itH0=importText;importText=async function(t,name=''){const nm=String(name).toLowerCase();if(/\.(ya?ml)$/.test(nm)){openYamlImport(t,name);return;}
+const _itH0=importText;importText=async function(t,name=''){name=String(name??'');const nm=name.toLowerCase();if(/\.(ya?ml)$/.test(nm)){openYamlImport(t,name);return;}
   const s=String(t||'').trim();if(s&&!s.startsWith('{')&&!s.startsWith('<')&&!/^\s*(flowchart|graph)\b/m.test(s)&&/^(visionchart|vlans|devices|meta)\s*:/m.test(s)){try{const d=hlyParse(s);if(hlyDetect(d)){openYamlImport(t,name||'pasted YAML');return;}}catch(_){}}
-  return _itH0.apply(this,arguments);};
+  return _itH0.call(this,t,name);};
 /* ---------- export: diagram → VisionChart homelab YAML ---------- */
 // Quote a YAML scalar only when needed: strings that YAML would read as booleans, null or numbers,
 // or that contain YAML syntax, leading or trailing spaces, or non-printable characters, are written
@@ -349,8 +362,8 @@ function hlyEmit(v,ind=0){const pad=' '.repeat(ind);const out=[];
 function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFor=r=>{if(!idOf.has(r.key))idOf.set(r.key,hlySlug(r.name,used));return idOf.get(r.key);};
   const dev=(r,guest)=>{const o={id:guest?undefined:keyFor(r),name:r.name,role:r.role,type:r.type&&r.type!==((HL_ROLES.find(x=>x[0]===r.role)||[])[1])?r.type:undefined,model:r.model,os:r.os,ip:r.ip,hostname:r.host,vlan:r.vlan,mac:r.mac,owner:r.owner,url:r.url,notes:r.notes,criticality:r.crit,exposure:r.expose};
     if(guest){o.kind=r.gkind||(r.role==='vm'?'VM':'CT');if(r.gid)o.gid=r.gid;if(r.group)o.group=r.group;}
-    if(r.hardware.length)o.hardware=r.hardware.map(h=>({part:h.label,value:h.value,note:h.sub}));if(r.services.length)o.services=r.services;if(r.apps.length)o.apps=r.apps.map(a=>({name:a.name,hostname:a.host,note:a.note}));
-    if(r.ssids.length)o.ssids=r.ssids;if(r.pools.length)o.pools=r.pools.map(p=>({name:p.name,layout:p.layout,used_pct:p.pct!=null&&p.pct!==''?+p.pct:undefined,used:p.used,note:p.note,vdevs:p.groups&&p.groups.length?p.groups.map(q=>({kind:q.kind,count:q.count!=null&&q.count!==''?+q.count:undefined,label:q.label,note:q.sub})):undefined}));
+    if(r.hardware.length)o.hardware=r.hardware.map(h=>({part:h.label,value:h.value,note:h.sub}));const app=a=>({name:a.name,port:a.port,category:a.cat,hostname:a.host,note:a.note,state:a.state});if(r.services.length)o.services=r.services.map(app);if(r.apps.length)o.apps=r.apps.map(app);if(r.status)o.status=r.status;if(r.uptime)o.uptime=r.uptime;if(r.res)o.resources=r.res;if(r.count)o.count=r.count;
+    if(r.ssids.length)o.ssids=r.ssids;if(r.pools.length)o.pools=r.pools.map(p=>({name:p.name,layout:p.layout,used_pct:p.pct!=null&&p.pct!==''?+p.pct:undefined,used:p.used,note:p.note,vdevs:p.groups&&p.groups.length?p.groups.map(q=>({kind:q.kind,count:q.count!=null&&q.count!==''?+q.count:undefined,label:q.label,note:q.sub})):undefined,disks:p.disks&&p.disks.length?p.disks.map(q=>({name:q.name,role:q.role,used:q.used,size:q.size,free:q.free,used_pct:q.pct!=null&&q.pct!==''?+q.pct:undefined})):undefined}));
     const ifs=r.interfaces.filter(i=>i.name&&!i.parent);if(ifs.length)o.interfaces=ifs.map(i=>({name:i.name,mode:i.mode,vlan:i.vlan,vlans:i.vlans,ip:i.ip,mac:i.mac,note:i.note}));
     if(r.ports){const map=r.ports.list.filter(q=>q.label||q.untagged||q.tagged||q.speed).map(q=>({port:q.num,label:q.label,untagged:q.untagged,tagged:q.tagged,speed:q.speed}));o.ports={count:r.ports.count,sfp:r.ports.sfp||undefined,map:map.length?map:undefined};}
     if(r.rack)o.rack={name:r.rack.name,u:r.rack.u,height:r.rack.height>1?r.rack.height:undefined};
@@ -359,9 +372,11 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
     return o;};
   const devices=m.devices.map(r=>dev(r,false));
   const portOut=(r,pid,name)=>{if(r.ports&&/^p\d+$/.test(pid))return+pid.slice(1);return name||undefined;};
-  const links=m.links.filter(l=>!l.guest).map(l=>({from:keyFor(l.from),from_port:portOut(l.from,l.fromPid,l.fromPort),to:keyFor(l.to),to_port:portOut(l.to,l.toPid,l.toPort),speed:l.speed,medium:l.medium,vlans:l.vlans.length?l.vlans.join(','):undefined,untagged:l.native,label:l.label}));
-  return{visionchart:'homelab/1',title:m.meta.title,author:m.meta.author,date:m.meta.date,domain:m.meta.domain,internet:{down:m.meta.down,up:m.meta.up,note:m.meta.inet},
-    vlans:m.vlans.map(v=>({id:+v.id,name:v.name,subnet:v.subnet,gateway:v.gateway,color:v.color,note:v.note})),networks:m.networks,devices,links,port_forwards:m.forwards,
+  const links=m.links.filter(l=>!l.guest).map(l=>({from:keyFor(l.from),from_port:portOut(l.from,l.fromPid,l.fromPort),to:keyFor(l.to),to_port:portOut(l.to,l.toPid,l.toPort),speed:l.speed,medium:l.medium,vlans:l.vlans.length?l.vlans.join(','):undefined,untagged:l.native,label:l.label,bond:l.bond,flow:l.flow,color:l.flow?l.color:undefined}));
+  const gl=(m.meta.flows||[]).map(f=>({from:f.from,to:f.to,label:f.label,flow:f.flow,color:f.color,dashed:f.dashed==='true'||undefined}));
+  for(const l of m.links)if(l.guest&&l.from.hostKey&&l.to.hostKey)gl.push({from:l.from.name,to:l.to.name,label:l.label,flow:l.flow,color:l.color||undefined,dashed:l.dashed||undefined});links.push(...gl);
+  return{visionchart:'homelab/1',title:m.meta.title,subtitle:m.meta.subtitle,author:m.meta.author,date:m.meta.date,domain:m.meta.domain,internet:{down:m.meta.down,up:m.meta.up,note:m.meta.inet},
+    vlans:m.vlans.map(v=>({id:+v.id,name:v.name,subnet:v.subnet,gateway:v.gateway,color:v.color,note:v.note})),networks:m.networks,devices,links,port_forwards:m.forwards,callouts:m.meta.callouts,
     racks:m.racks.map(r=>({name:r.name,units:r.units})),flows:(m.flows||[]).map(f=>({name:f.name,note:f.note,nodes:f.nodes.map(n=>({id:n.id,name:n.name!==n.id?n.name:undefined,role:n.role,note:n.note,ip:n.ip})),edges:f.edges.map(e=>({from:e.from,to:e.to,label:e.label}))}))};}
 function hlyExportText(scope){const m=hlExtract({scope});const y=hlyToYamlModel(m);
   return`# VisionChart homelab YAML — written ${new Date().toISOString().slice(0,10)}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
@@ -379,9 +394,13 @@ function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const 
 const HLY_PROMPT=`Read the attached homelab / network diagram image and write it as VisionChart homelab YAML.
 Rules: output only YAML, no commentary. Use only what the picture shows; leave a field out rather than guess.
 Keep names exactly as written. One entry per device. Links go between device ids; use switch port numbers when the picture shows them.
+A box drawn inside a host (LXC, VM, Docker stack) is one of its guests; the lines inside that box are its apps, with the port or
+remark on the right as port. Greyed-out, dashed or italic entries get state: stopped (or ondemand). If colours group the apps,
+give each group one short category word. Small devices shown as one group ("28/28 online") become one device with count.
 
 visionchart: homelab/1
 title: My Homelab
+subtitle: Dual-node Proxmox    # the line under the title, if any
 author: u/someone              # optional
 domain: example.com           # if hostnames show one
 internet: {down: 600 Mbit/s, up: 50 Mbit/s}
@@ -409,12 +428,32 @@ devices:
   - id: pve
     name: terra
     role: hypervisor
+    status: running           # running|warning|down|stopped|ondemand, when the picture shows it
+    uptime: PVE 9.1 · up 19 weeks
     guests:
+      - id: 100
+        kind: CT              # VM|CT|Docker
+        name: docker-media
+        ip: 10.0.10.20
+        resources: 3C / 4 GB
+        apps:
+          - {name: plex, port: 32400, category: media}
+          - {name: minidlna, category: media, state: stopped}
       - {id: 149, kind: CT, name: Edge stack, ip: 10.0.20.49, vlan: 20, group: Edge & security, exposure: public, hostname: traefik.example.com, apps: [{name: Traefik}, {name: authentik}]}
       - {id: 133, kind: VM, name: TrueNAS SCALE, ip: 10.0.10.10, pools: [{name: Vault, layout: 7 HDD RAIDZ1, used_pct: 48}]}
+  - id: das
+    name: 6-bay DAS
+    role: nas
+    pools: [{name: Pool, used_pct: 54, used: 30T of 56T, disks: [{name: disk1, role: data, used: 4.5T, size: 11T, used_pct: 42}]}]
+    services: [{name: NFS export, note: /mnt/storage}]
+  - {id: lights, name: Lighting, role: iot, count: 28/28, ip: 10.0.30.50 to .77}
 links:
   - {from: fw, from_port: LAN, to: sw, to_port: 1, speed: 2.5G, vlans: "10,20,30"}
-  - {from: sw, from_port: 3, to: pve, speed: 10G}
+  - {from: sw, from_port: 3, to: pve, speed: 10G, bond: 2}   # bond: cables in one LACP link
+  - {from: ups, to: pve, medium: power}                      # wan|wifi|vpn|console|power|logical
+  - {from: docker-media, to: das, flow: Backups, color: "#34d399", dashed: true}   # a coloured flow; ends may be guests
+callouts:                     # free text boxes
+  - {title: Hardware acceleration, text: iGPU shared with 3 containers, host: pve}
 port_forwards:
   - {port: "80, 443", proto: TCP, to: Traefik, note: web}`;
 // Import from an image: (1) trace over it, or (2) copy the prompt, use it with any AI, and paste the
@@ -437,7 +476,7 @@ function hlyTracePage(url,w,h,name){const p=newPage(uniquePageName('Traced · '+
   const sc=Math.min(1,1600/Math.max(w,h));const n={id:uid(),kind:'image',type:'image',x:40,y:40,w:Math.round(w*sc),h:Math.round(h*sc),rot:0,label:'',style:{opacity:.35},data:{},layer:'Ltrace',src:url};p.nodes.push(n);
   doc.pages.push(p);switchPage(doc.pages.length-1);commit();renderPages();setTimeout(()=>fit(),40);toast('Image placed on a locked layer. Draw on top; the Layers tab hides or unlocks it.');}
 /* menus and keys */
-(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>{const a=fl();const i=a.findIndex(x=>x&&x.l==='Import from text…');const add=[{l:'Import homelab YAML…',a:pickYamlFile},{l:'Import from an image…',a:openImageImport},{l:'Export homelab YAML…',a:openYamlExport}];a.splice(i<0?a.length:i+1,0,...add);return a;};})();
+(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>{const a=fl();const i=a.findIndex(x=>x&&x.l==='Import from text…');const add=[{l:'Import homelab file (YAML, .homelab.json)…',a:pickYamlFile},{l:'Import from an image…',a:openImageImport},{l:'Export homelab YAML…',a:openYamlExport}];a.splice(i<0?a.length:i+1,0,...add);return a;};})();
 try{KCMDS.push({id:'importYaml',g:'File',l:'Import homelab YAML',d:[],a:()=>pickYamlFile()},{id:'exportYaml',g:'File',l:'Export homelab YAML',d:[],a:()=>openYamlExport()},{id:'importImage',g:'File',l:'Import from an image',d:[],a:()=>openImageImport()});
   ['importYaml','exportYaml','importImage'].forEach(id=>KCMD[id]=KCMDS.find(c=>c.id===id));rebuildKeys();}catch(_){}
 const hlyCSS=document.createElement('style');hlyCSS.textContent=`.hly-sum{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0 10px;table-layout:fixed}.hly-sum th{text-align:left;font-weight:500;color:var(--ink-2);padding:3px 10px 3px 0;white-space:nowrap;vertical-align:top;width:210px}.hly-sum td{padding:3px 0;white-space:normal;overflow-wrap:anywhere}

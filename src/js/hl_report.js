@@ -38,11 +38,13 @@ function vrAppTheme(){const cs=getComputedStyle(document.documentElement);const 
 // Poster sections that can be turned off, and the redaction options.
 const VR_SECTIONS=[['networks','Networks'],['legend','Legend'],['edge','Internet, router, firewall and switch'],['devices','Devices'],['hosts','Servers, VMs and containers'],['forwards','Open to the internet'],['cloud','Cloud services'],['racks','Racks'],['pictures','Pages as pictures']];
 const VR_REDACT=[['domain','Your domain → redacted.com'],['publicip','Public IP addresses'],['allip','All IP addresses (keeps the last number)'],['mac','MAC addresses'],['ssid','Wi-Fi network names'],['owner','Owners and e-mail addresses']];
-// Defaults: dark theme, whole document, 1.5× export scale, every section, and redaction of the
+// Which sections each style uses (the styles themselves are in hl_board.js).
+const VR_STYLE_SECTIONS={board:['edge','hosts','devices','networks','forwards','legend'],poster:VR_SECTIONS.map(s=>s[0]),catalogue:[],ipplan:[]};
+// Defaults: architecture board in the midnight palette, whole document, 1.5× export scale, every section, and redaction of the
 // domain, public IPs, MAC addresses, SSIDs and owners (all private IPs are kept by default).
-const VR_DEFAULT={theme:'dark',scope:'all',scale:'1.5',sections:Object.fromEntries(VR_SECTIONS.map(([k])=>[k,true])),redact:{domain:true,publicip:true,allip:false,mac:true,ssid:true,owner:true},pictures:null};
+const VR_DEFAULT={style:'board',theme:'midnight',flows:true,scope:'all',scale:'1.5',sections:Object.fromEntries(VR_SECTIONS.map(([k])=>[k,true])),redact:{domain:true,publicip:true,allip:false,mac:true,ssid:true,owner:true},pictures:null};
 // Saved poster settings (localStorage patchbay.visualReport) merged over the defaults.
-function vrSettings(){let s={};try{s=JSON.parse(LS.get('patchbay.visualReport')||'{}')||{};}catch(_){}const o=Object.assign({},VR_DEFAULT,s);o.sections=Object.assign({},VR_DEFAULT.sections,s.sections||{});o.redact=Object.assign({},VR_DEFAULT.redact,s.redact||{});
+function vrSettings(){let s={};try{s=JSON.parse(LS.get('patchbay.visualReport')||'{}')||{};}catch(_){}const o=Object.assign({},VR_DEFAULT,s);o.sections=Object.assign({},VR_DEFAULT.sections,s.sections||{});o.redact=Object.assign({},VR_DEFAULT.redact,s.redact||{});if(!VR_STYLE_SECTIONS[o.style])o.style='board';if(s.theme&&!s.style)o.style='poster';   // saved before styles existed
   if(!VR_THEMES[o.theme]&&o.theme!=='app')o.theme='dark';if(!['all','page'].includes(o.scope))o.scope='all';if(!['1','1.5','2'].includes(String(o.scale)))o.scale='1.5';return o;}
 function vrSave(o){try{LS.set('patchbay.visualReport',JSON.stringify(o));}catch(_){}}
 /* ---------- text measuring (the same fonts the page has loaded) ---------- */
@@ -70,6 +72,9 @@ const VR_SPEED_W={'100M':1.4,'1G':2.4,'2.5G':3.8,'5G':4.8,'10G':7,'25G':8,'40G':
 // A cable: width from its speed; trunks are a light cable with a dark core; access cables take their
 // VLAN colour; dotted over the internet, dashed for console links.
 function vrCable(pts,link,th,vc){const w=VR_SPEED_W[link.speed]||2.2;const d=vrPath(pts,12);
+  if(link.medium==='power')return`<path d="${d}" fill="none" stroke="${th.power||'#d9a521'}" stroke-width="1.4"/>`;
+  /* bonded cables (LACP): two parallel lines */
+  if(link.bond){const c=link.trunk?th.trunk:vc||th.faint;return`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w*1.4+5}" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="${th.bg}" stroke-width="3" stroke-linejoin="round"/>`;}
   if(link.medium==='vpn'||link.medium==='logical')return`<path d="${d}" fill="none" stroke="${th.muted}" stroke-width="1.6" stroke-dasharray="2 5" stroke-linecap="round"/>`;
   if(link.medium==='console')return`<path d="${d}" fill="none" stroke="${th.faint}" stroke-width="1.6" stroke-dasharray="7 5"/>`;
   if(link.medium==='wan')return`<path d="${d}" fill="none" stroke="${th.wan}" stroke-width="${w}" stroke-linejoin="round"/>`;
@@ -135,7 +140,9 @@ function vrBuild(opt){const th=opt.theme==='app'?vrAppTheme():VR_THEMES[opt.them
   const cab=(pts,l,t,vc)=>{if(DBG)DBG.cables.push({pts:pts.map(q=>[+q[0],+q[1]]),medium:l.medium||'',name:(l.from&&l.from.name||'')+'→'+(l.to&&l.to.name||'')});return vrCable(pts,l,t,vc);};
   const devs=m.devices;if(!devs.length&&!m.vlans.length)return{svg:'',w:0,h:0,empty:true,model:m};
   /* ----- roles and the chain from the internet ----- */
-  const cable=l=>!l.guest&&!['vpn','logical','console','wifi'].includes(l.medium);const adj=new Map(devs.map(d=>[d,[]]));
+  const cable=l=>!l.guest&&!['vpn','logical','console','wifi','power'].includes(l.medium);
+  /* power links say who a UPS or PDU feeds instead of adding a line per device */
+  for(const u of devs)if(u.role==='power'){const fed=m.links.filter(l=>l.medium==='power'&&(l.from===u||l.to===u)).map(l=>(l.from===u?l.to:l.from).name);if(fed.length)u.notes=[u.notes,'powers '+fed.join(', ')].filter(Boolean).join(' · ');}const adj=new Map(devs.map(d=>[d,[]]));
   for(const l of m.links){if(!cable(l)||!adj.has(l.from)||!adj.has(l.to))continue;adj.get(l.from).push(l);adj.get(l.to).push(l);}
   const other=(l,d)=>l.from===d?l.to:l.from;const portOn=(l,d)=>l.from===d?{pid:l.fromPid,name:l.fromPort}:{pid:l.toPid,name:l.toPort};
   /* the main network is the heaviest group of linked devices (guests count): a document can hold other diagrams too */
@@ -286,7 +293,7 @@ function vrBuild(opt){const th=opt.theme==='app'?vrAppTheme():VR_THEMES[opt.them
       const y1=prev.box.y+prev.box.h,y2=y;const left=cs.filter(c=>c.x2<c.x1-1),right=cs.filter(c=>c.x2>c.x1+1);const lane=new Map();const st=Math.min(10,(y2-y1-20)/Math.max(1,cs.length));
       left.forEach((c,i)=>lane.set(c,i));right.slice().reverse().forEach((c,i)=>lane.set(c,i));
       cs.forEach(c=>{const k=lane.get(c)??0;const n=Math.max(left.length,right.length,1);const midY=(y1+y2)/2+(k-(n-1)/2)*st;const pts=Math.abs(c.x1-c.x2)<2?[[c.x1,y1],[c.x2,y2]]:[[c.x1,y1],[c.x1,midY],[c.x2,midY],[c.x2,y2]];C.push(cab(pts,c.l,th,vcol(c.l.vlans[0])));});
-      const dupSpeed=t=>!!(m.meta.down||m.meta.up)&&/[↓↑]/.test(t||'');const labs=[...new Set(cs.map(c=>[dupSpeed(c.l.label)?'':c.l.label,c.l.speed].filter(Boolean).join(' · ')).filter(Boolean))];
+      const dupSpeed=t=>!!(m.meta.down||m.meta.up)&&/[↓↑]/.test(t||'');const labs=[...new Set(cs.map(c=>[dupSpeed(c.l.label)?'':c.l.label,c.l.bond?`LACP · ${c.l.bond} × ${c.l.speed||'cable'}`:c.l.speed].filter(Boolean).join(' · ')).filter(Boolean))];
       if(labs.length){const c0=cs[cs.length-1];C.push(vrT(Math.max(c0.x1,c0.x2)+12,y2-10,labs.join('  '),{size:11,mono:true,color:cs.some(c=>c.l.medium==='wan')?th.wan:th.muted}));}
       if(!ls2.length)C.push(`<path d="M${ccx} ${prev.box.y+prev.box.h}V${y}" stroke="${th.faint}" stroke-width="2"/>`);}
     prev={r,box,X};chainBoxes.push(box);cy=y+h;}
@@ -337,10 +344,15 @@ function vrBuild(opt){const th=opt.theme==='app'?vrAppTheme():VR_THEMES[opt.them
     const gv=g=>g.groupVlan||g.vlan||'';const cnt=new Map();for(const g of hst.guests)if(g.group){const v=gv(g);cnt.set(v,(cnt.get(v)||0)+1);}
     const order=[...cnt.entries()].filter(([v])=>v).sort((a,b)=>b[1]-a[1]);const frameV=order.filter(([v,c],i)=>i===0||c>=4).map(([v])=>v);if(!frameV.length&&cnt.has(''))frameV.push('');
     const inFrame=g=>g.group&&(frameV.includes(gv(g))||(!gv(g)&&frameV.length>0));const loose=hst.guests.filter(g=>!inFrame(g)).sort((a,b)=>(b.pools.length-a.pools.length)||((a.gkind==='VM'?0:1)-(b.gkind==='VM'?0:1)));
+    /* pools on the host itself (a NAS, a disk shelf) are drawn as a card of their own; single disks become one row of drives */
+    if(hst.pools.length)loose.unshift({name:'Storage',role:'nas',icon:null,ip:'',host:'',vlan:'',gid:'',notes:hst.services.map(s=>[s.name,s.note].filter(Boolean).join(': ')).join(' · '),apps:[],pools:hst.pools.map(p=>Object.assign({},p,p.disks&&p.disks.length&&!(p.groups||[]).length?{groups:[{kind:'hdd',count:String(p.disks.length),label:`${p.disks.length} disks`,sub:p.disks.map(q=>q.name).join(', ')}]}:{}))});
     const hwW=hst.hardware.length?300:0;const vmW=loose.length?460:0;const gx0=x+24+(hwW?hwW+28:0)+(vmW?vmW+28:0);const gwMax=x+w0-24-gx0;
     const ncolMax=Math.max(1,Math.floor((gwMax-16)/(chipW+16)));
     const frames=frameV.map(v=>{const named=new Map();for(const g of hst.guests)if(inFrame(g)&&(gv(g)===v||(!gv(g)&&v===frameV[0]))){if(!named.has(g.group))named.set(g.group,[]);named.get(g.group).push(g);}
-      const groups=[...named.entries()].sort((a,b)=>b[1].length-a[1].length);const ncol=Math.min(ncolMax,groups.length);const colsY=new Array(ncol).fill(0);const placedG=[];
+      const groups=[...named.entries()].sort((a,b)=>b[1].length-a[1].length);
+      /* spare columns: split the tallest group in two (the second part has no heading) instead of one long column beside empty space */
+      const tall=l=>l.reduce((a,g)=>a+chipH(g)+10,0);for(let k=groups.length;k<ncolMax;k++){const t=groups.filter(q=>q[1].length>1).sort((a,b)=>tall(b[1])-tall(a[1]))[0];if(!t||tall(t[1])<330)break;const half=tall(t[1])/2;let at=0,s=0;while(at<t[1].length-1&&s+chipH(t[1][at])/2<half)s+=chipH(t[1][at++])+10;groups.splice(groups.indexOf(t)+1,0,['',t[1].splice(Math.max(1,at))]);}
+      const ncol=Math.min(ncolMax,groups.length);const colsY=new Array(ncol).fill(0);const placedG=[];
       for(const[name,list]of groups){const hgt=26+list.reduce((a,g)=>a+chipH(g)+10,0);const ci=colsY.indexOf(Math.min(...colsY));placedG.push({name,list,ci,y:colsY[ci]});colsY[ci]+=hgt+16;}
       const fw=Math.min(gwMax,ncol*(chipW+16)+16);const fh=Math.max(...colsY,0)+16;return{v,placedG,fw,fh};}).filter(f=>f.placedG.length);
     /* the block is as wide as what is in it, except that a cable from the switch must be able to land on it */
@@ -439,39 +451,44 @@ function openVisualReport(){const o=vrSettings();const meta=hlMeta();
       <div class="fld"><span>Title</span><input type="text" id="vrTitle" value="${esc(meta.title||doc.title||'My Homelab')}"></div>
       <div class="row2"><div class="fld"><span>Author</span><input type="text" id="vrAuthor" value="${esc(meta.author||'')}" placeholder="u/yourname"></div><div class="fld"><span>Date</span><input type="text" id="vrDate" value="${esc(meta.date||'')}" placeholder="${esc(new Date().toLocaleDateString(undefined,{month:'long',year:'numeric'}))}"></div></div>
       <button class="btn sm" id="vrMore">More details (domain, internet, port forwards)…</button>
-      <h4>Look</h4><div class="seg" role="group" aria-label="Theme">${[['dark','Dark'],['light','Light'],['app','This theme']].map(([k,l])=>`<button data-vrth="${k}" aria-pressed="${o.theme===k}">${l}</button>`).join('')}</div>
+      <h4>Style</h4><div class="vrstyles" role="group" aria-label="Style">${VR_STYLES.map(([k,l,t])=>`<button data-vrst="${k}" aria-pressed="${o.style===k}"><b>${l}</b><span>${t}</span></button>`).join('')}</div>
+      <label class="fld"><span>Colours</span><select id="vrTheme">${[['midnight','Midnight'],['dark','Dark'],['blueprint','Blueprint'],['light','Light (print)'],['app','Current editor theme']].map(([k,l])=>`<option value="${k}"${o.theme===k?' selected':''}>${l}</option>`).join('')}</select></label>
       <h4>Include</h4><div class="seg" role="group" aria-label="Pages">${[['all','All pages'],['page','This page']].map(([k,l])=>`<button data-vrsc="${k}" aria-pressed="${o.scope===k}">${l}</button>`).join('')}</div>
-      ${VR_SECTIONS.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrs="${k}"${o.sections[k]?' checked':''}> ${l}</label>`).join('')}
-      <details class="vrpics"><summary>Pages to show as pictures (${picSel.size})</summary>${pages.map(([id,n])=>`<label class="chk"><input type="checkbox" data-vrp="${id}"${picSel.has(id)?' checked':''}> ${esc(n)}</label>`).join('')}</details>
+      ${VR_SECTIONS.map(([k,l])=>`<label class="chk" data-vrsec="${k}"><input type="checkbox" data-vrs="${k}"${o.sections[k]?' checked':''}> ${l}</label>`).join('')}
+      <label class="chk" data-vrsec="flows"><input type="checkbox" id="vrFlows"${o.flows!==false?' checked':''}> Links and flows</label>
+      <details class="vrpics" data-vrsec="pictures"><summary>Pages to show as pictures (${picSel.size})</summary>${pages.map(([id,n])=>`<label class="chk"><input type="checkbox" data-vrp="${id}"${picSel.has(id)?' checked':''}> ${esc(n)}</label>`).join('')}</details>
       <h4>Hide before sharing</h4>${VR_REDACT.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrr="${k}"${o.redact[k]?' checked':''}> ${l}</label>`).join('')}
     </div><div class="vrright"><div class="vrbar"><span class="muted" id="vrInfo"></span><span style="flex:1"></span><div class="seg" role="group" aria-label="Zoom"><button data-vrz="fit" aria-pressed="true">Fit</button><button data-vrz="1" aria-pressed="false">100%</button></div></div><div class="vrprev" id="vrPrev" role="img" aria-label="Visual report preview"></div></div></div>`,
     `<label class="vrscale">PNG size <select id="vrScale" aria-label="PNG size">${[['1','1×'],['1.5','1.5×'],['2','2×']].map(([v,l])=>`<option value="${v}"${String(o.scale)===v?' selected':''}>${l}</option>`).join('')}</select></label><span style="flex:1"></span>
      <button class="btn" id="vrSvg">SVG</button><button class="btn" id="vrPng">PNG</button><button class="btn primary" id="vrPdf">PDF</button><button class="btn" data-x>Close</button>`,'xl');
   let zoom='fit';const prev=d.querySelector('#vrPrev');
-  const opts=()=>({theme:o.theme,scope:o.scope,sections:o.sections,redact:o.redact});
+  const opts=()=>({style:o.style,theme:o.theme,flows:o.flows,scope:o.scope,sections:o.sections,redact:o.redact});
   const draw=()=>{const t0=performance.now();let r;try{r=vrBuild(opts());}catch(e){console.error(e);prev.innerHTML=`<p class="hly-err" role="alert">The poster could not be drawn: ${esc(e.message)}</p>`;return;}vrLast=r;
     if(r.empty){prev.innerHTML=`<p class="muted" style="padding:24px">Nothing to put on a poster yet. Add devices to a page, or use File → Import homelab YAML.</p>`;d.querySelector('#vrInfo').textContent='';return;}
     prev.innerHTML=r.svg;const sv=prev.querySelector('svg');sv.setAttribute('aria-hidden','true');if(zoom==='fit'){sv.style.width='100%';sv.style.height='auto';}else{sv.style.width=r.w+'px';sv.style.height=r.h+'px';}
     d.querySelector('#vrInfo').textContent=`${r.w} × ${r.h} · ${r.model.devices.length} devices · ${Math.round(performance.now()-t0)} ms`;};
+  // Options that do nothing in the chosen style are hidden.
+  const fitStyle=()=>{const have=new Set(VR_STYLE_SECTIONS[o.style]);if(o.style==='board')have.add('flows');d.querySelectorAll('[data-vrsec]').forEach(x=>x.hidden=!have.has(x.dataset.vrsec));};fitStyle();
   let tm=0;const later=()=>{clearTimeout(tm);tm=setTimeout(draw,120);};
   const saveMeta=()=>{hlSetMeta({title:d.querySelector('#vrTitle').value.trim(),author:d.querySelector('#vrAuthor').value.trim(),date:d.querySelector('#vrDate').value.trim()});commit();later();};
   d.querySelectorAll('#vrTitle,#vrAuthor,#vrDate').forEach(i=>i.addEventListener('change',saveMeta));
   d.querySelector('#vrMore').onclick=()=>{vrSave(o);openHomelabDetails();const dd=document.querySelector('.scrim:last-child .dlg');const back=document.createElement('button');back.className='btn';back.textContent='Back to the visual report';back.onclick=()=>{closeDialog();openVisualReport();};dd&&dd.querySelector('footer')?.prepend(back);};
-  d.addEventListener('click',e=>{let b=e.target.closest('[data-vrth]');if(b){o.theme=b.dataset.vrth;d.querySelectorAll('[data-vrth]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));vrSave(o);later();return;}
+  d.addEventListener('click',e=>{let b=e.target.closest('[data-vrst]');if(b){o.style=b.dataset.vrst;d.querySelectorAll('[data-vrst]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));fitStyle();vrSave(o);later();return;}
     b=e.target.closest('[data-vrsc]');if(b){o.scope=b.dataset.vrsc;d.querySelectorAll('[data-vrsc]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));vrSave(o);later();return;}
     b=e.target.closest('[data-vrz]');if(b){zoom=b.dataset.vrz;d.querySelectorAll('[data-vrz]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw();return;}});
   d.addEventListener('change',e=>{const t=e.target;if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){o.redact[t.dataset.vrr]=t.checked;}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
-      picSel.clear();vrPicturePages().forEach(q=>picSel.add(q.id));d.querySelector('.vrpics summary').textContent=`Pages to show as pictures (${picSel.size})`;later();return;}else if(t.id==='vrScale'){o.scale=t.value;}else return;vrSave(o);later();});
-  const fname=ext=>((hlMeta().title||doc.title||'homelab').replace(/[^\w\-]+/g,'-').replace(/^-|-$/g,'')||'homelab').toLowerCase()+'-visual-report.'+ext;
+      picSel.clear();vrPicturePages().forEach(q=>picSel.add(q.id));d.querySelector('.vrpics summary').textContent=`Pages to show as pictures (${picSel.size})`;later();return;}else if(t.id==='vrScale'){o.scale=t.value;}else if(t.id==='vrTheme'){o.theme=t.value;}else if(t.id==='vrFlows'){o.flows=t.checked;}else return;vrSave(o);later();});
+  const fname=ext=>((hlMeta().title||doc.title||'homelab').replace(/[^\w\-]+/g,'-').replace(/^-|-$/g,'')||'homelab').toLowerCase()+'-'+{board:'architecture',poster:'poster',catalogue:'services',ipplan:'ip-plan'}[o.style]+'.'+ext;
   d.querySelector('#vrSvg').onclick=()=>{if(!vrLast||vrLast.empty)return;offer(fname('svg'),new Blob([vrStandalone(vrLast.svg)],{type:'image/svg+xml'}));};
   d.querySelector('#vrPng').onclick=async()=>{if(!vrLast||vrLast.empty)return;try{const c=await vrPNG(vrLast.svg,vrLast.w,vrLast.h,+o.scale);c.toBlob(b=>b&&offer(fname('png'),b),'image/png');}catch(e){toast(e.message);}};
   d.querySelector('#vrPdf').onclick=async()=>{if(!vrLast||vrLast.empty)return;try{const c=await vrPNG(vrLast.svg,vrLast.w,vrLast.h,Math.min(2,+o.scale));const jb=await new Promise(r=>c.toBlob(r,'image/jpeg',.92));const buf=new Uint8Array(await jb.arrayBuffer());
       offer(fname('pdf'),vrPDF(buf,c.width,c.height,hlMeta().title||doc.title||'Homelab'));}catch(e){toast(e.message);}};
   vrFontsReady().then(draw);return d;}
-(function(){const i=MENUS.findIndex(m=>m[0]==='Reports');if(i<0)return;const f=MENUS[i][1];MENUS[i][1]=()=>{const a=f();a.unshift({l:'Visual report (poster)…',a:openVisualReport});return a;};})();
-try{KCMDS.push({id:'visualReport',g:'Reports',l:'Visual report (poster)',d:[],a:()=>openVisualReport()});KCMD.visualReport=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}
+(function(){const i=MENUS.findIndex(m=>m[0]==='Reports');if(i<0)return;const f=MENUS[i][1];MENUS[i][1]=()=>{const a=f();a.unshift({l:'Visual report (board, poster, services, IP plan)…',a:openVisualReport});return a;};})();
+try{KCMDS.push({id:'visualReport',g:'Reports',l:'Visual report',d:[],a:()=>openVisualReport()});KCMD.visualReport=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}
 const vrCSS=document.createElement('style');vrCSS.textContent=`.dlg.xl{width:min(1500px,calc(100vw - 32px));max-width:none}.vrwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;min-height:0;height:min(76vh,860px)}
 .vrleft{overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:6px}.vrleft>*{flex-shrink:0}.vrleft h4{margin:10px 0 2px;font-size:12.5px}.vrleft .fld input{width:100%}.vrleft .btn.sm{height:28px;font-size:12px;align-self:flex-start}
+.vrstyles{display:grid;grid-template-columns:1fr 1fr;gap:6px}.vrstyles button{text-align:left;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:2px}.vrstyles button b{font-size:12.5px;font-weight:600}.vrstyles button span{font-size:11px;line-height:1.3;color:var(--ink-2)}.vrstyles button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .vrright{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}.vrbar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel-2)}
 .vrprev{flex:1;overflow:auto;background:repeating-conic-gradient(var(--panel-2) 0 25%,var(--panel) 0 50%) 0 0/20px 20px}.vrprev svg{display:block}.vrpics{border:1px solid var(--line);border-radius:8px;padding:4px 8px}.vrpics summary{cursor:pointer;font-size:12.5px}
 .vrscale{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap}@media (max-width:900px){.vrwrap{display:flex;flex-direction:column;gap:14px;height:auto;min-height:auto}.vrleft{overflow:visible;padding-right:0;flex:none}.vrright{order:-1;height:52vh;flex:none}}`;document.head.appendChild(vrCSS);
