@@ -35,8 +35,13 @@ core-sw,switch,core-sw,10.0.10.2,10,Core,10.0.10.0/24,high,NetOps,pve01; nas01
 - Separators: comma, semicolon (Excel in many European locales), tab (cells pasted from a sheet) or pipe.
 - Only a name or hostname column is needed. Other columns are matched by name with common synonyms:
   `Mgmt IP`, `Operating system`, `Team`, `Site`, `Uplink`, `Remarks` and so on.
+- When several columns could be the type (NetBox writes `Role` and `Type`), the one whose values are understood
+  best is used, and the other becomes the model.
 - **Connects to** takes names, hostnames or IPs separated by `;`, each with an optional label in brackets.
-  Names that are not in the file are listed after the import.
+  A zone name works too. Put a name that itself contains `;`, `,`, `|` or brackets in double quotes. Names that
+  are not in the file are listed after the import.
+- **Zone** can be a path from the outside in: `Site A 10.1.0.0/16 > Guest`. Zones with the same name and different
+  subnets stay separate.
 - A **Page** column splits the file into pages.
 - **Export → Asset inventory** writes the same columns, so you can edit in a spreadsheet and import again.
   Cells that a spreadsheet would run as a formula are neutralised with a leading apostrophe, which the
@@ -65,6 +70,8 @@ Supported: chains (`a --> b --> c`), `&` lists, all link styles with either labe
 comments and the direction. A CIDR in a subgraph title becomes the zone's subnet and an address on the last
 line of a label becomes the shape's IP. When at least half of the plain boxes name a device, they become
 icons; an ordinary flowchart keeps its boxes. Other Mermaid diagram types are refused with a message.
+In a Markdown file every flowchart becomes a page of its own and the text around it is ignored. Links from a
+shape to itself are left out, with a note.
 
 Longer example: [`examples/hybrid-platform.mmd`](../examples/hybrid-platform.mmd).
 
@@ -86,8 +93,8 @@ redundant pairs usually are drawn. Example: [`examples/topology.txt`](../example
 
 ## draw.io
 
-Plain and compressed files, every page and layer. Containers (including any shape with shapes inside it)
-become zones; Cisco, AWS, Azure, GCP and other network stencils become the closest icon; shape properties
+Plain and compressed files, every page and layer (hidden and locked ones stay so). Containers, and rectangles that
+lie behind other shapes, become zones, so connectors stay visible on top of them; Cisco, AWS, Azure, GCP and other network stencils become the closest icon; shape properties
 named `ip`, `host`, `vlan` and so on become data fields. Pictures are kept only when they are embedded in
 the file: a linked picture becomes a placeholder, because VisionChart never fetches anything.
 

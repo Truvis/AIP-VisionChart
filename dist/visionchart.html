@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yHaR+45B6RT5Poj2VYM3g4M82QCZqqgGZHck0g0zVaw='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-J9ZD3abHlqytRnNp/JBxgNDnPb1VHm2qoWX+E51m0xE='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -4098,7 +4098,8 @@ const LEVELS={
 
 // One level of the layout: split into connected components, lay each out in layers, put unconnected
 // items in a grid, then pack the blocks into rows of roughly screen-shaped width.
-function layoutLevel(items,links,dir,rankGap){
+// column: up to this many unconnected items go in one column when the diagram runs sideways.
+function layoutLevel(items,links,dir,rankGap,column=4){
   if(!items.length)return{pos:new Map(),w:0,h:0};
   const parent=new Map(items.map(o=>[o.id,o.id]));const root=id=>{while(parent.get(id)!==id){parent.set(id,parent.get(parent.get(id)));id=parent.get(id);}return id;};
   for(const[a,b]of links)if(parent.has(a)&&parent.has(b))parent.set(root(a),root(b));
@@ -4109,7 +4110,7 @@ function layoutLevel(items,links,dir,rankGap){
   const side=dir==='LR'||dir==='RL',bySize=[...single].sort((a,b)=>a.w*a.h-b.w*b.h),groups=[];
   for(const o of bySize){const g=groups[groups.length-1];if(g&&o.w*o.h<=3*g[0].w*g[0].h)g.push(o);else groups.push([o]);}
   const order=new Map(items.map((o,i)=>[o.id,i]));
-  for(const g of groups){g.sort((a,b)=>order.get(a.id)-order.get(b.id));blocks.push(gridBlock(g,side&&groups.length===1&&g.length<=4&&links.length+blocks.length===0));}
+  for(const g of groups){g.sort((a,b)=>order.get(a.id)-order.get(b.id));blocks.push(gridBlock(g,side&&groups.length===1&&g.length<=column&&links.length+blocks.length===0));}
   blocks.sort((a,b)=>b.w*b.h-a.w*a.h);
   if(blocks.length===1)return blocks[0];
   const area=blocks.reduce((a,b)=>a+(b.w+LAY.block)*(b.h+LAY.block),0),maxW=Math.max(Math.max(...blocks.map(b=>b.w)),Math.sqrt(area*1.7));
@@ -4142,12 +4143,14 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40,level=layout
     if(e.label)labelW=Math.max(labelW,Math.min(110,measure(String(e.label).split('\n')[0],11,true)));}
   const rankGap=LAY.rank+(dir==='LR'||dir==='RL'?Math.max(0,labelW-30):0);
   const box=new Map(nodes.map(n=>{const b=labelBox(n);return[n.id,{id:n.id,w:b.w,h:b.h,dx:n.x-b.x,dy:n.y-b.y}];}));
-  const placed=new Map();
+  const placed=new Map();let column=4;
   const solve=zid=>{for(const o of kids.get(zid))if(zoneIds.has(o.id)&&kids.get(o.id).length)solve(o.id);
-    const items=kids.get(zid).map(o=>box.get(o.id)||{id:o.id,w:o.w,h:o.h,dx:0,dy:0});const r=items.length?level(items,linksAt.get(zid),dir,rankGap):layoutLevel(items);placed.set(zid,r);
+    const items=kids.get(zid).map(o=>box.get(o.id)||{id:o.id,w:o.w,h:o.h,dx:0,dy:0});const r=items.length?level(items,linksAt.get(zid),dir,rankGap,column):layoutLevel(items);placed.set(zid,r);
     if(zid){const z=byId.get(zid);const title=measure(z.label||'',z.style.fs||13,true)+(z.style.tag?z.style.tag.length*6.6+40:0)+40;
       const w=Math.max(r.w+LAY.padX*2,title,120);box.set(zid,{id:zid,w,h:r.h+LAY.padTop+LAY.padBottom,dx:0,dy:0,inset:(w-r.w)/2});}};
   solve(null);
+  // Several zones of a few items each would make one very tall strip: use small grids inside them instead.
+  if((dir==='LR'||dir==='RL')&&placed.get(null).h>placed.get(null).w*1.2){column=1;solve(null);}
   const put=(zid,ox,oy)=>{const r=placed.get(zid);if(!r)return;for(const o of kids.get(zid)){const q=r.pos.get(o.id),b=box.get(o.id)||{dx:0,dy:0};o.x=Math.round(ox+q.x+b.dx);o.y=Math.round(oy+q.y+b.dy);
       if(zoneIds.has(o.id)&&placed.has(o.id)){o.w=Math.round(b.w);o.h=Math.round(b.h);put(o.id,o.x+b.inset,o.y+LAY.padTop);}}};
   put(null,x0,y0);
