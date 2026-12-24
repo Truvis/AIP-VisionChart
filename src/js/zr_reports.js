@@ -150,8 +150,8 @@ function rptRTF(R){const[pw,ph]=PAPER[RPT.paper]||PAPER.letter;const land=RPT.or
   for(const s of R.sections){o+=`{\\pard\\keepn\\sb240\\sa120\\b\\fs28\\cf2 ${rtfText(s.title)}\\par}\n`;
     if(s.images){for(const im of s.images){if(!im.png)continue;const tw=Math.min(usable,im.w*15),th=Math.round(tw*im.h/im.w);o+=`{\\pard\\qc{\\pict\\pngblip\\picw${im.w}\\pich${im.h}\\picwgoal${Math.round(tw)}\\pichgoal${th}\n${hex(im.png)}}\\par}{\\pard\\qc\\sa200\\fs16\\cf4 ${rtfText(im.caption)}\\par}\n`;}continue;}
     if(!s.rows.length){o+=`{\\pard\\i\\cf4 Nothing to list.\\par}\n`;continue;}
-    const n=s.cols.length;const widths=colWidths(s,usable/20).map(w=>Math.round(w*20));let acc=0;const cx=widths.map(w=>acc+=w);
-    const row=(cells,head)=>`\\trowd\\trgaph80\\trleft0${head?'\\trhdr':''}\\trkeep`+cx.map(x=>`${head?'\\clcbpat3':''}\\clbrdrt\\brdrs\\brdrw5\\clbrdrl\\brdrs\\brdrw5\\clbrdrb\\brdrs\\brdrw5\\clbrdrr\\brdrs\\brdrw5\\cellx${x}`).join('')+'\n'+cells.map(v=>`\\pard\\intbl\\plain\\fs17${head?'\\b':''} ${rtfText(v)}\\cell`).join('')+'\\row\n';
+    const n=s.cols.length;const fit=colWidths(s,usable/20),widths=fit.w.map(w=>Math.round(w*20)),fs=Math.round(fit.fs*2);let acc=0;const cx=widths.map(w=>acc+=w);
+    const row=(cells,head)=>`\\trowd\\trgaph80\\trleft0${head?'\\trhdr':''}\\trkeep`+cx.map(x=>`${head?'\\clcbpat3':''}\\clbrdrt\\brdrs\\brdrw5\\clbrdrl\\brdrs\\brdrw5\\clbrdrb\\brdrs\\brdrw5\\clbrdrr\\brdrs\\brdrw5\\cellx${x}`).join('')+'\n'+cells.map(v=>`\\pard\\intbl\\plain\\fs${fs}${head?'\\b':''} ${rtfText(v)}\\cell`).join('')+'\\row\n';
     if(!s.kv)o+=row(s.cols,true);for(const r of s.rows)o+=row(r,false);o+='\\pard\\par\n';}
   return o+'}';}
 
@@ -160,23 +160,40 @@ function rptRTF(R){const[pw,ph]=PAPER[RPT.paper]||PAPER.letter;const land=RPT.or
 // without embedding it. tw() measures text with them.
 const HELV=(()=>{const w={};const set=(chars,v)=>{for(const c of chars)w[c]=v;};set(' !,./:;I[\\]fijlt',278);set('"',355);set('#$0123456789?L_abdeghnopqu',556);set('%',889);set('&ABEKPSVXY',667);set("'",191);set('()-`r',333);set('*',389);set('+<=>~',584);set('@',1015);
   set('CDHNRUw',722);set('FTZ',611);set('GOQ',778);set('J',500);set('M',833);set('W',944);set('^',469);set('ckvxyzs',500);set('m',833);set('{}',334);set('|',260);w.f=278;w.t=278;w.r=333;w.i=222;w.j=222;w.l=222;return w;})();
-function tw(s,size,bold){let t=0;for(const ch of String(s))t+=(HELV[ch]||556)*(bold?1.06:1);return t*size/1000;}
-// Column widths shared by PDF, RTF and Word: proportional to the widest content (headers and the
-// first 300 rows, each cell capped), with a minimum share per column when space is short.
-function colWidths(s,total){const n=s.cols.length;if(s.kv)return[total*.34,total*.66];const need=s.cols.map((c,i)=>{let m=tw(c,8.5,true);for(const r of s.rows.slice(0,300))m=Math.max(m,Math.min(tw(r[i],8.5),220));return m+10;});
-  const sum=need.reduce((a,b)=>a+b,0);if(sum<=total)return need.map(w=>w*total/sum);const min=total/n*.45;let w=need.map(x=>Math.max(min,x*total/sum));const k=total/w.reduce((a,b)=>a+b,0);return w.map(x=>x*k);}
+function tw(s,size,bold){s=String(s);if(!pdfHas(s)){mctx.font=`${bold?700:400} ${size}px Helvetica,Arial,sans-serif`;mfont='';return mctx.measureText(s).width;}let t=0;for(const ch of s)t+=(HELV[ch]||556)*(bold?1.06:1);return t*size/1000;}
+// Column widths and font size shared by PDF, RTF and Word. A column is at least as wide as its longest word, so
+// addresses stay on one line; when many columns do not leave room for that, the text gets smaller (down to 6 pt).
+// The space that is left goes to the columns with longer texts (first 300 rows, each cell capped).
+function colWidths(s,total){if(s.kv)return{w:[total*.34,total*.66],fs:8.5};const n=s.cols.length,pad=10,word=(v,b)=>Math.max(0,...String(v).slice(0,400).split(/\s+/).map(x=>tw(x.slice(0,60),8.5,b)));
+  const rows=s.rows.slice(0,300),min=s.cols.map((c,i)=>rows.reduce((m,r)=>Math.max(m,Math.min(word(r[i]),100)),word(c,true)+1)),need=s.cols.map((c,i)=>rows.reduce((m,r)=>Math.max(m,Math.min(tw(String(r[i]).slice(0,200),8.5),220)),Math.max(min[i],tw(c,8.5,true))));
+  const sum=a=>a.reduce((x,y)=>x+y,0),room=total-pad*n;if(sum(need)<=room)return{w:need.map(x=>x*room/sum(need)+pad),fs:8.5};
+  if(sum(min)>room){const k=room/sum(min);return{w:min.map(x=>x*k+pad),fs:Math.max(6,Math.floor(85*k)/10)};}
+  const k=(room-sum(min))/(sum(need)-sum(min));return{w:min.map((x,i)=>x+(need[i]-x)*k+pad),fs:8.5};}
 
-/* ---------- PDF (Helvetica, WinAnsi; tables with repeated headers; pictures as JPEG) ---------- */
+/* ---------- PDF (Helvetica, WinAnsi; other scripts as pictures of text; tables with repeated headers) ---------- */
 // Unicode -> Windows-1252 codes for the characters WinAnsiEncoding has above 127.
 const WIN={'€':128,'‚':130,'ƒ':131,'„':132,'…':133,'†':134,'‡':135,'ˆ':136,'‰':137,'Š':138,'‹':139,'Œ':140,'Ž':142,'‘':145,'’':146,'“':147,'”':148,'•':149,'–':150,'—':151,'˜':152,'™':153,'š':154,'›':155,'œ':156,'ž':158,'Ÿ':159};
 // ASCII stand-ins for symbols the standard PDF fonts lack (arrows, check marks…).
 const PDF_SUB={'→':'->','←':'<-','↔':'<->','↑':'^','●':'x','✓':'v','≥':'>=','≤':'<=','×':'x'};
 // Encode text for a PDF string: substitutions, WinAnsi codes, escaped ( ) \, octal escapes above
-// 126, and ? for anything else outside the encoding.
+// 126, and ? for anything else outside the encoding (such text is drawn by glyphs() instead).
 function pdfStr(s){let o='';for(let ch of String(s)){if(PDF_SUB[ch]){o+=PDF_SUB[ch];continue;}let c=ch.codePointAt(0);if(WIN[ch])c=WIN[ch];else if(c>255){o+='?';continue;}
     if(ch==='('||ch===')'||ch==='\\')o+='\\'+ch;else if(c<32)o+=' ';else if(c>126)o+='\\'+c.toString(8).padStart(3,'0');else o+=ch;}return o;}
+// Can the standard fonts show all of this text? Polish, Greek, Cyrillic, Chinese, Arabic, emoji… they cannot.
+function pdfHas(s){for(const ch of s)if(ch>'\xff'&&!PDF_SUB[ch]&&!WIN[ch])return false;return true;}
+// Text outside those fonts: UTF-16 in hexadecimal, for the title and for searching and copying.
+const pdfUni=s=>{let o='FEFF';for(let i=0;i<s.length;i++)o+=s.charCodeAt(i).toString(16).padStart(4,'0');return`<${o}>`;};
 // Word-wrap text to a width with the Helvetica metrics, splitting words longer than a line.
-function rptWrap(s,width,size,bold){const out=[];for(const para of String(s).split('\n')){let line='';for(const word of para.split(/(\s+)/)){if(!word)continue;const t=line+word;if(tw(t,size,bold)<=width||!line.trim()){if(tw(t,size,bold)>width&&!line.trim()){let chunk='';for(const ch of word){if(tw(chunk+ch,size,bold)>width&&chunk){out.push(chunk);chunk='';}chunk+=ch;}line=chunk;}else line=t;}else{out.push(line.trimEnd());line=word.trimStart();}}out.push(line.trimEnd());}return out.length?out:[''];}
+const rptWrap=(s,width,size,bold)=>wrapWith(s,width,size,x=>tw(x,size,bold));
+// One line of text as a picture, drawn with the fonts of this computer at 288 dpi: colour and transparency.
+// Plain text has one colour, so a single pixel is enough for it; emoji bring their own.
+let glyphCtx=null;
+function glyphs(s,size,bold,col){const K=4,x=glyphCtx||(glyphCtx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})),c=x.canvas,font=`${bold?700:400} ${size*K}px Helvetica,Arial,sans-serif`;x.font=font;
+  const w=c.width=Math.min(8000,Math.ceil(x.measureText(s).width)+2*K),h=c.height=Math.ceil(size*K*1.7),rgb=col.split(' ').map(v=>Math.round(v*255));x.font=font;x.fillStyle=`rgb(${rgb})`;x.fillText(s,K,size*K*1.2);
+  const d=x.getImageData(0,0,w,h).data,alpha=new Uint8Array(w*h);let own=false;for(let i=0;i<alpha.length;i++){alpha[i]=d[i*4+3];if(alpha[i]===255&&Math.abs(d[i*4]-rgb[0])+Math.abs(d[i*4+1]-rgb[1])+Math.abs(d[i*4+2]-rgb[2])>12)own=true;}
+  let px=new Uint8Array(rgb);if(own){px=new Uint8Array(w*h*3);for(let i=0;i<alpha.length;i++)px.set(d.subarray(i*4,i*4+3),i*3);}
+  return{w,h,own,px,alpha,pw:w/K,ph:h/K,dx:1,dy:h/K-size*1.2};}
+const deflate=async u=>{if(u.length<64)return{bytes:u,dict:''};try{return{bytes:new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()),dict:'/Filter /FlateDecode '};}catch(e){return{bytes:u,dict:''};}};
 // Pictures go into the PDF as JPEG (DCTDecode needs no extra decoder): the PNG is flattened onto
 // white and re-encoded at quality 0.9.
 async function jpegOf(blob){const bm=await createImageBitmap(blob);const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0);
@@ -185,32 +202,41 @@ async function jpegOf(blob){const bm=await createImageBitmap(blob);const c=docum
 // pages with the header row repeated, zebra rows, pictures scaled to fit, a footer with the title
 // and page numbers, document info, and a correct cross-reference table.
 async function rptPDF(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const land=RPT.orient==='landscape';const PW=land?ph0:pw0,PH=land?pw0:ph0,M=40,UW=PW-2*M;
-  const pages=[];let cur=null,y=0;const newPage=()=>{cur={ops:[],imgs:[]};pages.push(cur);y=PH-M;};newPage();
+  const pages=[];let cur=null,y=0;const newPage=()=>{cur={ops:[],imgs:[],glyphs:new Set()};pages.push(cur);y=PH-M;};newPage();
   const C={ink:'0.09 0.125 0.17',muted:'0.37 0.42 0.49',accent:'0.14 0.34 0.77',line:'0.83 0.85 0.89',head:'0.93 0.94 0.96',zebra:'0.98 0.984 0.988'};
-  const text=(s,x,yy,size,bold,col=C.ink)=>cur.ops.push(`BT /${bold?'F2':'F1'} ${size} Tf ${col} rg ${x.toFixed(2)} ${yy.toFixed(2)} Td (${pdfStr(s)}) Tj ET`);
+  // Text in other scripts is a picture with invisible text behind it, so it can be searched and copied.
+  const gl=new Map(),glObjs=[];
+  const text=(s,x,yy,size,bold,col=C.ink,page=cur)=>{s=String(s);const at=`${x.toFixed(2)} ${yy.toFixed(2)} Td`;if(pdfHas(s)){page.ops.push(`BT /${bold?'F2':'F1'} ${size} Tf ${col} rg ${at} (${pdfStr(s)}) Tj ET`);return;}
+    const key=[size,bold,col,s].join('|');let g=gl.get(key);if(!g){const p=glyphs(s,size,bold,col);g={id:glObjs.length,pw:p.pw,ph:p.ph,dx:p.dx,dy:p.dy};gl.set(key,g);glObjs.push((async()=>({w:p.w,h:p.h,own:p.own,px:await deflate(p.px),alpha:await deflate(p.alpha)}))());}
+    page.glyphs.add(g.id);page.ops.push(`/Span << /ActualText ${pdfUni(s)} >> BDC q BT 3 Tr /F1 ${size} Tf ${at} (${'?'.repeat(Math.max(1,Math.round(g.pw/size/.556)))}) Tj ET ${g.pw.toFixed(2)} 0 0 ${g.ph.toFixed(2)} ${(x-g.dx).toFixed(2)} ${(yy-g.dy).toFixed(2)} cm /Tx${g.id} Do Q EMC`);};
+  const cut=(s,width,size)=>{const l=rptWrap(String(s).replace(/\n/g,' '),width,size);return l.length>1?l[0].slice(0,-1)+'…':l[0];};
   const rect=(x,yy,w,h,fill,stroke)=>cur.ops.push(`${fill?fill+' rg ':''}${stroke?stroke+' RG 0.5 w ':''}${x.toFixed(2)} ${yy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${fill&&stroke?'B':fill?'f':'S'}`);
   const ensure=h=>{if(y-h<M+18){newPage();return true;}return false;};
-  text(R.title,M,y-20,20,true);y-=30;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of rptWrap(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
+  for(const l of rptWrap(R.title,UW,20,true)){text(l,M,y-20,20,true);y-=24;}y-=6;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of rptWrap(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
   const imgObjs=[];
-  for(const s of R.sections){ensure(60);text(s.title,M,y-14,13,true,C.accent);cur.ops.push(`${C.accent} RG 1.2 w ${M} ${(y-19).toFixed(2)} m ${M+UW} ${(y-19).toFixed(2)} l S`);y-=28;
+  for(const s of R.sections){ensure(s.rows&&s.rows.length?110:60);text(s.title,M,y-14,13,true,C.accent);cur.ops.push(`${C.accent} RG 1.2 w ${M} ${(y-19).toFixed(2)} m ${M+UW} ${(y-19).toFixed(2)} l S`);y-=28;
     if(s.images){for(const im of s.images){if(!im.blob)continue;const j=await jpegOf(im.blob);let w=UW,h=w*j.h/j.w;const maxH=PH-2*M-60;if(h>maxH){h=maxH;w=h*j.w/j.h;}ensure(h+20);const id=imgObjs.length;imgObjs.push(j);cur.imgs.push(id);
-        cur.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(M+(UW-w)/2).toFixed(2)} ${(y-h).toFixed(2)} cm /Im${id} Do Q`);y-=h+4;text(im.caption,M,y-9,8.5,false,C.muted);y-=20;}continue;}
+        cur.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(M+(UW-w)/2).toFixed(2)} ${(y-h).toFixed(2)} cm /Im${id} Do Q`);y-=h+4;text(cut(im.caption,UW,8.5),M,y-9,8.5,false,C.muted);y-=20;}continue;}
     if(!s.rows.length){text('Nothing to list.',M,y-10,9.5,false,C.muted);y-=20;continue;}
-    const W=colWidths(s,UW);const fs=8.5,lh=10.5,pad=4;
-    const drawRow=(cells,head,zebra)=>{const lines=cells.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,head));const h=Math.max(...lines.map(l=>l.length))*lh+2*pad;
-      let x=M;cells.forEach((_,i)=>{rect(x,y-h,W[i],h,head?C.head:zebra?C.zebra:null,C.line);lines[i].forEach((l,k)=>text(l,x+pad,y-pad-fs-k*lh+1.5,fs,head||(s.kv&&i===0)));x+=W[i];});y-=h;};
-    const header=()=>{if(!s.kv)drawRow(s.cols,true,false);};header();
-    s.rows.forEach((r,ri)=>{const est=Math.max(...r.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,false).length))*lh+2*pad;if(ensure(est)){header();}drawRow(r,false,ri%2===1);});y-=14;}
+    const{w:W,fs}=colWidths(s,UW),lh=fs+2,pad=4,floor=M+18;
+    const part=(lines,from,to,head,zebra)=>{const h=(to-from)*lh+2*pad;let x=M;lines.forEach((l,i)=>{rect(x,y-h,W[i],h,head?C.head:zebra?C.zebra:null,C.line);l.slice(from,to).forEach((t,k)=>t&&text(t,x+pad,y-pad-fs-k*lh+1.5,fs,head||(s.kv&&i===0)));x+=W[i];});y-=h;};
+    const wrapRow=(cells,head)=>cells.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,head||(s.kv&&i===0)));const headLines=s.kv?null:wrapRow(s.cols,true),headH=headLines?Math.max(...headLines.map(l=>l.length))*lh+2*pad:0;
+    const header=()=>{if(headLines)part(headLines,0,Math.max(...headLines.map(l=>l.length)),true);},next=()=>{newPage();header();};header();
+    // A row stays together if it fits on a page; a taller one goes on across pages.
+    s.rows.forEach((r,ri)=>{const lines=wrapRow(r,false),n=Math.max(...lines.map(l=>l.length)),h=n*lh+2*pad;if(y-h<floor&&(PH-M-headH-h>=floor||y-4*lh<floor))next();
+      for(let k=0;k<n;){const to=Math.min(n,k+Math.max(1,Math.floor((y-floor-2*pad)/lh)));part(lines,k,to,false,ri%2===1);k=to;if(k<n)next();}});y-=14;}
+  pages.forEach((p,i)=>{text(cut(R.title,UW-80,8),M,M-14,8,false,C.muted,p);text(`Page ${i+1} of ${pages.length}`,PW-M-60,M-14,8,false,C.muted,p);});
   /* serialise */
   const objs=[];const add=s=>{objs.push(s);return objs.length;};const font1=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),font2=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const imgIds=imgObjs.map(j=>add({stream:j.bytes,dict:`<< /Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>`}));
+  const glIds=[];for(const p of glObjs){const g=await p,img=(o,w,h,cs,more)=>add({stream:o.bytes,dict:`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /${cs} /BitsPerComponent 8 ${o.dict}${more}/Length ${o.bytes.length} >>`});
+    const m=img(g.alpha,g.w,g.h,'DeviceGray','');glIds.push(img(g.px,g.own?g.w:1,g.own?g.h:1,'DeviceRGB',`/SMask ${m} 0 R `));}
   const pagesId=objs.length+1+pages.length*2;const kids=[];
-  pages.forEach((pg_,i)=>{const foot=`BT /F1 8 Tf ${C.muted} rg ${M} ${(M-14).toFixed(2)} Td (${pdfStr(R.title)}) Tj ET BT /F1 8 Tf ${C.muted} rg ${(PW-M-60).toFixed(2)} ${(M-14).toFixed(2)} Td (${pdfStr(`Page ${i+1} of ${pages.length}`)}) Tj ET`;
-    const content=enc(pg_.ops.join('\n')+'\n'+foot);const cid=add({stream:content,dict:`<< /Length ${content.length} >>`});
-    const xo=pg_.imgs.length?`/XObject << ${pg_.imgs.map(k=>`/Im${k} ${imgIds[k]} 0 R`).join(' ')} >>`:'';
+  pages.forEach(pg_=>{const content=enc(pg_.ops.join('\n'));const cid=add({stream:content,dict:`<< /Length ${content.length} >>`});
+    const xs=[...pg_.imgs.map(k=>`/Im${k} ${imgIds[k]} 0 R`),...[...pg_.glyphs].map(k=>`/Tx${k} ${glIds[k]} 0 R`)],xo=xs.length?`/XObject << ${xs.join(' ')} >>`:'';
     kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PW.toFixed(2)} ${PH.toFixed(2)}] /Resources << /Font << /F1 ${font1} 0 R /F2 ${font2} 0 R >> ${xo} >> /Contents ${cid} 0 R >>`));});
   add(`<< /Type /Pages /Kids [${kids.map(k=>k+' 0 R').join(' ')}] /Count ${kids.length} >>`);
-  const info=add(`<< /Title (${pdfStr(R.title)}) /Producer (VisionChart) /Creator (VisionChart report builder) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g,'').slice(0,14)}Z) >>`);const cat=add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+  const info=add(`<< /Title ${/^[ -~]*$/.test(R.title)?`(${pdfStr(R.title)})`:pdfUni(String(R.title))} /Producer (VisionChart) /Creator (VisionChart report builder) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g,'').slice(0,14)}Z) >>`);const cat=add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
   const chunks=[enc('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')];let off=chunks[0].length;const xref=[];
   objs.forEach((o,i)=>{xref.push(off);let b;if(typeof o==='string')b=[enc(`${i+1} 0 obj\n${o}\nendobj\n`)];else b=[enc(`${i+1} 0 obj\n${o.dict}\nstream\n`),o.stream,enc('\nendstream\nendobj\n')];b.forEach(x=>{chunks.push(x);off+=x.length;});});
   const xs=`xref\n0 ${objs.length+1}\n0000000000 65535 f \n`+xref.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${objs.length+1} /Root ${cat} 0 R /Info ${info} 0 R >>\nstartxref\n${off}\n%%EOF\n`;chunks.push(enc(xs));
@@ -229,7 +255,7 @@ async function rptDOCX(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const la
         const cx=Math.round(Math.min(usable/20,im.w*.75)*12700),cy=Math.round(cx*im.h/im.w);
         body+=`<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${k}" name="Picture ${k}" descr="${xe(im.caption)}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${k}" name="image${k}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg${k}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`+para(im.caption,'Caption');}continue;}
     if(!s.rows.length){body+=para('Nothing to list.',null,{c:'5F6B7C'});continue;}
-    const widths=colWidths(s,usable/20).map(w=>Math.round(w*20));const cell=(v,w,head,bold)=>`<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${head?'<w:shd w:val="clear" w:color="auto" w:fill="EDF0F4"/>':''}</w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>${run(v,{b:head||bold,sz:17})}</w:p></w:tc>`;
+    const fit=colWidths(s,usable/20),widths=fit.w.map(w=>Math.round(w*20)),sz=Math.round(fit.fs*2);const cell=(v,w,head,bold)=>`<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${head?'<w:shd w:val="clear" w:color="auto" w:fill="EDF0F4"/>':''}</w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>${run(v,{b:head||bold,sz})}</w:p></w:tc>`;
     body+=`<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${usable}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>${['top','left','bottom','right','insideH','insideV'].map(b=>`<w:${b} w:val="single" w:sz="4" w:space="0" w:color="D3DAE3"/>`).join('')}</w:tblBorders><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map(w=>`<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`+
       (s.kv?'':`<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>${s.cols.map((c,i)=>cell(c,widths[i],true)).join('')}</w:tr>`)+s.rows.map(r=>`<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v,i)=>cell(v,widths[i],false,s.kv&&i===0)).join('')}</w:tr>`).join('')+`</w:tbl>`+para('');}
   body+=`<w:sectPr><w:pgSz w:w="${W}" w:h="${H}"${land?' w:orient="landscape"':''}/><w:pgMar w:top="${M}" w:right="${M}" w:bottom="${M}" w:left="${M}" w:header="540" w:footer="540" w:gutter="0"/></w:sectPr>`;
@@ -253,7 +279,8 @@ async function rptDOCX(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const la
 // numbers except values with a leading zero or 15 or more digits (kept as text so nothing is lost).
 async function rptXLSX(R){const secs=R.sections.filter(s=>s.rows);const used=new Set();const sheetName=t=>{let n=t.replace(/[\[\]:*?\/\\]/g,' ').slice(0,31).trim()||'Sheet';let k=n,i=2;while(used.has(k.toLowerCase()))k=n.slice(0,28)+' '+i++;used.add(k.toLowerCase());return k;};
   const colL=i=>{let s='';i++;while(i){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26);}return s;};
-  const cellXML=(v,r,c,head)=>{const ref=colL(c)+(r+1);const num=!head&&/^-?\d+(\.\d+)?$/.test(v)&&v.length<15&&!/^0\d/.test(v);return num?`<c r="${ref}"><v>${v}</v></c>`:`<c r="${ref}" t="inlineStr"${head?' s="1"':''}><is><t xml:space="preserve">${xe(v)}</t></is></c>`;};
+  const cellXML=(v,r,c,head)=>{const ref=colL(c)+(r+1);const num=!head&&/^-?\d+(\.\d+)?$/.test(v)&&v.length<15&&String(+v)===String(v);   // "1.10" and "007" stay text
+    if(v.length>32767)v=v.slice(0,32700).replace(/[\ud800-\udbff]$/,'')+'… (cut: Excel allows 32,767 characters per cell)';return num?`<c r="${ref}"><v>${v}</v></c>`:`<c r="${ref}" t="inlineStr"${head?' s="1"':''}><is><t xml:space="preserve">${xe(v)}</t></is></c>`;};
   const sheets=secs.map(s=>{const rows=[...(s.kv?[]:[s.cols]),...s.rows];const widths=s.cols.map((c,i)=>Math.min(60,Math.max(8,...rows.slice(0,400).map(r=>String(r[i]??'').length+2))));
     const xml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0">${s.kv?'':'<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'}</sheetView></sheetViews><cols>${widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((r,ri)=>`<row r="${ri+1}">${r.map((v,ci)=>cellXML(String(v??''),ri,ci,!s.kv&&ri===0)).join('')}</row>`).join('')}</sheetData>${!s.kv&&rows.length>1?`<autoFilter ref="A1:${colL(s.cols.length-1)}${rows.length}"/>`:''}<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="${RPT.paper==='a4'?9:1}" orientation="${RPT.orient}" fitToWidth="1" fitToHeight="0"/></worksheet>`;return{name:sheetName(s.title),xml,filter:!s.kv&&rows.length>1?`$A$1:$${colL(s.cols.length-1)}$${rows.length}`:''};});
   if(!sheets.length)sheets.push({name:'Report',xml:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>No tables selected</t></is></c></row></sheetData></worksheet>`});

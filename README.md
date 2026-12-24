@@ -445,7 +445,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 79 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 80 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 24 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -564,7 +564,7 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 79 of 79 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 80 of 80 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
   open, draw, export and check without an error.
@@ -578,6 +578,9 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 
 - **Browsers.** The functional tests pass in Chromium, Firefox and WebKit. A shorter scenario passes in 42 versions
   back to Chrome 80, Firefox 78 and WebKit 14.0; see [docs/BROWSERS.md](docs/BROWSERS.md).
+- **Reports.** Word, Excel, RTF, CSV and PDF files were read back with LibreOffice, python-docx, openpyxl and
+  poppler: every cell matches, including Polish, Greek, Cyrillic, Japanese and Arabic text, emoji, `=1+1`, `00123`
+  and a row taller than a page. Microsoft Office itself was not used.
 
 Not tested: Safari on a real Mac or iPhone, and more than two people editing one diagram at the same time.
 

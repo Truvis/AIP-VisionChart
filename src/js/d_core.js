@@ -251,13 +251,14 @@ const _wrapMemo=new Map();
 try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
-function wrapText(text,maxW,fs,bold,fam){const out=[];
-  // A word may stick out a little: "dc01.example.org" is easier to read whole. Only as many characters are
-  // measured as could possibly fit, so a very long word costs no more than its number of lines.
-  const cap=Math.ceil(maxW/fs*8)+8,wide=s=>measure(s.length>cap?s.slice(0,cap):s,fs,bold,fam);
+// A word may stick out a little: "dc01.example.org" is easier to read whole.
+function wrapText(text,maxW,fs,bold,fam){return wrapWith(text,maxW,fs,s=>measure(s,fs,bold,fam),1.15);}
+// The same for any way to measure; slack is how far a single word may stick out. Only as many characters are
+// measured as could possibly fit, so a very long word costs no more than its number of lines.
+function wrapWith(text,maxW,fs,width,slack=1){const out=[],cap=Math.ceil(maxW/fs*8)+8,wide=s=>width(s.length>cap?s.slice(0,cap):s);
   for(const para of String(text??'').split('\n')){let line='';
     for(const w of para.split(/(\s+)/)){if(!w)continue;if(line.trim()&&wide((line+w).trimEnd())>maxW){out.push(line.trimEnd());line=w.trimStart();}else line+=w;
-      while(line.length>1&&wide(line)>maxW*1.15){const k=breakAt(line,x=>wide(x)<=maxW);out.push(line.slice(0,k));line=line.slice(k);}}
+      while(line.length>1&&wide(line)>maxW*slack){const k=breakAt(line,x=>wide(x)<=maxW);out.push(line.slice(0,k));line=line.slice(k);}}
     out.push(line.trimEnd());}
   return out;}
 // Where to break a word that is too wide: after the last separator that fits (host names, paths, addresses),
