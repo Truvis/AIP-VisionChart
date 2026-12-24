@@ -220,12 +220,20 @@ const _vrB0=vrBuild;vrBuild=function(opt){const f={board:vbBoard,catalogue:vbCat
 // Choices in the Export dialog. "basic" hides what identifies you or can be attacked from outside;
 // "all" also hides private addressing.
 const SHARE_LEVELS=[['none','Nothing: export as it is'],['basic','Domain, public IPs, MACs, Wi-Fi names, owners and e-mails'],['all','The above and all private IP addresses']];
-// A redacted copy of the document. Uses the visual report's redactor, so both hide the same things.
-// Ids, styles and embedded pictures are left alone (a picture can still show anything: look at it).
-function redactedDoc(level){const R={domain:true,publicip:true,mac:true,ssid:true,owner:true,allip:level==='all'};const X=vrRedactor(hlExtract({scope:'all'}),R);
-  const skip=new Set(['id','kind','type','layer','group','parent','port','route','src','link','color','attack','role','gkind','devtype','mode','medium','speed','vlan','native']);const TEXT_STYLE=new Set(['tag','values','legend']);
-  const walk=(v,k)=>{if(typeof v==='string')return k==='owner'?'':k==='url'?'':skip.has(k)?v:X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));if(v&&typeof v==='object'){const o={};for(const[kk,vv]of Object.entries(v)){if(kk==='style'&&vv&&typeof vv==='object'){o.style=Object.assign({},vv);for(const s of TEXT_STYLE)if(typeof vv[s]==='string')o.style[s]=X.f(vv[s]);}else o[kk]=walk(vv,kk);}return o;}return v;};
-  const d=walk(doc);if(d.homelab){d.homelab.domain=d.homelab.domain?'redacted.com':d.homelab.domain;}return d;}
-// Run f with the redacted copy in place of the document and put the document back afterwards. f must
-// read the diagram before its first await (all exporters do: they build text or SVG first).
-function withRedaction(level,f){if(!level||level==='none')return f();const real=doc;try{doc=redactedDoc(level);return f();}finally{doc=real;}}
+// The same list as a form field, and its last choice, for every dialog that exports.
+const shareLevel=()=>{const v=LS.get('patchbay.share');return SHARE_LEVELS.some(([k])=>k===v)?v:'none';};
+const shareField=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+// A redacted copy of the document, made with the visual report's redactor, so all exports hide the same things.
+// Every text goes through it except the few keys that are references inside the file. Owners and links are
+// emptied when owners / domains are hidden; a field called mac is masked whatever it looks like. Embedded
+// pictures are left alone (a picture can show anything: look at it).
+const REDACT_REF=new Set(['id','kind','type','layer','group','parent','port','route','src','pageId','nodeId','activeLayer']);
+function redactDoc(X){const on=new Set(X.on);
+  const walk=(v,k)=>{if(typeof v==='string')return!v||REDACT_REF.has(k)?v:(k==='owner'||k==='author')&&on.has('owner')?'':k==='url'&&on.has('domain')?'':k==='mac'&&on.has('mac')?'xx:xx:xx:xx:xx:xx':X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));
+    if(v&&typeof v==='object'){const o={};for(const[kk,vv]of Object.entries(v))o[k==='data'?X.f(kk):kk]=walk(vv,kk);return o;}return v;};
+  const d=walk(doc);if(d.homelab&&d.homelab.domain&&on.has('domain'))d.homelab.domain='redacted.com';return d;}
+const redactedDoc=level=>redactDoc(vrRedactor(hlExtract({scope:'all'}),{domain:true,publicip:true,mac:true,ssid:true,owner:true,allip:level==='all'}));
+// Run f with d in place of the document and put the document back afterwards. f must read the diagram before
+// its first await (all exporters do: they build text or SVG first).
+function withDoc(d,f){const real=doc;try{doc=d;return f();}finally{doc=real;}}
+function withRedaction(level,f){return!level||level==='none'?f():withDoc(redactedDoc(level),f);}

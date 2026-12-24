@@ -37,7 +37,7 @@ function vrAppTheme(){const cs=getComputedStyle(document.documentElement);const 
   const bgs=[t.bg,t.panel,t.chip];for(const k of['text','muted','faint','link','accent','hw','tcp','udp','wan'])t[k]=vrEnsure(t[k],bgs,t.dark?'#ffffff':'#000000');return t;}
 // Poster sections that can be turned off, and the redaction options.
 const VR_SECTIONS=[['networks','Networks'],['legend','Legend'],['edge','Internet, router, firewall and switch'],['devices','Devices'],['hosts','Servers, VMs and containers'],['forwards','Open to the internet'],['cloud','Cloud services'],['racks','Racks'],['pictures','Pages as pictures']];
-const VR_REDACT=[['domain','Your domain → redacted.com'],['publicip','Public IP addresses'],['allip','All IP addresses (keeps the last number)'],['mac','MAC addresses'],['ssid','Wi-Fi network names'],['owner','Owners and e-mail addresses']];
+const VR_REDACT=[['domain','Domain names → redacted.com'],['publicip','Public IP addresses'],['allip','All IP addresses (keeps the last number)'],['mac','MAC addresses'],['ssid','Wi-Fi network names'],['owner','Owners and e-mail addresses (your author line stays)']];
 // Which sections each style uses (the styles themselves are in hl_board.js).
 const VR_STYLE_SECTIONS={board:['edge','hosts','devices','networks','forwards','legend'],poster:VR_SECTIONS.map(s=>s[0]),catalogue:[],ipplan:[]};
 // Defaults: architecture board in the midnight palette, whole document, 1.5× export scale, every section, and redaction of the
@@ -96,7 +96,18 @@ const VR_PRIV=ip=>{const p=ip.split('.').map(Number);return p[0]===10||(p[0]===1
 /* Wi-Fi names that identify nobody stay as they are; anything else becomes "Wi-Fi n" everywhere on the poster */
 const VR_GENERIC_SSID=/^(guest|guests|iot|home|main|lan|wifi|wlan|office|work|kids|media|cameras?|cams?|mgmt|management|trusted|untrusted|private|public|test|lab|homelab|family|staff|admin|devices|smart|smarthome|secure|default|network|internal|lounge|visitors?)$/;
 const vrReEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-// Build the redaction function for the chosen options: your domain becomes redacted.com; IPv4
+// Internet names. Whatever stands before the registered part stays (vpn.example.org -> vpn.redacted.com), so a
+// report is still readable. Names that end in a private suffix are only hidden when they carry a name of
+// their own (dc1.acme.local, not nas.local); file names and a few public registries are left alone.
+const VR_NAME=/((?:^|[^\w.-])-{0,3}(?:\*?\.)?)((?:[a-z0-9_](?:[a-z0-9_-]{0,62})\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]{2,40}))(?![\w-]|\.\w)/gi;
+const VR_PRIV_TLD=new Set('local lan home internal localdomain intranet corp private localhost test example invalid arpa'.split(' '));
+const VR_FILE_EXT=new Set('js mjs ts json yaml yml md txt conf cfg ini png jpg jpeg gif svg webp pdf sh py rb go rs exe dll log zip gz tar tgz csv xml html htm css docx xlsx pptx drawio mmd service timer socket mount img iso bin so deb rpm bak db sql key pem crt'.split(' '));
+const VR_PUBLIC=new Set('redacted.com redacted.local docker.io ghcr.io quay.io draw.io'.split(' '));
+function vrName(n){const p=n.split('.'),tld=p[p.length-1].toLowerCase();if(VR_PUBLIC.has(p.slice(-2).join('.').toLowerCase()))return n;
+  if(VR_PRIV_TLD.has(tld))return p.length>2&&!/^(home|in-addr|ip6)$/i.test(p[p.length-2])?[...p.slice(0,-2),'redacted',tld].join('.'):n;
+  if(VR_FILE_EXT.has(tld))return n;
+  const k=p.length>2&&tld.length===2&&/^(com?|org|net|gov|edu|ac|gob|gouv|ne|or)$/i.test(p[p.length-2])?3:2;return[...p.slice(0,-k),'redacted.com'].join('.');}
+// Build the redaction function for the chosen options: your domain and every other internet name become redacted.com; IPv4
 // addresses are masked (public ones only, or all of them keeping the last number) and so are global
 // IPv6 addresses; MAC addresses are masked; identifying SSIDs become "Wi-Fi n" consistently (generic
 // names such as "Guest" or "IoT" stay); e-mail addresses become name@redacted.
@@ -109,13 +120,16 @@ function vrRedactor(m,R){const dom=(m.meta.domain||'').toLowerCase().trim().repl
     for(const n of all){const k=String(n||'').trim();if(k.length<2||names.has(k))continue;const generic=VR_GENERIC_SSID.test(k.toLowerCase().replace(/[\s_\-]*(2\.4|5|6)\s*g(hz)?$/,'').replace(/[\s_\-]+/g,''));if(!generic)names.set(k,`Wi-Fi ${names.size+1}`);}}
   const reSsid=names.size?new RegExp('(^|[^\\w-])('+[...names.keys()].sort((a,b)=>b.length-a.length).map(vrReEsc).join('|')+')(?![\\w-])','gi'):null;const lower=new Map([...names].map(([k,v])=>[k.toLowerCase(),v]));
   const v6=(s,a)=>{if(!(s.includes('::')||s.split(':').length===8))return s;if(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s))return s;const parts=s.split(':');const first=parseInt(parts[0]||'0',16);
-    const global=parts[0]!==''&&first>=0x2000&&first<=0x3fff;if(R.allip)return'x:x::'+(parts[parts.length-1]||'x');return global?'x:x::x':s;};
-  const f=s=>{if(typeof s!=='string'||!s)return s;let t=s;if(reDom)t=t.replace(reDom,(m0,pre)=>pre+'redacted.com');
-    if(R.mac)t=t.replace(/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,'xx:xx:xx:xx:xx:xx').replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,'xxxx.xxxx.xxxx');
+    const global=parts[0]!==''&&first>=0x2000&&first<=0x3fff;if(R.allip)return'x:x::'+(parts[parts.length-1]||'x');if(R.mac&&/^[0-9a-f]{0,2}ff$/i.test(parts[parts.length-3]||'')&&/^fe[0-9a-f]{2}$/i.test(parts[parts.length-2]))return parts[0]+'::x';   /* made from the MAC */return global?'x:x::x':s;};
+  const f=s=>{if(typeof s!=='string'||!s||s.startsWith('data:image/'))return s;let t=s;if(R.owner)t=t.replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})*/g,'name@redacted');
+    if(reDom)t=t.replace(reDom,(m0,pre)=>pre+'redacted.com');if(R.domain)t=t.replace(VR_NAME,(m0,pre,n)=>pre+vrName(n));
+    if(R.mac)t=t.replace(/\b[0-9a-f]{12}\b/gi,x=>/[a-f]/i.test(x)&&/\d/.test(x)?'xxxxxxxxxxxx':x).replace(/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,'xx:xx:xx:xx:xx:xx').replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,'xxxx.xxxx.xxxx');
     if(R.allip||R.publicip){t=t.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g,(ip,a,b,c,d)=>{if(R.allip)return`x.x.x.${d}`;return VR_PRIV(ip)?ip:'x.x.x.x';});
+      /* host names that spell out the address: ip-203-0-113-7 */
+      t=t.replace(/(^|[^\d-]|[a-z]\d?-)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?![\d-])/g,(m0,pre,a,b,c,d)=>[a,b,c,d].some(x=>+x>255)||!R.allip&&VR_PRIV([a,b,c,d].join('.'))?m0:pre+'x-x-x-'+(R.allip?d:'x'));
       t=t.replace(/(^|[^\w:.])([0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})(?![\w:])/gi,(m0,pre,x)=>pre+v6(x));}
     if(reSsid)t=t.replace(reSsid,(m0,pre,x)=>pre+(lower.get(x.toLowerCase())||x));
-    if(R.owner)t=t.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g,'name@redacted');return t;};
+    return t;};
   return{f,on:Object.keys(R).filter(k=>R[k]),ssids:names.size};}
 // Apply redaction to a copy of the whole model (every string except ids, colours and enum fields),
 // before anything is drawn, so nothing unredacted can reach the poster.
@@ -392,7 +406,7 @@ function vrBuild(opt){const th=opt.theme==='app'?vrAppTheme():VR_THEMES[opt.them
   /* pages as pictures (flows such as a media pipeline) */
   const picIds=S.pictures?(opt.pictures||vrPicturePages(raw.pageIds).map(p=>p.id)):[];
   if(picIds.length){const pics=picIds.map(id=>doc.pages.find(p=>p.id===id)).filter(Boolean);const pw=pics.length>1?(W-2*M-30)/2:Math.min(W-2*M,1400);let x=M,y=ry,rowH=0;
-    pics.forEach((p,i)=>{let s=vrPageSVG(p,opt.theme);s=vrRedactSvg(s,m._redact).replace(/\bid="([^"]+)"/g,`id="vrp${i}-$1"`).replace(/url\(#([^)]+)\)/g,`url(#vrp${i}-$1)`).replace(/href="#([^"]+)"/g,`href="#vrp${i}-$1"`);const vb=(s.match(/viewBox="([^"]+)"/)||[])[1];const ww=+((s.match(/width="(\d+)"/)||[])[1]||1),hh=+((s.match(/height="(\d+)"/)||[])[1]||1);
+    pics.forEach((p,i)=>{let s=vrPageSVG(p,opt.theme,m._redact);s=s.replace(/\bid="([^"]+)"/g,`id="vrp${i}-$1"`).replace(/url\(#([^)]+)\)/g,`url(#vrp${i}-$1)`).replace(/href="#([^"]+)"/g,`href="#vrp${i}-$1"`);const vb=(s.match(/viewBox="([^"]+)"/)||[])[1];const ww=+((s.match(/width="(\d+)"/)||[])[1]||1),hh=+((s.match(/height="(\d+)"/)||[])[1]||1);
       const inner=s.replace(/^<svg[^>]*>/,'').replace(/<\/svg>\s*$/,'');const sc=Math.min((pw-28)/ww,700/hh,1.4);const h=hh*sc+64;if(x+pw>W-M+1){x=M;y+=rowH+24;rowH=0;}bx('picture',x,y,pw,h,p.name);
       C.push(card(x,y,pw,h,p.name)+`<svg x="${vrN(x+14)}" y="${vrN(y+50)}" width="${vrN(ww*sc)}" height="${vrN(hh*sc)}" viewBox="${vb}">${inner}</svg>`);x+=pw+30;rowH=Math.max(rowH,h);});ry=y+rowH+40;}
   /* header and footer */
@@ -406,16 +420,14 @@ function vrBuild(opt){const th=opt.theme==='app'?vrAppTheme():VR_THEMES[opt.them
   return{svg,w:W,h:H,model:m,debug:DBG};}
 // A diagram page as a picture for the poster, rendered with the poster's light or dark theme applied
 // for the duration of the call.
-function vrPageSVG(p,theme){const r=document.documentElement;const prev=r.getAttribute('data-theme');const want=theme==='dark'?'dark':theme==='light'?'light':null;
+// X: redactor; the page is drawn from a redacted copy, because in the finished picture a long name is already
+// split over several lines.
+function vrPageSVG(p,theme,X){if(X&&X.on.length){const i=doc.pages.indexOf(p);return withDoc(redactDoc(X),()=>vrPageSVG(doc.pages[i],theme));}const r=document.documentElement;const prev=r.getAttribute('data-theme');const want=theme==='dark'?'dark':theme==='light'?'light':null;
   if(want)r.setAttribute('data-theme',want);try{return exportSVG(p,{pad:20,transparent:true});}finally{if(want){if(prev==null)r.removeAttribute('data-theme');else r.setAttribute('data-theme',prev);}}}
 // Pages drawn as pictures: those marked as posters, and flow pages unless excluded.
 function vrPicture(p){const s=p.settings||{};return s.poster===true||(s.poster!==false&&!!s.flow);}
 function vrPicturePages(ids){const set=ids?new Set(ids):null;return doc.pages.filter(p=>(!set||set.has(p.id))&&vrPicture(p));}
 function vrMix(a,b,t){const p=c=>{c=String(c).replace('#','');if(c.length===3)c=c.split('').map(x=>x+x).join('');const n=parseInt(c.slice(0,6),16);return[n>>16&255,n>>8&255,n&255];};try{const A=p(a),B=p(b);return'#'+A.map((v,i)=>Math.round(v+(B[i]-v)*t).toString(16).padStart(2,'0')).join('');}catch(_){return a;}}
-// Redact the text and the label-like attributes of an embedded page picture with the same
-// redactor (internal references and data URIs are left alone).
-function vrRedactSvg(s,X){if(!X)return s;const un=t=>t.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&');
-  return s.replace(/>([^<]+)</g,(m0,t)=>'>'+esc(X.f(un(t)))+'<').replace(/\s(aria-label|title|href|xlink:href|data-label|data-host|data-ip)="([^"]*)"/g,(m0,a,v)=>v.startsWith('#')||v.startsWith('data:')?m0:` ${a}="${esc(X.f(un(v)))}"`);}
 /* the poster is measured with the embedded fonts, so make sure every face it uses has loaded first */
 function vrFontsReady(){if(!document.fonts||!document.fonts.load)return Promise.resolve();const f=['400','500','600'].map(w=>`${w} 16px 'IBM Plex Sans'`).concat(['400','500'].map(w=>`${w} 16px 'IBM Plex Mono'`));
   return Promise.race([Promise.all(f.map(x=>document.fonts.load(x).catch(()=>null))),new Promise(r=>setTimeout(r,1500))]);}
@@ -478,11 +490,11 @@ function openVisualReport(){const o=vrSettings();const meta=hlMeta();
     b=e.target.closest('[data-vrz]');if(b){zoom=b.dataset.vrz;d.querySelectorAll('[data-vrz]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw();return;}});
   d.addEventListener('change',e=>{const t=e.target;if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){o.redact[t.dataset.vrr]=t.checked;}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
       picSel.clear();vrPicturePages().forEach(q=>picSel.add(q.id));d.querySelector('.vrpics summary').textContent=`Pages to show as pictures (${picSel.size})`;later();return;}else if(t.id==='vrScale'){o.scale=t.value;}else if(t.id==='vrTheme'){o.theme=t.value;}else if(t.id==='vrFlows'){o.flows=t.checked;}else return;vrSave(o);later();});
-  const fname=ext=>((hlMeta().title||doc.title||'homelab').replace(/[^\w\-]+/g,'-').replace(/^-|-$/g,'')||'homelab').toLowerCase()+'-'+{board:'architecture',poster:'poster',catalogue:'services',ipplan:'ip-plan'}[o.style]+'.'+ext;
+  const title=()=>vrLast.model._redact.f(hlMeta().title||doc.title||'Homelab');const fname=ext=>slug(title())+'-'+{board:'architecture',poster:'poster',catalogue:'services',ipplan:'ip-plan'}[o.style]+'.'+ext;
   d.querySelector('#vrSvg').onclick=()=>{if(!vrLast||vrLast.empty)return;offer(fname('svg'),new Blob([vrStandalone(vrLast.svg)],{type:'image/svg+xml'}));};
   d.querySelector('#vrPng').onclick=async()=>{if(!vrLast||vrLast.empty)return;try{const c=await vrPNG(vrLast.svg,vrLast.w,vrLast.h,+o.scale);c.toBlob(b=>b&&offer(fname('png'),b),'image/png');}catch(e){toast(e.message);}};
   d.querySelector('#vrPdf').onclick=async()=>{if(!vrLast||vrLast.empty)return;try{const c=await vrPNG(vrLast.svg,vrLast.w,vrLast.h,Math.min(2,+o.scale));const jb=await new Promise(r=>c.toBlob(r,'image/jpeg',.92));const buf=new Uint8Array(await jb.arrayBuffer());
-      offer(fname('pdf'),vrPDF(buf,c.width,c.height,hlMeta().title||doc.title||'Homelab'));}catch(e){toast(e.message);}};
+      offer(fname('pdf'),vrPDF(buf,c.width,c.height,title()));}catch(e){toast(e.message);}};
   vrFontsReady().then(draw);return d;}
 (function(){const i=MENUS.findIndex(m=>m[0]==='Reports');if(i<0)return;const f=MENUS[i][1];MENUS[i][1]=()=>{const a=f();a.unshift({l:'Visual report (board, poster, services, IP plan)…',a:openVisualReport});return a;};})();
 try{KCMDS.push({id:'visualReport',g:'Reports',l:'Visual report',d:[],a:()=>openVisualReport()});KCMD.visualReport=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}

@@ -479,6 +479,10 @@ function openFind(){const d=openDialog('Find in diagram',`<input id="findD" type
 function openDialog(title,body,foot,size=''){closeDialog();closeFloating();const s=document.createElement('div');s.className='scrim';s.innerHTML=`<div class="dlg ${size}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header role="none"><h3>${esc(title)}</h3><button class="ibtn" data-x title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><div class="body">${body}</div>${foot?`<footer role="none">${foot}</footer>`:''}</div>`;
   document.body.appendChild(s);s.addEventListener('click',e=>{if(e.target===s||e.target.closest('[data-x]'))closeDialog();});return s;}
 function closeDialog(){$$('.scrim').forEach(s=>s.remove());}
+// For questions nobody asked for (another tab or another person changed the diagram): run f once no dialog is
+// open and nothing is being typed or dragged, because opening a dialog replaces the open one and takes the keys.
+let lastInput_=0;for(const t of['keydown','pointerdown','pointermove'])window.addEventListener(t,e=>{if(t!=='pointermove'||e.buttons)lastInput_=Date.now();},{capture:true,passive:true});
+function whenFree(f){if(document.querySelector('.scrim')||ui.editing||Date.now()-lastInput_<700)setTimeout(()=>whenFree(f),250);else f();}
 function confirmBox(title,msg,okLabel,fn){openDialog(title,`<p style="margin:0;line-height:1.5">${esc(msg)}</p>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="cfOk">${esc(okLabel)}</button>`,'sm');$('#cfOk').onclick=()=>{closeDialog();fn();};$('#cfOk').focus();}
 function newDiagram(){confirmBox('Start a new diagram?','The current diagram is replaced in this browser. Export it first if you want a copy. You can undo this.','Start new',()=>{const d=newDoc();openDoc(d,true);});}
 // Open a diagram object. It must carry app 'patchbay' and at least one page; missing fields are

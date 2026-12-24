@@ -477,7 +477,7 @@ src/index.html              page skeleton: CSP, metadata, include markers in loa
 src/head, src/css, src/html icons, fonts and styles, static markup
 src/js/*.js                 the application, one file per feature area (load order below)
 src/js/server/              the browser side of server storage (Docker build only)
-src/js/vendor/              js-yaml 4.1.0 (MIT), unmodified, in a private scope
+src/js/vendor/              js-yaml 4.3.3 (MIT), unmodified, in a private scope
 examples/                   files to import: CSV, Mermaid, text and homelab YAML
 docs/IMPORTING.md           every import format with examples
 docs/DEPLOYMENT.md          offline file, Docker, settings, proxy, backup, API, security
@@ -521,7 +521,7 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `zl_legend.js` | legend show / hide and docking |
 | `zr_reports.js` | report builder and its writers |
 | `zs_sanitize.js` | import sanitiser |
-| `vendor/js-yaml-4.1.0.js` | YAML parser |
+| `vendor/js-yaml-4.3.3.js` | YAML parser |
 | `hl_model.js`, `hl_yaml.js`, `hl_json.js` | homelab model, YAML import / export, homelab-diagram import |
 | `hl_report.js`, `hl_board.js` | visual reports: poster; board, service catalogue, IP plan, redacted exports |
 | `server/srv_store.js` | saving to the server and version history (Docker build only) |

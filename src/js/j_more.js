@@ -370,23 +370,23 @@ openExport=function(){
     ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages')]]]:[])];
   openDialog('Export',`<div class="exgrid">${cards.map(([k,t,d,bs])=>`<div class="excard"><b>${t}</b><p>${d}</p><div class="acts">${bs.filter(Boolean).join('')}</div></div>`).join('')}</div>
     <div class="row3" style="max-width:640px"><label class="chk"><input type="checkbox" id="exTrans"> Transparent background</label><label class="chk"><input type="checkbox" id="exSel"${sel.size?'':' disabled'}> Selection only</label><label class="chk"><input type="checkbox" id="exFonts"> Embed fonts in SVG (+170 KB)</label><label class="chk"><input type="checkbox" id="exLight"> Light colours (ignore theme)</label></div>
-    <label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="exRed">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===(LS.get('patchbay.share')||'none')?' selected':''}>${esc(l)}</option>`).join('')}</select></label>
+    ${shareField('exRed')}
     <label class="chk" style="max-width:200px">PNG scale <select id="exScale" style="width:80px"><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option></select></label>
     <div id="exPrev" hidden><img id="pngPrev" alt="PNG preview of the current page"><p class="muted" style="margin:6px 0 0">${dl?'':'Right-click the image to save it. '}Exports the current page.</p></div>
     <textarea id="exText" class="mono" rows="6" hidden aria-label="Export text"></textarea>${dl?'':'<p class="muted" style="margin:0">File downloads aren’t available in this view, so use Copy or the preview image.</p>'}`,'');
-  const name=slug(doc.title)+(doc.pages.length>1?'-'+slug(pg().name):'');
   $('.dlg .body').addEventListener('click',async e=>{const b=e.target.closest('[data-ex]');if(!b)return;const a=b.dataset.ex;window._exportLight=$('#exLight').checked;const tr=$('#exTrans').checked,sc=+$('#exScale').value,sl=$('#exSel').checked,fo=$('#exFonts').checked,red=$('#exRed').value;LS.set('patchbay.share',red);
     // Every export below reads the diagram through X, which swaps in a redacted copy when asked to.
     const X=f=>withRedaction(red,f);
-    try{if(a==='png-dl')offer(name+'.png',await X(()=>exportPNG(sc,tr,sl)));
+    try{const[title,name]=X(()=>[slug(doc.title),slug(doc.title)+(doc.pages.length>1?'-'+slug(pg().name):'')]);   // file names tell as much as the file
+      if(a==='png-dl')offer(name+'.png',await X(()=>exportPNG(sc,tr,sl)));
       else if(a==='png-view'){const bl=await X(()=>exportPNG(sc,tr,sl));$('#pngPrev').src=URL.createObjectURL(bl);$('#exPrev').hidden=false;}
       else if(a==='svg-dl')offer(name+'.svg',X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})));else if(a==='svg-copy')copyText(X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})),'SVG');
-      else if(a==='json-dl')offer(slug(doc.title)+'.visionchart.json',X(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(X(()=>JSON.stringify(doc)),'Diagram JSON');
-      else if(a==='dio-dl')offer(slug(doc.title)+(STANDALONE?'.drawio':'.drawio.txt'),X(exportDrawio));else if(a==='dio-copy')copyText(X(exportDrawio),'draw.io XML');
-      else if(a==='csv-dl')offer(slug(doc.title)+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
+      else if(a==='json-dl')offer(title+'.visionchart.json',X(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(X(()=>JSON.stringify(doc)),'Diagram JSON');
+      else if(a==='dio-dl')offer(title+(STANDALONE?'.drawio':'.drawio.txt'),X(exportDrawio));else if(a==='dio-copy')copyText(X(exportDrawio),'draw.io XML');
+      else if(a==='csv-dl')offer(title+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
       else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+X(()=>exportMermaid())+'\n```\n');else if(a==='mmd-copy')copyText(X(()=>exportMermaid()),'Mermaid');
-      else if(a==='md-dl')offer(slug(doc.title)+'-report.md',X(exportMarkdown));else if(a==='md-copy')copyText(X(exportMarkdown),'Markdown report');
-      else if(a==='print-cur'){closeDialog();printDiagram(false);}else if(a==='print-all'){closeDialog();printDiagram(true);}}
+      else if(a==='md-dl')offer(title+'-report.md',X(exportMarkdown));else if(a==='md-copy')copyText(X(exportMarkdown),'Markdown report');
+      else if(a==='print-cur'){closeDialog();X(()=>printDiagram(false));}else if(a==='print-all'){closeDialog();X(()=>printDiagram(true));}}
     catch(err){toast('Export failed: '+(err.message||err));}});
 };
 // Print the current page or all pages through the browser's print dialog ("Save as PDF" there

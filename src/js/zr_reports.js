@@ -88,14 +88,16 @@ function rptScope(){const scope=RPT.scope;const pages=scope==='page'||scope==='s
 // slow, so the live preview passes withImages=false and shows placeholders. Rows are sorted when the
 // user picked a sort column (natural order, so "port10" follows "port9"); empty cells take the
 // "empty cell" text.
-async function buildReport(withImages=true){const S=rptScope();const secs=[];
+// hide: a level of SHARE_LEVELS. The document is swapped for its redacted copy only while a part is being read,
+// never across an await, so nothing else can see or save the copy.
+async function buildReport(withImages=true,hide=shareLevel()){const D=hide==='none'?doc:redactedDoc(hide),X=f=>withDoc(D,f);const S=rptScope();const secs=[];
   for(const id of RPT.sections){const s=RPT_BY[id];if(!s)continue;
-    if(s.image){if(!withImages){secs.push({title:s.name,images:S.pages.map(pi=>({caption:pgName(pi),pending:true}))});continue;}const imgs=[];const cur=doc.active;
-      for(const pi of S.pages){doc.active=pi;try{const b=await exportPNG(2,false,S.sel);const bm=await createImageBitmap(b);imgs.push({caption:pgName(pi),png:new Uint8Array(await b.arrayBuffer()),w:bm.width,h:bm.height,blob:b});}catch(_){}}doc.active=cur;
+    if(s.image){if(!withImages){secs.push({title:s.name,images:X(()=>S.pages.map(pi=>({caption:pgName(pi),pending:true})))});continue;}const imgs=[];
+      for(const pi of S.pages){try{const[shot,cap]=X(()=>{const cur=doc.active;doc.active=pi;try{return[exportPNG(2,false,S.sel),pgName(pi)];}finally{doc.active=cur;}});const b=await shot;const bm=await createImageBitmap(b);imgs.push({caption:cap,png:new Uint8Array(await b.arrayBuffer()),w:bm.width,h:bm.height,blob:b});}catch(_){}}
       secs.push({title:s.name,images:imgs});continue;}
-    const cols=colsOf(s);let rows=s.rows(S);const so=RPT.sort[id];if(so&&so.col){const c=so.col,dir=so.dir==='desc'?-1:1;rows=rows.slice().sort((a,b)=>String(a[c]??'').localeCompare(String(b[c]??''),undefined,{numeric:true})*dir);}
+    const cols=colsOf(s);let rows=X(()=>s.rows(S));const so=RPT.sort[id];if(so&&so.col){const c=so.col,dir=so.dir==='desc'?-1:1;rows=rows.slice().sort((a,b)=>String(a[c]??'').localeCompare(String(b[c]??''),undefined,{numeric:true})*dir);}
     secs.push({title:s.name,cols:cols.map(c=>c[1]),keys:cols.map(c=>c[0]),rows:rows.map(r=>cols.map(c=>{const v=r[c[0]];return v==null||v===''?RPT.empty:String(v).replace(/ ↑$/,'');})),kv:!!s.kv});}
-  return{title:RPT.title||doc.title||'Network report',by:RPT.by,doc:doc.title||'',date:new Date().toLocaleString(undefined,{dateStyle:'long',timeStyle:'short'}),scope:S.scope==='all'?`All pages (${S.pages.length})`:S.scope==='sel'?`Selection on “${pgName(doc.active)}”`:`Page “${pgName(doc.active)}”`,sections:secs};}
+  return X(()=>({title:RPT.title||doc.title||'Network report',by:RPT.by,doc:doc.title||'',date:new Date().toLocaleString(undefined,{dateStyle:'long',timeStyle:'short'}),scope:S.scope==='all'?`All pages (${S.pages.length})`:S.scope==='sel'?`Selection on “${pgName(doc.active)}”`:`Page “${pgName(doc.active)}”`,sections:secs}));}
 
 /* ---------- small binary helpers: CRC-32, ZIP (deflate when the browser can), XML escaping ---------- */
 // CRC-32 table (polynomial 0xEDB88320, as ZIP requires).
@@ -271,7 +273,7 @@ const rptCanSave=f=>STANDALONE||f!=='rtf';
 // Build the report in the chosen format and save it. The last result is kept on
 // window.__lastReport for automated checks.
 async function exportReport(){const fmt=RPT.format;if(!rptCanSave(fmt)){toast('RTF downloads work in the offline file. Pick Word for a document you can edit here.');return;}
-  const R=await buildReport(['pdf','docx','rtf','html'].includes(fmt));const base=slug(RPT.title||doc.title||'report');let name,data;
+  const R=await buildReport(['pdf','docx','rtf','html'].includes(fmt));const base=slug(R.title||'report');let name,data;
   if(fmt==='pdf'){name=base+'.pdf';data=await rptPDF(R);}else if(fmt==='docx'){name=base+'.docx';data=await rptDOCX(R);}else if(fmt==='rtf'){name=base+'.rtf';data=new Blob([rptRTF(R)],{type:'application/rtf'});}
   else if(fmt==='xlsx'){name=base+'.xlsx';data=await rptXLSX(R);}else if(fmt==='html'){name=base+'.html';data=rptHTML(R,true);}else if(fmt==='md'){name=base+'.md';data=rptMD(R);}else if(fmt==='json'){name=base+'.json';data=rptJSON(R);}
   else{const f=rptCSVfiles(R);if(f.length===1){name=base+'-'+f[0][0];data=f[0][1];}else{name=base+'-csv.zip';data=await makeZip(f);}}
@@ -295,13 +297,14 @@ function openReportBuilder(){const S=rptScope();const counts={};for(const s of R
      <div class="fld"><span>Format</span><div class="rfmts">${RPT_FORMATS.map(([k,l,x])=>`<label class="rfmt${rptCanSave(k)?'':' off'}${RPT.format===k?' on':''}"><input type="radio" name="rfmt" value="${k}"${RPT.format===k?' checked':''}${rptCanSave(k)?'':' disabled'}> <b>${l}</b><small>${x}</small></label>`).join('')}</div>${STANDALONE?'':'<small class="muted">RTF downloads work in the offline file.</small>'}</div>
      <div class="row2"><label class="fld"><span>Paper</span><select id="rPaper"><option value="letter"${RPT.paper==='letter'?' selected':''}>US Letter</option><option value="a4"${RPT.paper==='a4'?' selected':''}>A4</option></select></label><label class="fld"><span>Orientation</span><select id="rOrient"><option value="landscape"${RPT.orient==='landscape'?' selected':''}>Landscape</option><option value="portrait"${RPT.orient==='portrait'?' selected':''}>Portrait</option></select></label></div>
      <label class="fld"><span>Show empty cells as</span><input type="text" id="rEmpty" value="${xe(RPT.empty)}" placeholder="(blank)" maxlength="12"></label>
+     ${shareField('rHide')}
      <div class="racts"><button class="btn" id="rPrev">Preview</button><button class="btn primary" id="rGo">Export</button></div><p class="muted rnote">Files are made in your browser. Nothing is uploaded.</p></div></div><div id="rPreview" hidden></div>`,'','lg');
   const keep=()=>{rptSave();};
   d.addEventListener('change',async e=>{const t=e.target;
     if(t.dataset.ron){const id=t.dataset.ron;if(t.checked){if(!RPT.sections.includes(id))RPT.sections.push(id);}else RPT.sections=RPT.sections.filter(x=>x!==id);keep();openReportBuilder();return;}
     if(t.dataset.rcol){const[sid,c]=t.dataset.rcol.split('|');const cur=colsOf(RPT_BY[sid]).map(x=>x[0]);const all=RPT_BY[sid].cols.map(x=>x[0]);let next=t.checked?all.filter(k=>cur.includes(k)||k===c):cur.filter(k=>k!==c);if(!next.length){t.checked=true;toast('Keep at least one column');return;}RPT.cols[sid]=next;keep();openReportBuilder();return;}
     if(t.dataset.rsort){RPT.sort[t.dataset.rsort]=Object.assign(RPT.sort[t.dataset.rsort]||{},{col:t.value});keep();return;}if(t.dataset.rdir){RPT.sort[t.dataset.rdir]=Object.assign(RPT.sort[t.dataset.rdir]||{},{dir:t.value});keep();return;}
-    if(t.name==='rfmt'){RPT.format=t.value;d.querySelectorAll('.rfmt').forEach(l=>l.classList.toggle('on',!!l.querySelector('input:checked')));keep();return;}if(t.id==='rPaper'){RPT.paper=t.value;keep();}if(t.id==='rOrient'){RPT.orient=t.value;keep();}});
+    if(t.name==='rfmt'){RPT.format=t.value;d.querySelectorAll('.rfmt').forEach(l=>l.classList.toggle('on',!!l.querySelector('input:checked')));keep();return;}if(t.id==='rPaper'){RPT.paper=t.value;keep();}if(t.id==='rOrient'){RPT.orient=t.value;keep();}if(t.id==='rHide')LS.set('patchbay.share',t.value);});
   d.addEventListener('input',e=>{const t=e.target;if(t.id==='rTitle')RPT.title=t.value;if(t.id==='rBy')RPT.by=t.value;if(t.id==='rEmpty')RPT.empty=t.value;keep();});
   d.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
     if(b.dataset.rpre){RPT.sections=RPT_PRESETS[b.dataset.rpre].slice();keep();openReportBuilder();return;}

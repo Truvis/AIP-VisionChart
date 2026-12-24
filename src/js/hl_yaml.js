@@ -2,7 +2,7 @@
  * hl_yaml.js — homelab YAML import (Goblinmine inventory.yaml and VisionChart homelab YAML),
  * YAML export, and the image route (trace a picture, or hand its YAML transcription back in)
  *
- * See the description just below. YAML parsing uses the vendored js-yaml 4.1.0 with its CORE
+ * See the description just below. YAML parsing uses the vendored js-yaml 4.3.3 with its CORE
  * schema (plain data only: no custom tags, no functions); the parsed value is then copied through
  * hlyCopy(), which bounds size and depth and drops prototype keys, before anything reads it.
  */
@@ -381,13 +381,14 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
 function hlyExportText(scope){const m=hlExtract({scope});const y=hlyToYamlModel(m);
   return`# VisionChart homelab YAML — written ${new Date().toISOString().slice(0,10)}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
 // Export dialog: whole document or this page and its sub-pages; copy or download.
-function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const t=hlyExportText(scope);const lines=t.split('\n').length;
-  const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>
+function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
+  const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>${shareField('hlyRed')}
     <textarea class="mono hly-out" readonly spellcheck="false" aria-label="Homelab YAML">${esc(t)}</textarea><p class="muted" style="margin:6px 0 0">${lines} lines. ${STANDALONE?'':'Saving .yaml files is not available inside claude.ai; copy it, or use the downloaded VisionChart file.'}</p>`,
     `<button class="btn" id="hlyCopy">Copy</button>${STANDALONE?`<button class="btn primary" id="hlySave">Save .yaml</button>`:''}<button class="btn" data-x>Close</button>`,'lg');
   d.querySelectorAll('[data-ys]').forEach(b=>b.onclick=()=>{LS.set('patchbay.yamlScope',b.dataset.ys);openYamlExport();});
+  d.querySelector('#hlyRed').onchange=e=>{LS.set('patchbay.share',e.target.value);openYamlExport();};
   d.querySelector('#hlyCopy').onclick=async()=>{try{await navigator.clipboard.writeText(t);toast('Homelab YAML copied');}catch(_){const ta=d.querySelector('textarea');ta.select();document.execCommand('copy');toast('Homelab YAML copied');}};
-  const sv=d.querySelector('#hlySave');if(sv)sv.onclick=()=>offer(((hlMeta().title||doc.title||'homelab').replace(/[^\w\-]+/g,'-').replace(/^-|-$/g,'')||'homelab').toLowerCase()+'.yaml',new Blob([t],{type:'text/yaml'}));}
+  const sv=d.querySelector('#hlySave');if(sv)sv.onclick=()=>offer(base+'.yaml',new Blob([t],{type:'text/yaml'}));}
 /* ---------- image route: trace it, or turn it into YAML with any AI yourself ---------- */
 // Prompt text the user can give to an AI assistant of their choice together with a picture of a
 // diagram. The app never sends anything anywhere; the user pastes the YAML answer back.
