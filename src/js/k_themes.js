@@ -75,9 +75,9 @@ const THEMES=[
    .tab[aria-selected="true"]{background:#9999ff;color:#000;border-radius:999px;border-bottom-color:transparent}.ptab{border-radius:999px}.ptab.active{background:#cc99cc;color:#000;border-color:#cc99cc}
    .btn,.chip,.pchip,.seg,.zoomrow,#tools,#ctxbar{border-radius:999px!important}.btn.primary{background:#ff9c00;color:#000;border-color:#ff9c00}.brand{color:#ff9c00}`},
  {id:'phosphor',name:'Phosphor terminal',dark:true,bg:'#010803',panel:'#021006',canvas:'#020c05',ink:'#43ff7a',accent:'#43ff7a',dstroke:'#43ff7a',dedge:'#2fbf5c',dfill:'#031a0b',font:'mono',o:{'ink-2':'#33cc61','ink-3':'#29a34f'},
-  x:`body{text-shadow:0 0 3px rgba(67,255,122,.45)}#stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}`},
+  x:`body{text-shadow:0 0 3px rgba(67,255,122,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}`},
  {id:'amber',name:'Amber terminal',dark:true,bg:'#0b0700',panel:'#130c00',canvas:'#0e0900',ink:'#ffb000',accent:'#ffb000',dstroke:'#ffb000',dedge:'#cc8d00',dfill:'#1a1100',font:'mono',o:{'ink-2':'#d99600','ink-3':'#b37b00'},
-  x:`body{text-shadow:0 0 3px rgba(255,176,0,.45)}#stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}`},
+  x:`body{text-shadow:0 0 3px rgba(255,176,0,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}`},
  {id:'redteam',name:'Red team',dark:true,bg:'#120809',panel:'#1c0e10',canvas:'#160a0c',ink:'#f4e4e4',accent:'#ff4545',dedge:'#ff7a7a'},
  {id:'blueteam',name:'Blue team',dark:true,bg:'#06111d',panel:'#0b1a2c',canvas:'#081524',ink:'#e3f0ff',accent:'#3aa0ff'},
  {id:'socnight',name:'SOC night',dark:true,bg:'#0c0f14',panel:'#141920',canvas:'#0f131a',ink:'#d8dee9',accent:'#34d399',guide:'#f59e0b'},

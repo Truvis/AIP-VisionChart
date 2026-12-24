@@ -162,6 +162,7 @@
 <script>
 
 'use strict';
+{{include js/a_compat.js}}
 {{include js/c_lib.js}}
 {{include js/c2_lib.js}}
 {{include js/d_core.js}}
@@ -203,6 +204,7 @@
 {{include js/hl_board.js}}
 {{server js/server/srv_store.js}}
 {{include js/i_init.js}}
+document.getElementById('tooOld').remove();   // see body.html
 </script>
 
 </body>

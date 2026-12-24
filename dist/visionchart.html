@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RTLTk2XlQFL3BmcLC6FrhrgUq1mLFvRmPcB4odODjWw='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hDv6suqSdP1EDscvEzXk1/MPJ105Tc6NywW7gJKL0LQ='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -284,7 +284,7 @@ aside{background:var(--panel);min-height:0;display:flex;flex-direction:column;ov
 
 /* stage */
 #stage{position:relative;overflow:hidden;background:var(--stage-bg,var(--canvas));min-width:0;touch-action:none}
-#svg{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:none}
+#svg{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:none}
 #svg.panning{cursor:grabbing}
 #svg.tool-pan{cursor:grab}
 #svg.tool-draw,#svg.tool-text,#svg.tool-note{cursor:crosshair}
@@ -367,7 +367,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .stride label span{display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;padding:4px 0;font-family:var(--f-mono);font-size:12px;color:var(--ink-2)}
 .stride input:checked+span{background:var(--accent-2);border-color:var(--accent);color:var(--accent-text,var(--accent));font-weight:500}
 .stride input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}
-.stride input{position:absolute;inset:0;opacity:0;pointer-events:none;margin:0}
+.stride input{position:absolute;top:0;right:0;bottom:0;left:0;opacity:0;pointer-events:none;margin:0}
 .kv{display:grid;grid-template-columns:1fr 1.3fr auto;gap:4px}
 .muted{color:var(--ink-3);font-size:12px;line-height:1.45}
 .mono{font-family:var(--f-mono)}
@@ -394,9 +394,9 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .menu{position:fixed;z-index:70;min-width:220px;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 80px);overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:5px}
 .menu button{width:100%;display:flex;align-items:center;gap:10px;border:0;background:transparent;padding:0 10px;height:30px;border-radius:6px;text-align:left;color:var(--ink)}
 @media (pointer:coarse){.menu button{height:42px}}
-.menu button:hover:not(:disabled),.menu button:focus-visible{background:var(--accent-2)}
+.menu button:hover:not(:disabled){background:var(--accent-2)}.menu button:focus-visible{background:var(--accent-2)}
 .menu button:disabled{color:var(--ink-3);cursor:default}
-.menu button .k{margin-left:auto;font-family:var(--f-mono);font-size:10.5px;color:var(--ink-3)}.menu button:is(:hover,:focus-visible,:focus) .k{color:var(--ink-2)}
+.menu button .k{margin-left:auto;font-family:var(--f-mono);font-size:10.5px;color:var(--ink-3)}.menu button:hover .k,.menu button:focus .k{color:var(--ink-2)}
 .menu button .ck{width:14px;text-align:center;color:var(--accent);font-weight:600}
 .menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
 .menu .mh{font-family:var(--f-cond);font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);padding:6px 10px 2px}
@@ -407,7 +407,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
    Modal dialog: a dimmed backdrop (.scrim) and the dialog box (.dlg, up to 860 px wide; .sm is
    narrower, and hl_report.js adds a wider .xl).
 */
-.scrim{position:fixed;inset:0;z-index:80;background:rgba(10,16,26,.42);display:grid;place-items:center;padding:16px}
+.scrim{position:fixed;top:0;right:0;bottom:0;left:0;z-index:80;background:rgba(10,16,26,.42);display:grid;place-items:center;padding:16px}
 .dlg{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);width:min(860px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;overflow:hidden}
 .dlg.sm{width:min(440px,100%)}
 .dlg header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
@@ -527,7 +527,7 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #lib,#props{position:absolute;top:0;bottom:0;z-index:30;width:min(320px,88vw);box-shadow:var(--shadow);display:flex}
   #lib{left:0}#props{right:0}
   #main:not(.libopen) #lib{display:none}#main:not(.propopen) #props{display:none}
-  #main.libopen #drawerScrim,#main.propopen #drawerScrim{display:block;position:absolute;inset:0;z-index:25;background:rgba(10,16,26,.25)}
+  #main.libopen #drawerScrim,#main.propopen #drawerScrim{display:block;position:absolute;top:0;right:0;bottom:0;left:0;z-index:25;background:rgba(10,16,26,.25)}
   .drawer-close{display:inline-grid}
   #findBox,.wide-only{display:none}
   #docTitle{width:120px}
@@ -542,6 +542,18 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #tools{left:8px;right:8px;transform:none;max-width:none;justify-content:flex-start}
   #hint{display:none}
 }
+
+/* a large page on the move (whileMoving in e_app.js) */
+#svg.moving #gNodes text,#svg.moving #gEdges text{stroke:none!important}#svg.far #gNodes text,#svg.far #gEdges text{visibility:hidden}
+
+/* ---------- older browsers (see a_compat.js and docs/BROWSERS.md) ---------- */
+#tooOld{position:fixed;top:0;right:0;bottom:0;left:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--chrome,#e9edf2);color:var(--ink,#1b2430);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;visibility:hidden;animation:tooOld 1ms 6s forwards}
+#tooOld>div{max-width:34em}#tooOld b{font-size:22px}@keyframes tooOld{to{visibility:visible}}
+/* square swatches before aspect-ratio (Chrome 88, Firefox 89, Safari 15) */
+@supports not (aspect-ratio:1){.csw::before,.mswatch button::before{content:"";display:block;padding-top:100%}.igrid.big .pchip{min-height:44px}}
+/* rows before "gap" in flexible boxes (Chrome 84, Safari 14.1) */
+.nogap .brand>*+*,.nogap .cat>button>*+*,.nogap .chk>*+*,.nogap .sec>h4>*+*,.nogap .menu button>*+*,.nogap .dlg footer>*+*,.nogap .excard .acts>*+*{margin-left:7px}
+.nogap #status>*+*{margin-left:14px}.nogap .sec>*+*,.nogap .dlg .body>*+*,.nogap .fld>*+*{margin-top:8px}
 </style>
 <!--
   Shown only when JavaScript is off: hides the app and explains what VisionChart is, so the file is
@@ -551,6 +563,12 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
 <main class="nojs"><h1>VisionChart</h1><p><b>VisionChart needs JavaScript turned on.</b> It is a free diagram editor that runs entirely in this one file: nothing is uploaded and it works offline.</p>
 <h2>What you can draw</h2><ul><li>Network and homelab diagrams with VLANs, interfaces, trunks and zones, plus addressing and subnet reports.</li><li>Rack elevations with 1U to 12U devices, patch panels and switches with port-level connections, cable tracing and a cable &amp; port map.</li><li>Circuits, logic gates, UML, ERD, BPMN, charts and cloud architecture.</li><li>Threat models with STRIDE and MITRE ATT&amp;CK annotations, attack paths and SOC pipelines.</li></ul>
 <h2>Works with your files</h2><p>Opens draw.io, CSV and Mermaid files. Exports PNG, SVG, draw.io, CSV inventories, Mermaid and Markdown reports. Pages can be grouped, themes and keyboard shortcuts can be customised, and everything is saved in your browser.</p></main></noscript>
+
+<!--
+  Appears after a few seconds unless the script, which removes it in its last line, has run: a browser that is
+  too old stops at the first piece of syntax it does not know and would otherwise show an empty frame.
+-->
+<div id="tooOld" role="alert"><div><b>VisionChart could not start</b><p>This browser is probably too old. VisionChart needs Chrome or Edge 80, Firefox 78, Safari 13.1 (iOS 13.4) or anything newer.</p><p>Diagrams saved in this browser are still there: open this file again after an update.</p></div></div>
 
 <!-- The editor. All panels are filled in by the scripts; this markup is only the fixed frame. -->
 <div id="app">
@@ -646,6 +664,17 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
 <script>
 
 'use strict';
+/*
+ * a_compat.js: small gaps in older browsers (docs/BROWSERS.md has the tested minimum versions)
+ *
+ * The floor is set by syntax the whole app uses: optional chaining and ?? (Chrome and Edge 80, Safari 13.1),
+ * and regular expressions with the s flag and \p{…} (Firefox 78). A browser older than that cannot read this script at all; then the message in body.html stays
+ * and says so. Between the floor and today only what is filled in here, and spacing, was missing.
+ */
+// Safari 13.1 has no Blob.text() and Blob.arrayBuffer(), which open and write every file.
+for(const f of['text','arrayBuffer'])if(!Blob.prototype[f])Blob.prototype[f]=function(){return new Response(this)[f]();};
+// Chrome before 84 and Safari before 14.1 ignore "gap" in flexible boxes. app.css then sets margins instead.
+{const d=document.createElement('div');d.style.cssText='display:flex;gap:1px;position:absolute;visibility:hidden';d.innerHTML='<i></i><i></i>';document.body.appendChild(d);if(!(d.scrollWidth>=1&&d.offsetWidth>=1))document.documentElement.classList.add('nogap');d.remove();}
 /*
  * c_lib.js — icon glyphs and the shape library (loads first)
  *
@@ -1462,7 +1491,7 @@ const TRIM={arrow:.8,triangle:1,diamond:1.2,odiamond:1.2,circle:.8,ocircle:.8};
 const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
-function measure(t,fs,bold,fam){mctx.font=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;return mctx.measureText(t).width;}
+let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;if(f!==mfont)mctx.font=mfont=f;return mctx.measureText(t).width;}
 // Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
@@ -1470,10 +1499,19 @@ const _wrapMemo=new Map();
 try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
-function wrapText(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
-  for(const w of para.split(/(\s+)/)){if(!w)continue;const t=line+w;if(measure(t.trimEnd(),fs,bold,fam)>maxW&&line.trim()){out.push(line.trimEnd());line=w.trimStart();
-    while(measure(line,fs,bold,fam)>maxW&&line.length>1){let k=line.length;while(k>1&&measure(line.slice(0,k),fs,bold,fam)>maxW)k--;out.push(line.slice(0,k));line=line.slice(k);}}else line=t;}
-  out.push(line.trimEnd());}return out;}
+function wrapText(text,maxW,fs,bold,fam){const out=[];
+  // A word may stick out a little: "dc01.example.org" is easier to read whole. Only as many characters are
+  // measured as could possibly fit, so a very long word costs no more than its number of lines.
+  const cap=Math.ceil(maxW/fs*8)+8,wide=s=>measure(s.length>cap?s.slice(0,cap):s,fs,bold,fam);
+  for(const para of String(text??'').split('\n')){let line='';
+    for(const w of para.split(/(\s+)/)){if(!w)continue;if(line.trim()&&wide((line+w).trimEnd())>maxW){out.push(line.trimEnd());line=w.trimStart();}else line+=w;
+      while(line.length>1&&wide(line)>maxW*1.15){const k=breakAt(line,x=>wide(x)<=maxW);out.push(line.slice(0,k));line=line.slice(k);}}
+    out.push(line.trimEnd());}
+  return out;}
+// Where to break a word that is too wide: after the last separator that fits (host names, paths, addresses),
+// else after the last character that fits. Never inside a surrogate pair.
+function breakAt(s,fits){let a=1,b=8;while(b<s.length&&fits(s.slice(0,b))){a=b;b*=2;}b=Math.min(b,s.length);while(b-a>1){const m=(a+b)>>1;if(fits(s.slice(0,m)))a=m;else b=m;}
+  const q=s.slice(0,a).search(/[._\-\/:@\\][^._\-\/:@\\]*$/);const k=q>=2?q+1:a;return k<s.length&&/[\ud800-\udbff]/.test(s[k-1])?(k>1?k-1:2):k;}
 // SVG <text> with one <tspan> per line, vertically centred on y unless opt says otherwise.
 function textBlock(lines,x,y,fs,color,opt={}){
   const lh=fs*1.25,anchor=opt.anchor||'middle',w=opt.bold?600:400,it=opt.italic?'italic ':'';const fam=opt.mono?'var(--f-mono)':FONTS[opt.fam]||'var(--f-ui)';const ud=opt.u?';text-decoration:underline':'';
@@ -1858,7 +1896,7 @@ function patchLayer(g,map,items){const next=new Map(),fresh=[];
   map.clear();for(const[k,o]of next)map.set(k,o);}
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
-function render(){
+function render(){_canvas=null;canvasRect();
   docRev++;const p=pg();applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
   _mmDirty=true;for(const f of[renderOverlay,renderMinimap,updateStatus,typeof renderExtras==='function'?renderExtras:null])try{if(f)f();}catch(err){console.warn(err);}   // the drawing itself stays usable
 }
@@ -1871,9 +1909,17 @@ function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.leng
   for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p))edges.push([e.id,itemMarkup(e,p,false,p.view.z)]);
   for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
   renderOverlay();}
+// Where the canvas is and whether the overview map is on screen. Asking the browser right after the content has
+// moved makes it lay out the whole page first (40 ms per frame with 1000 shapes in WebKit), so the answer is
+// kept until something can have changed it.
+let _canvas=null;const canvasRect=()=>{if(!_canvas){const r=svg.getBoundingClientRect();_canvas={left:r.left,top:r.top,width:r.width,height:r.height,map:$('#minimap').offsetParent!==null};}return _canvas;};
+{const o=new ResizeObserver(()=>{_canvas=null;});o.observe(stage);o.observe($('#minimap'));}
+// While a large page moves, labels are drawn without their outline, and not at all when they are too small to
+// read anyway: text is most of the work. Back to normal a moment after the last move.
+let _calmT=0;function whileMoving(){const p=pg();if(p.nodes.length<300)return;svg.classList.add('moving');svg.classList.toggle('far',p.view.z<.35);clearTimeout(_calmT);_calmT=setTimeout(()=>svg.classList.remove('moving','far'),160);}
 // The viewport moved: transform, grid, selection chrome (constant screen size), the overview map's
 // frame and the rulers.
-function renderView(){applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
+function renderView(){canvasRect();whileMoving();applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
 
 /* ---------- history & persistence ---------- */
 const hist={undo:[],redo:[],cur:null};
@@ -2052,11 +2098,11 @@ let mmBox=null,_mmDirty=true,_mmBounds=null,_mmNodes='';
 // Minimap: every node as a small coloured box plus the current viewport rectangle. The boxes and the
 // page bounds are rebuilt only after the page changed (_mmDirty); panning moves the frame. Skipped
 // while the minimap is hidden.
-function renderMinimap(){const mm=$('#mm');if(!mm||$('#minimap').offsetParent===null)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
+function renderMinimap(){const mm=$('#mm');if(!mm||!canvasRect().map)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
   if(_mmDirty){_mmDirty=false;_mmBounds=pageBounds(p);let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
       m+=`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`);}
     if(m!==_mmNodes){_mmNodes=m;mm.firstChild.innerHTML=m;}}
-  const b=_mmBounds;const r=svg.getBoundingClientRect();const v=p.view;
+  const b=_mmBounds;const r=canvasRect();const v=p.view;
   const vb={x:-v.x/v.z,y:-v.y/v.z,w:r.width/v.z,h:r.height/v.z};const all=unionBox([b||vb,vb]);const pad=40;mmBox={x:all.x-pad,y:all.y-pad,w:all.w+pad*2,h:all.h+pad*2};
   mm.setAttribute('viewBox',`${r1(mmBox.x)} ${r1(mmBox.y)} ${r1(mmBox.w)} ${r1(mmBox.h)}`);mm.setAttribute('preserveAspectRatio','xMidYMid meet');
   mm.lastChild.innerHTML=`<rect x="${r1(vb.x)}" y="${r1(vb.y)}" width="${r1(vb.w)}" height="${r1(vb.h)}" vector-effect="non-scaling-stroke" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5"/>`;}
@@ -3706,7 +3752,7 @@ function niceStep(z){const target=70/z;const p=Math.pow(10,Math.floor(Math.log10
 // Draw both rulers at device-pixel resolution in the theme's colours, and highlight the extent of
 // the selected shapes on each ruler.
 function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!presenting);if(!showRulers||presenting){rulT.hidden=rulL.hidden=true;return;}rulT.hidden=rulL.hidden=false;
-  const dpr=window.devicePixelRatio||1,W=stage.clientWidth,H=stage.clientHeight,R=18,v=pg().view,z=v.z;const cs=getComputedStyle(document.documentElement);const bg=cs.getPropertyValue('--panel').trim(),fg=cs.getPropertyValue('--ink-3').trim(),ln=cs.getPropertyValue('--line').trim(),ac=cs.getPropertyValue('--accent').trim();
+  const dpr=window.devicePixelRatio||1,{width:W,height:H}=canvasRect(),R=18,v=pg().view,z=v.z;const cs=getComputedStyle(document.documentElement);const bg=cs.getPropertyValue('--panel').trim(),fg=cs.getPropertyValue('--ink-3').trim(),ln=cs.getPropertyValue('--line').trim(),ac=cs.getPropertyValue('--accent').trim();
   const step=niceStep(z),minor=step/5;const sb=unionBox(selNodes().map(nodeBox));
   for(const[cv,horiz]of[[rulT,true],[rulL,false]]){const len=horiz?W:H;cv.width=Math.round((horiz?len:R)*dpr);cv.height=Math.round((horiz?R:len)*dpr);cv.style.width=(horiz?len:R)+'px';cv.style.height=(horiz?R:len)+'px';
     const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=bg;c.fillRect(0,0,horiz?len:R,horiz?R:len);
@@ -4588,9 +4634,9 @@ const THEMES=[
    .tab[aria-selected="true"]{background:#9999ff;color:#000;border-radius:999px;border-bottom-color:transparent}.ptab{border-radius:999px}.ptab.active{background:#cc99cc;color:#000;border-color:#cc99cc}
    .btn,.chip,.pchip,.seg,.zoomrow,#tools,#ctxbar{border-radius:999px!important}.btn.primary{background:#ff9c00;color:#000;border-color:#ff9c00}.brand{color:#ff9c00}`},
  {id:'phosphor',name:'Phosphor terminal',dark:true,bg:'#010803',panel:'#021006',canvas:'#020c05',ink:'#43ff7a',accent:'#43ff7a',dstroke:'#43ff7a',dedge:'#2fbf5c',dfill:'#031a0b',font:'mono',o:{'ink-2':'#33cc61','ink-3':'#29a34f'},
-  x:`body{text-shadow:0 0 3px rgba(67,255,122,.45)}#stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}`},
+  x:`body{text-shadow:0 0 3px rgba(67,255,122,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}`},
  {id:'amber',name:'Amber terminal',dark:true,bg:'#0b0700',panel:'#130c00',canvas:'#0e0900',ink:'#ffb000',accent:'#ffb000',dstroke:'#ffb000',dedge:'#cc8d00',dfill:'#1a1100',font:'mono',o:{'ink-2':'#d99600','ink-3':'#b37b00'},
-  x:`body{text-shadow:0 0 3px rgba(255,176,0,.45)}#stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}`},
+  x:`body{text-shadow:0 0 3px rgba(255,176,0,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}`},
  {id:'redteam',name:'Red team',dark:true,bg:'#120809',panel:'#1c0e10',canvas:'#160a0c',ink:'#f4e4e4',accent:'#ff4545',dedge:'#ff7a7a'},
  {id:'blueteam',name:'Blue team',dark:true,bg:'#06111d',panel:'#0b1a2c',canvas:'#081524',ink:'#e3f0ff',accent:'#3aa0ff'},
  {id:'socnight',name:'SOC night',dark:true,bg:'#0c0f14',panel:'#141920',canvas:'#0f131a',ink:'#d8dee9',accent:'#34d399',guide:'#f59e0b'},
@@ -9745,6 +9791,7 @@ function withRedaction(level,f){return!level||level==='none'?f():withDoc(redacte
         doc=r;docInIdb=true;sel.clear();hist.undo.length=0;hist.redo.length=0;hist.cur=hsnap(null);restoring=false;refreshAll();requestAnimationFrame(()=>fit());$('#stSave').textContent='Restored from this browser';})
       .catch(()=>{restoring=false;$('#stSave').textContent='Couldn’t restore the saved diagram';toast('The diagram saved in this browser could not be read back. If you exported it, open the file.',9000);});}
 })();
+document.getElementById('tooOld').remove();   // see body.html
 </script>
 
 </body>

@@ -5,6 +5,7 @@
 #   2. the built file is self-contained and contains no network code (static check)
 #   3. driven through its features in Chromium, the app makes no network request (live check)
 #   4. importing, editing, reports, hostile files and speed work as the tests in tools/test describe
+# job "browsers" repeats the functional tests in Firefox and WebKit, the engine of Safari.
 # job "docker" builds the image, runs the server's own tests, and drives two browsers against a
 # container started with the hardening that docs/DEPLOYMENT.md recommends.
 #
@@ -64,6 +65,40 @@ jobs:
       - name: Functional tests
         working-directory: tools
         run: npm test
+
+      # The scenario behind the minimum versions in docs/BROWSERS.md, on the current version.
+      - name: Compatibility scenario
+        run: node tools/compat.js chromium
+
+  browsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false   # a failure in one says nothing about the other
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install check dependencies
+        working-directory: tools
+        run: npm ci --ignore-scripts --no-audit --no-fund && npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Compatibility scenario
+        run: node tools/compat.js ${{ matrix.browser }}
+
+      - name: Functional tests
+        working-directory: tools
+        run: npm test
+        env:
+          VISIONCHART_BROWSER: ${{ matrix.browser }}
 
   docker:
     runs-on: ubuntu-24.04

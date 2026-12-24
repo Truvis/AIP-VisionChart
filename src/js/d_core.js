@@ -243,7 +243,7 @@ const TRIM={arrow:.8,triangle:1,diamond:1.2,odiamond:1.2,circle:.8,ocircle:.8};
 const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
-function measure(t,fs,bold,fam){mctx.font=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;return mctx.measureText(t).width;}
+let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;if(f!==mfont)mctx.font=mfont=f;return mctx.measureText(t).width;}
 // Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
@@ -251,10 +251,19 @@ const _wrapMemo=new Map();
 try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
-function wrapText(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
-  for(const w of para.split(/(\s+)/)){if(!w)continue;const t=line+w;if(measure(t.trimEnd(),fs,bold,fam)>maxW&&line.trim()){out.push(line.trimEnd());line=w.trimStart();
-    while(measure(line,fs,bold,fam)>maxW&&line.length>1){let k=line.length;while(k>1&&measure(line.slice(0,k),fs,bold,fam)>maxW)k--;out.push(line.slice(0,k));line=line.slice(k);}}else line=t;}
-  out.push(line.trimEnd());}return out;}
+function wrapText(text,maxW,fs,bold,fam){const out=[];
+  // A word may stick out a little: "dc01.example.org" is easier to read whole. Only as many characters are
+  // measured as could possibly fit, so a very long word costs no more than its number of lines.
+  const cap=Math.ceil(maxW/fs*8)+8,wide=s=>measure(s.length>cap?s.slice(0,cap):s,fs,bold,fam);
+  for(const para of String(text??'').split('\n')){let line='';
+    for(const w of para.split(/(\s+)/)){if(!w)continue;if(line.trim()&&wide((line+w).trimEnd())>maxW){out.push(line.trimEnd());line=w.trimStart();}else line+=w;
+      while(line.length>1&&wide(line)>maxW*1.15){const k=breakAt(line,x=>wide(x)<=maxW);out.push(line.slice(0,k));line=line.slice(k);}}
+    out.push(line.trimEnd());}
+  return out;}
+// Where to break a word that is too wide: after the last separator that fits (host names, paths, addresses),
+// else after the last character that fits. Never inside a surrogate pair.
+function breakAt(s,fits){let a=1,b=8;while(b<s.length&&fits(s.slice(0,b))){a=b;b*=2;}b=Math.min(b,s.length);while(b-a>1){const m=(a+b)>>1;if(fits(s.slice(0,m)))a=m;else b=m;}
+  const q=s.slice(0,a).search(/[._\-\/:@\\][^._\-\/:@\\]*$/);const k=q>=2?q+1:a;return k<s.length&&/[\ud800-\udbff]/.test(s[k-1])?(k>1?k-1:2):k;}
 // SVG <text> with one <tspan> per line, vertically centred on y unless opt says otherwise.
 function textBlock(lines,x,y,fs,color,opt={}){
   const lh=fs*1.25,anchor=opt.anchor||'middle',w=opt.bold?600:400,it=opt.italic?'italic ':'';const fam=opt.mono?'var(--f-mono)':FONTS[opt.fam]||'var(--f-ui)';const ud=opt.u?';text-decoration:underline':'';

@@ -10,7 +10,8 @@ cabling, cloud architecture and threat models, check them for mistakes, and turn
 
 ## Quick start
 
-**Offline file.** Download [`dist/visionchart.html`](dist/visionchart.html) and open it in a current browser.
+**Offline file.** Download [`dist/visionchart.html`](dist/visionchart.html) and open it in Chrome or Edge 80, Firefox 78,
+Safari 13.1 or anything newer ([tested versions](docs/BROWSERS.md)).
 That is the whole installation: no server, no account, no network requests. Work autosaves in that browser;
 **File → Export** keeps a copy as a file.
 
@@ -444,8 +445,9 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 76 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 79 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
+| Compatibility | `npm run test:compat` | a scenario of 24 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
 | Measurement | `npm run measure` | the numbers in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
@@ -491,6 +493,7 @@ src/js/server/              the browser side of server storage (Docker build onl
 src/js/vendor/              js-yaml 4.3.3 (MIT), unmodified, in a private scope
 examples/                   files to import: CSV, Mermaid, text and homelab YAML
 docs/IMPORTING.md           every import format with examples
+docs/BROWSERS.md            minimum browser versions and how they were tested
 docs/DEPLOYMENT.md          offline file, Docker, settings, proxy, backup, API, security
 docs/PERFORMANCE.md         measurements and what keeps it fast
 docs/ARCHITECTURE.md        data model, rendering, history, extension pattern, security
@@ -503,6 +506,7 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 
 | File | Area |
 |---|---|
+| `a_compat.js` | small gaps in browsers from 2020 |
 | `c_lib.js` | icon glyphs and the shape library |
 | `c2_lib.js` | circuits, logic, UML, ERD, BPMN, charts, cloud architecture, clip art, 3D, more isometric devices |
 | `d_core.js` | data model, geometry, SVG rendering of nodes and edges |
@@ -543,10 +547,15 @@ structure carries a comment.
 
 ## Browser support
 
-The app targets current Chromium-based browsers (Chrome, Edge) and Safari (WebKit). It needs
-ES2020 syntax (optional chaining, nullish coalescing), Pointer Events, ResizeObserver and
-IndexedDB. Older browsers are not a goal. Firefox should work but was not part of the test
-matrix for this release.
+| | Chrome, Chromium | Edge | Firefox | Safari | iPhone, iPad |
+|---|---|---|---|---|---|
+| Minimum | 80 | 80 | 78 | 13.1 | iOS 13.4 |
+| Released | February 2020 | February 2020 | June 2020 | March 2020 | March 2020 |
+
+These are measured, not estimated: the version before each limit does not start, and original builds from the limit
+up to today pass the same scenario. An older browser shows a message instead of an empty page. Current Chromium,
+Firefox and WebKit (the engine of Safari) run the full test suite on every push. Details, mobile browsers and how to
+repeat it: [docs/BROWSERS.md](docs/BROWSERS.md).
 
 ## Verification for this release
 
@@ -555,7 +564,7 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 76 of 76 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 79 of 79 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
   open, draw, export and check without an error.
@@ -567,7 +576,10 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   new Compose volume with the documented command.
 - **Speed.** See [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-Not tested: Firefox, Safari on real devices, and more than two people editing one diagram at the same time.
+- **Browsers.** The functional tests pass in Chromium, Firefox and WebKit. A shorter scenario passes in 42 versions
+  back to Chrome 80, Firefox 78 and WebKit 14.0; see [docs/BROWSERS.md](docs/BROWSERS.md).
+
+Not tested: Safari on a real Mac or iPhone, and more than two people editing one diagram at the same time.
 
 ## Licence
 

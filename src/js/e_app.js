@@ -69,7 +69,7 @@ function patchLayer(g,map,items){const next=new Map(),fresh=[];
   map.clear();for(const[k,o]of next)map.set(k,o);}
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
-function render(){
+function render(){_canvas=null;canvasRect();
   docRev++;const p=pg();applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
   _mmDirty=true;for(const f of[renderOverlay,renderMinimap,updateStatus,typeof renderExtras==='function'?renderExtras:null])try{if(f)f();}catch(err){console.warn(err);}   // the drawing itself stays usable
 }
@@ -82,9 +82,17 @@ function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.leng
   for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p))edges.push([e.id,itemMarkup(e,p,false,p.view.z)]);
   for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
   renderOverlay();}
+// Where the canvas is and whether the overview map is on screen. Asking the browser right after the content has
+// moved makes it lay out the whole page first (40 ms per frame with 1000 shapes in WebKit), so the answer is
+// kept until something can have changed it.
+let _canvas=null;const canvasRect=()=>{if(!_canvas){const r=svg.getBoundingClientRect();_canvas={left:r.left,top:r.top,width:r.width,height:r.height,map:$('#minimap').offsetParent!==null};}return _canvas;};
+{const o=new ResizeObserver(()=>{_canvas=null;});o.observe(stage);o.observe($('#minimap'));}
+// While a large page moves, labels are drawn without their outline, and not at all when they are too small to
+// read anyway: text is most of the work. Back to normal a moment after the last move.
+let _calmT=0;function whileMoving(){const p=pg();if(p.nodes.length<300)return;svg.classList.add('moving');svg.classList.toggle('far',p.view.z<.35);clearTimeout(_calmT);_calmT=setTimeout(()=>svg.classList.remove('moving','far'),160);}
 // The viewport moved: transform, grid, selection chrome (constant screen size), the overview map's
 // frame and the rulers.
-function renderView(){applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
+function renderView(){canvasRect();whileMoving();applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
 
 /* ---------- history & persistence ---------- */
 const hist={undo:[],redo:[],cur:null};
@@ -263,11 +271,11 @@ let mmBox=null,_mmDirty=true,_mmBounds=null,_mmNodes='';
 // Minimap: every node as a small coloured box plus the current viewport rectangle. The boxes and the
 // page bounds are rebuilt only after the page changed (_mmDirty); panning moves the frame. Skipped
 // while the minimap is hidden.
-function renderMinimap(){const mm=$('#mm');if(!mm||$('#minimap').offsetParent===null)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
+function renderMinimap(){const mm=$('#mm');if(!mm||!canvasRect().map)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
   if(_mmDirty){_mmDirty=false;_mmBounds=pageBounds(p);let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
       m+=`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`);}
     if(m!==_mmNodes){_mmNodes=m;mm.firstChild.innerHTML=m;}}
-  const b=_mmBounds;const r=svg.getBoundingClientRect();const v=p.view;
+  const b=_mmBounds;const r=canvasRect();const v=p.view;
   const vb={x:-v.x/v.z,y:-v.y/v.z,w:r.width/v.z,h:r.height/v.z};const all=unionBox([b||vb,vb]);const pad=40;mmBox={x:all.x-pad,y:all.y-pad,w:all.w+pad*2,h:all.h+pad*2};
   mm.setAttribute('viewBox',`${r1(mmBox.x)} ${r1(mmBox.y)} ${r1(mmBox.w)} ${r1(mmBox.h)}`);mm.setAttribute('preserveAspectRatio','xMidYMid meet');
   mm.lastChild.innerHTML=`<rect x="${r1(vb.x)}" y="${r1(vb.y)}" width="${r1(vb.w)}" height="${r1(vb.h)}" vector-effect="non-scaling-stroke" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5"/>`;}
