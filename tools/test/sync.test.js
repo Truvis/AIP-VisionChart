@@ -17,7 +17,7 @@ async function answer(q, r) {
   if (q.method === 'POST') { const d = { id: String(++n).padStart(16, '0'), v: [JSON.parse(b)] }; store.set(d.id, d); log.push('create'); return send(201, sum(d)); }
   const d = store.get(m[1]); if (!d) return m[1] ? send(404, { error: 'gone' }) : send(200, [...store.values()].map(sum));
   if (q.method === 'PUT') { if (+q.headers['if-match'] !== d.v.length) { log.push('409'); return send(409, { error: 'x', current: sum(d) }); } const j = JSON.parse(b); d.v.push(j); log.push((j.auto ? 'auto' : 'manual') + (j.note ? ':' + j.note : '')); return send(200, sum(d)); }
-  if (m[2] && !m[3]) return send(200, sum(d)); const rev = +m[3] || d.v.length; return send(200, d.v[rev - 1].doc, { etag: `"${rev}"` });
+  if (m[2] && !m[3]) return send(200, sum(d)); const rev = +m[3] || d.v.length; if (d.merged && d.merged.has(rev)) return send(404, { error: 'merged into a newer version' }); return send(200, d.v[rev - 1].doc, { etag: `"${rev}"` });
 }
 before(async () => {
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vc-sync-')), 'server.html'); execFileSync('python3', [path.join(root, 'build.py'), '--target', 'server', '--out', out]); page0 = fs.readFileSync(out, 'utf8');
@@ -54,6 +54,8 @@ test('questions wait until the open dialog is closed and nothing is being typed'
 test('server down: named versions and diagrams that were closed meanwhile are sent when it is back', async () => {
   const a = await open('offline'); down = true; await a.page.evaluate(async () => { edit('N1'); await srvSave(false, 'Offline version'); edit('N2'); await srvSave(true); blank(); }); await a.page.waitForTimeout(200); down = false; await a.page.evaluate(() => srvRetry());
   await a.until(() => /N2/.test(text(a.id)), 'N2 saved'); assert.deepEqual(log, ['manual:Offline version', 'auto']); assert.match(JSON.stringify(store.get(a.id).v[1].doc), /N1/); await a.close(); });
+test('reload with nothing changed here: the newer version is loaded without a question, even if ours was merged away', async () => {
+  const a = await open('merged'); await a.page.evaluate(async () => { edit('mine'); await srvSave(true); saveLocal(); }); theirs(a.id, 'NEWER'); store.get(a.id).merged = new Set([2]); await a.page.reload(); await a.page.waitForFunction(() => doc.title === 'NEWER', null, { timeout: 6000 }); assert.equal(await a.page.locator('.scrim').count(), 0); await a.close(); });
 test('two tabs of one browser: a reload never writes one tab over the other', async () => {
   const a = await open('tabs'); await a.page.evaluate(() => saveLocal()); const b = await openApp(browser, { url, ctx: a.ctx, ignore: /Failed to load/ }); await b.page.waitForFunction(() => srvLink()?.rev === 1);
   await a.page.evaluate(async () => { edit('from tab A'); await srvSave(true); await new Promise(r => setTimeout(r, 700)); });   // version 2, and stored in the browser

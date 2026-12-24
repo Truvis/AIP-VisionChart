@@ -170,7 +170,9 @@ Auto layout uses the same code.
 style cannot leak a value by forgetting to hide it. A style is a function
 `(model, theme, options) => { svg, w, h }` registered in `vrBuild` (`hl_board.js`). It must use plain hex
 colours and the `vrT` / `vrR` helpers, which escape text. Ordinary exports are redacted the same way by
-`withRedaction()`, which runs the exporter against a redacted copy of the document.
+`withRedaction()`, which runs the exporter against a redacted copy of the document (`redactDoc`). Redact before
+layout, never in the finished picture: there a long name is already split over several lines. A new dialog that
+exports something should show `shareField()` and run its exporter, file name included, through `withRedaction()`.
 
 ## Input
 

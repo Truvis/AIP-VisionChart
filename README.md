@@ -61,7 +61,7 @@ the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | a homelab | describe it in YAML, or import a `.homelab.json` | diagram, host pages, architecture board, IP plan |
 | only a picture of a diagram | **Import from an image** | a layer to trace, or a prompt that turns the picture into importable YAML |
 | a change to plan | save a named version, change the diagram | history with previews and one-click restore (Docker) |
-| to post it publicly | choose **Hide before sharing** | domain, addresses, MACs, Wi-Fi names and owners removed, in any export format |
+| to post it publicly | choose **Hide before sharing** | internet names, addresses, MACs, Wi-Fi names and owners hidden in the export; look it over before you post it (see below) |
 
 ### Import
 
@@ -109,8 +109,13 @@ A device without a recorded state gets a neutral dot; the board never claims tha
 goes for exposure: a database in a public container is listed as "on a public host", not as public.
 
 **File → Export** writes PNG, SVG, draw.io, CSV, Mermaid, Markdown, JSON and print / PDF. The **report builder**
-makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures. Every export can hide your
-domain, public addresses, MACs, Wi-Fi names, owners and, if you want, all private addresses.
+makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures.
+
+**Hide before sharing** is offered by the export dialog (print and file names included), the homelab YAML export,
+the report builder and the visual reports. It hides internet names, public addresses, MACs, Wi-Fi names, owners,
+e-mail addresses and, if you want, all private addresses. It works on patterns, so read the result before you
+publish it: a company or street name in a label, a serial number in a note or anything inside an embedded picture
+stays. The quick **Copy** and **Download** buttons in the network report always give you the full data.
 
 ### Search and checks
 
