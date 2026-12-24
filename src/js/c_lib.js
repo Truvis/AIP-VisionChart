@@ -239,6 +239,9 @@ const LIB=[];
 function I(type,name,cat,kw='',badge='none'){LIB.push({id:'i_'+cat+'_'+type+(badge!=='none'?'_'+badge:''),kind:'icon',type,name,cat,kw,w:64,h:64,style:{color:CAT[cat].c,fill:CAT[cat].c,tile:true,badge}});}
 // S(): register a basic or flowchart shape (drawn by shapeMarkup in d_core.js) with its default
 // size and optional style overrides.
+// The library entry behind an icon. Several entries share a glyph ("Server" and "Compromised host"): the badge
+// tells them apart, and without one the harmless entry is meant.
+function iconItem(type,badge){const a=LIB.filter(i=>i.kind==='icon'&&i.type===type),b=badge||'none',same=a.filter(i=>(i.style.badge||'none')===b),calm=l=>l.find(i=>i.cat!=='threat');return calm(same)||same[0]||calm(a)||a[0];}
 function S(type,name,cat,w,h,kw='',style={}){LIB.push({id:'s_'+type+'_'+cat,kind:'shape',type,name,cat,kw,w,h,style});}
 // Z(): register a container (zone, VLAN, subnet, swimlane, rack…). Containers own the shapes
 // placed inside them and move with them.

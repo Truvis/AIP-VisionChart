@@ -5,11 +5,11 @@ and the built file carries their notices with it: the js-yaml MIT notice sits at
 vendored script, and the IBM Plex copyright notice and full licence sit in an HTML comment just
 before the embedded fonts.
 
-## js-yaml 4.1.0
+## js-yaml 4.3.3
 
 - **What.** YAML parser, used only by homelab YAML import (`src/js/hl_yaml.js`).
-- **Where.** `src/js/vendor/js-yaml-4.1.0.js`. The code is the published `dist/js-yaml.min.js`
-  from the npm tarball `js-yaml-4.1.0.tgz`, unchanged, wrapped in a private function scope so
+- **Where.** `src/js/vendor/js-yaml-4.3.3.js`. The code is the published `dist/js-yaml.min.js`
+  from the npm tarball `js-yaml-4.3.3.tgz`, unchanged, wrapped in a private function scope so
   that only `jsyaml` is visible to the app. The tarball's sha512 is recorded in the file header.
 - **Source.** https://github.com/nodeca/js-yaml
 - **Licence.** MIT, Copyright (C) 2011-2015 by Vitaly Puzrin. Full text:

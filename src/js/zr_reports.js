@@ -88,14 +88,16 @@ function rptScope(){const scope=RPT.scope;const pages=scope==='page'||scope==='s
 // slow, so the live preview passes withImages=false and shows placeholders. Rows are sorted when the
 // user picked a sort column (natural order, so "port10" follows "port9"); empty cells take the
 // "empty cell" text.
-async function buildReport(withImages=true){const S=rptScope();const secs=[];
+// hide: a level of SHARE_LEVELS. The document is swapped for its redacted copy only while a part is being read,
+// never across an await, so nothing else can see or save the copy.
+async function buildReport(withImages=true,hide=shareLevel()){const D=hide==='none'?doc:redactedDoc(hide),X=f=>withDoc(D,f);const S=rptScope();const secs=[];
   for(const id of RPT.sections){const s=RPT_BY[id];if(!s)continue;
-    if(s.image){if(!withImages){secs.push({title:s.name,images:S.pages.map(pi=>({caption:pgName(pi),pending:true}))});continue;}const imgs=[];const cur=doc.active;
-      for(const pi of S.pages){doc.active=pi;try{const b=await exportPNG(2,false,S.sel);const bm=await createImageBitmap(b);imgs.push({caption:pgName(pi),png:new Uint8Array(await b.arrayBuffer()),w:bm.width,h:bm.height,blob:b});}catch(_){}}doc.active=cur;
+    if(s.image){if(!withImages){secs.push({title:s.name,images:X(()=>S.pages.map(pi=>({caption:pgName(pi),pending:true})))});continue;}const imgs=[];
+      for(const pi of S.pages){try{const[shot,cap]=X(()=>{const cur=doc.active;doc.active=pi;try{return[exportPNG(2,false,S.sel),pgName(pi)];}finally{doc.active=cur;}});const b=await shot;const bm=await createImageBitmap(b);imgs.push({caption:cap,png:new Uint8Array(await b.arrayBuffer()),w:bm.width,h:bm.height,blob:b});}catch(_){}}
       secs.push({title:s.name,images:imgs});continue;}
-    const cols=colsOf(s);let rows=s.rows(S);const so=RPT.sort[id];if(so&&so.col){const c=so.col,dir=so.dir==='desc'?-1:1;rows=rows.slice().sort((a,b)=>String(a[c]??'').localeCompare(String(b[c]??''),undefined,{numeric:true})*dir);}
+    const cols=colsOf(s);let rows=X(()=>s.rows(S));const so=RPT.sort[id];if(so&&so.col){const c=so.col,dir=so.dir==='desc'?-1:1;rows=rows.slice().sort((a,b)=>String(a[c]??'').localeCompare(String(b[c]??''),undefined,{numeric:true})*dir);}
     secs.push({title:s.name,cols:cols.map(c=>c[1]),keys:cols.map(c=>c[0]),rows:rows.map(r=>cols.map(c=>{const v=r[c[0]];return v==null||v===''?RPT.empty:String(v).replace(/ ↑$/,'');})),kv:!!s.kv});}
-  return{title:RPT.title||doc.title||'Network report',by:RPT.by,doc:doc.title||'',date:new Date().toLocaleString(undefined,{dateStyle:'long',timeStyle:'short'}),scope:S.scope==='all'?`All pages (${S.pages.length})`:S.scope==='sel'?`Selection on “${pgName(doc.active)}”`:`Page “${pgName(doc.active)}”`,sections:secs};}
+  return X(()=>({title:RPT.title||doc.title||'Network report',by:RPT.by,doc:doc.title||'',date:new Date().toLocaleString(undefined,{dateStyle:'long',timeStyle:'short'}),scope:S.scope==='all'?`All pages (${S.pages.length})`:S.scope==='sel'?`Selection on “${pgName(doc.active)}”`:`Page “${pgName(doc.active)}”`,sections:secs}));}
 
 /* ---------- small binary helpers: CRC-32, ZIP (deflate when the browser can), XML escaping ---------- */
 // CRC-32 table (polynomial 0xEDB88320, as ZIP requires).
@@ -116,7 +118,7 @@ async function makeZip(files){const parts=[],central=[];let off=0;const dt=new D
   const cdSize=central.reduce((a,b)=>a+b.length,0);const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdSize,true);e.setUint32(16,off,true);
   return new Blob([...parts,...central,new Uint8Array(e.buffer)]);}
 // XML escape that also drops characters XML 1.0 does not allow.
-const xe=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+const xe=s=>cleanText(s??'',1e9).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // Paper sizes in PDF points (1/72 inch): US Letter and A4.
 const PAPER={letter:[612,792],a4:[595.28,841.89]};
 
@@ -131,10 +133,10 @@ h2{font:600 17px/1.3 "IBM Plex Sans Condensed",system-ui,sans-serif;margin:26px 
 function u8b64(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s);}
 
 /* ---------- CSV / Markdown / JSON ---------- */
-const csvCell=v=>/[",\n\r]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':String(v);
+const csvCell=v=>csvq(v);   // jb_import.js: also defuses spreadsheet formulas
 // One CSV per table section (zipped together when there are several).
 function rptCSVfiles(R){return R.sections.filter(s=>s.rows).map(s=>[s.title.replace(/[^\w&]+/g,'-').replace(/^-|-$/g,'').toLowerCase()+'.csv','\ufeff'+[s.cols.map(csvCell).join(','),...s.rows.map(r=>r.map(csvCell).join(','))].join('\r\n')]);}
-function rptMD(R){const md=v=>String(v).replace(/\|/g,'\\|').replace(/\n/g,'<br>');return`# ${R.title}\n\n${[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join(' · ')}\n\n`+R.sections.map(s=>`## ${s.title}\n\n`+(s.images?s.images.map(im=>`*Picture: ${im.caption} (see the PDF, Word or HTML export)*`).join('\n\n'):s.rows.length?`| ${s.cols.map(md).join(' | ')} |\n|${s.cols.map(()=>' --- ').join('|')}|\n`+s.rows.map(r=>`| ${r.map(md).join(' | ')} |`).join('\n'):'_Nothing to list._')).join('\n\n')+'\n';}
+function rptMD(R){const md=v=>mdText(v).replace(/\n/g,'<br>');return`# ${mdText(R.title,1)}\n\n${mdText([R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join(' · '),1)}\n\n`+R.sections.map(s=>`## ${s.title}\n\n`+(s.images?s.images.map(im=>`*Picture: ${mdText(im.caption,1)} (see the PDF, Word or HTML export)*`).join('\n\n'):s.rows.length?`| ${s.cols.map(md).join(' | ')} |\n|${s.cols.map(()=>' --- ').join('|')}|\n`+s.rows.map(r=>`| ${r.map(md).join(' | ')} |`).join('\n'):'_Nothing to list._')).join('\n\n')+'\n';}
 function rptJSON(R){return JSON.stringify({title:R.title,document:R.doc,scope:R.scope,generated:new Date().toISOString(),preparedBy:R.by||undefined,sections:R.sections.filter(s=>s.rows).map(s=>({title:s.title,columns:s.cols,rows:s.rows.map(r=>Object.fromEntries(s.cols.map((c,i)=>[c,r[i]])))}))},null,1);}
 
 /* ---------- RTF ---------- */
@@ -174,7 +176,7 @@ const PDF_SUB={'→':'->','←':'<-','↔':'<->','↑':'^','●':'x','✓':'v','
 function pdfStr(s){let o='';for(let ch of String(s)){if(PDF_SUB[ch]){o+=PDF_SUB[ch];continue;}let c=ch.codePointAt(0);if(WIN[ch])c=WIN[ch];else if(c>255){o+='?';continue;}
     if(ch==='('||ch===')'||ch==='\\')o+='\\'+ch;else if(c<32)o+=' ';else if(c>126)o+='\\'+c.toString(8).padStart(3,'0');else o+=ch;}return o;}
 // Word-wrap text to a width with the Helvetica metrics, splitting words longer than a line.
-function wrapText(s,width,size,bold){const out=[];for(const para of String(s).split('\n')){let line='';for(const word of para.split(/(\s+)/)){if(!word)continue;const t=line+word;if(tw(t,size,bold)<=width||!line.trim()){if(tw(t,size,bold)>width&&!line.trim()){let chunk='';for(const ch of word){if(tw(chunk+ch,size,bold)>width&&chunk){out.push(chunk);chunk='';}chunk+=ch;}line=chunk;}else line=t;}else{out.push(line.trimEnd());line=word.trimStart();}}out.push(line.trimEnd());}return out.length?out:[''];}
+function rptWrap(s,width,size,bold){const out=[];for(const para of String(s).split('\n')){let line='';for(const word of para.split(/(\s+)/)){if(!word)continue;const t=line+word;if(tw(t,size,bold)<=width||!line.trim()){if(tw(t,size,bold)>width&&!line.trim()){let chunk='';for(const ch of word){if(tw(chunk+ch,size,bold)>width&&chunk){out.push(chunk);chunk='';}chunk+=ch;}line=chunk;}else line=t;}else{out.push(line.trimEnd());line=word.trimStart();}}out.push(line.trimEnd());}return out.length?out:[''];}
 // Pictures go into the PDF as JPEG (DCTDecode needs no extra decoder): the PNG is flattened onto
 // white and re-encoded at quality 0.9.
 async function jpegOf(blob){const bm=await createImageBitmap(blob);const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0);
@@ -188,17 +190,17 @@ async function rptPDF(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const lan
   const text=(s,x,yy,size,bold,col=C.ink)=>cur.ops.push(`BT /${bold?'F2':'F1'} ${size} Tf ${col} rg ${x.toFixed(2)} ${yy.toFixed(2)} Td (${pdfStr(s)}) Tj ET`);
   const rect=(x,yy,w,h,fill,stroke)=>cur.ops.push(`${fill?fill+' rg ':''}${stroke?stroke+' RG 0.5 w ':''}${x.toFixed(2)} ${yy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${fill&&stroke?'B':fill?'f':'S'}`);
   const ensure=h=>{if(y-h<M+18){newPage();return true;}return false;};
-  text(R.title,M,y-20,20,true);y-=30;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of wrapText(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
+  text(R.title,M,y-20,20,true);y-=30;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of rptWrap(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
   const imgObjs=[];
   for(const s of R.sections){ensure(60);text(s.title,M,y-14,13,true,C.accent);cur.ops.push(`${C.accent} RG 1.2 w ${M} ${(y-19).toFixed(2)} m ${M+UW} ${(y-19).toFixed(2)} l S`);y-=28;
     if(s.images){for(const im of s.images){if(!im.blob)continue;const j=await jpegOf(im.blob);let w=UW,h=w*j.h/j.w;const maxH=PH-2*M-60;if(h>maxH){h=maxH;w=h*j.w/j.h;}ensure(h+20);const id=imgObjs.length;imgObjs.push(j);cur.imgs.push(id);
         cur.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(M+(UW-w)/2).toFixed(2)} ${(y-h).toFixed(2)} cm /Im${id} Do Q`);y-=h+4;text(im.caption,M,y-9,8.5,false,C.muted);y-=20;}continue;}
     if(!s.rows.length){text('Nothing to list.',M,y-10,9.5,false,C.muted);y-=20;continue;}
     const W=colWidths(s,UW);const fs=8.5,lh=10.5,pad=4;
-    const drawRow=(cells,head,zebra)=>{const lines=cells.map((v,i)=>wrapText(v,W[i]-2*pad,fs,head));const h=Math.max(...lines.map(l=>l.length))*lh+2*pad;
+    const drawRow=(cells,head,zebra)=>{const lines=cells.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,head));const h=Math.max(...lines.map(l=>l.length))*lh+2*pad;
       let x=M;cells.forEach((_,i)=>{rect(x,y-h,W[i],h,head?C.head:zebra?C.zebra:null,C.line);lines[i].forEach((l,k)=>text(l,x+pad,y-pad-fs-k*lh+1.5,fs,head||(s.kv&&i===0)));x+=W[i];});y-=h;};
     const header=()=>{if(!s.kv)drawRow(s.cols,true,false);};header();
-    s.rows.forEach((r,ri)=>{const est=Math.max(...r.map((v,i)=>wrapText(v,W[i]-2*pad,fs,false).length))*lh+2*pad;if(ensure(est)){header();}drawRow(r,false,ri%2===1);});y-=14;}
+    s.rows.forEach((r,ri)=>{const est=Math.max(...r.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,false).length))*lh+2*pad;if(ensure(est)){header();}drawRow(r,false,ri%2===1);});y-=14;}
   /* serialise */
   const objs=[];const add=s=>{objs.push(s);return objs.length;};const font1=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),font2=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const imgIds=imgObjs.map(j=>add({stream:j.bytes,dict:`<< /Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>`}));
@@ -271,7 +273,7 @@ const rptCanSave=f=>STANDALONE||f!=='rtf';
 // Build the report in the chosen format and save it. The last result is kept on
 // window.__lastReport for automated checks.
 async function exportReport(){const fmt=RPT.format;if(!rptCanSave(fmt)){toast('RTF downloads work in the offline file. Pick Word for a document you can edit here.');return;}
-  const R=await buildReport(['pdf','docx','rtf','html'].includes(fmt));const base=slug(RPT.title||doc.title||'report');let name,data;
+  const R=await buildReport(['pdf','docx','rtf','html'].includes(fmt));const base=slug(R.title||'report');let name,data;
   if(fmt==='pdf'){name=base+'.pdf';data=await rptPDF(R);}else if(fmt==='docx'){name=base+'.docx';data=await rptDOCX(R);}else if(fmt==='rtf'){name=base+'.rtf';data=new Blob([rptRTF(R)],{type:'application/rtf'});}
   else if(fmt==='xlsx'){name=base+'.xlsx';data=await rptXLSX(R);}else if(fmt==='html'){name=base+'.html';data=rptHTML(R,true);}else if(fmt==='md'){name=base+'.md';data=rptMD(R);}else if(fmt==='json'){name=base+'.json';data=rptJSON(R);}
   else{const f=rptCSVfiles(R);if(f.length===1){name=base+'-'+f[0][0];data=f[0][1];}else{name=base+'-csv.zip';data=await makeZip(f);}}
@@ -295,13 +297,14 @@ function openReportBuilder(){const S=rptScope();const counts={};for(const s of R
      <div class="fld"><span>Format</span><div class="rfmts">${RPT_FORMATS.map(([k,l,x])=>`<label class="rfmt${rptCanSave(k)?'':' off'}${RPT.format===k?' on':''}"><input type="radio" name="rfmt" value="${k}"${RPT.format===k?' checked':''}${rptCanSave(k)?'':' disabled'}> <b>${l}</b><small>${x}</small></label>`).join('')}</div>${STANDALONE?'':'<small class="muted">RTF downloads work in the offline file.</small>'}</div>
      <div class="row2"><label class="fld"><span>Paper</span><select id="rPaper"><option value="letter"${RPT.paper==='letter'?' selected':''}>US Letter</option><option value="a4"${RPT.paper==='a4'?' selected':''}>A4</option></select></label><label class="fld"><span>Orientation</span><select id="rOrient"><option value="landscape"${RPT.orient==='landscape'?' selected':''}>Landscape</option><option value="portrait"${RPT.orient==='portrait'?' selected':''}>Portrait</option></select></label></div>
      <label class="fld"><span>Show empty cells as</span><input type="text" id="rEmpty" value="${xe(RPT.empty)}" placeholder="(blank)" maxlength="12"></label>
+     ${shareField('rHide')}
      <div class="racts"><button class="btn" id="rPrev">Preview</button><button class="btn primary" id="rGo">Export</button></div><p class="muted rnote">Files are made in your browser. Nothing is uploaded.</p></div></div><div id="rPreview" hidden></div>`,'','lg');
   const keep=()=>{rptSave();};
   d.addEventListener('change',async e=>{const t=e.target;
     if(t.dataset.ron){const id=t.dataset.ron;if(t.checked){if(!RPT.sections.includes(id))RPT.sections.push(id);}else RPT.sections=RPT.sections.filter(x=>x!==id);keep();openReportBuilder();return;}
     if(t.dataset.rcol){const[sid,c]=t.dataset.rcol.split('|');const cur=colsOf(RPT_BY[sid]).map(x=>x[0]);const all=RPT_BY[sid].cols.map(x=>x[0]);let next=t.checked?all.filter(k=>cur.includes(k)||k===c):cur.filter(k=>k!==c);if(!next.length){t.checked=true;toast('Keep at least one column');return;}RPT.cols[sid]=next;keep();openReportBuilder();return;}
     if(t.dataset.rsort){RPT.sort[t.dataset.rsort]=Object.assign(RPT.sort[t.dataset.rsort]||{},{col:t.value});keep();return;}if(t.dataset.rdir){RPT.sort[t.dataset.rdir]=Object.assign(RPT.sort[t.dataset.rdir]||{},{dir:t.value});keep();return;}
-    if(t.name==='rfmt'){RPT.format=t.value;d.querySelectorAll('.rfmt').forEach(l=>l.classList.toggle('on',!!l.querySelector('input:checked')));keep();return;}if(t.id==='rPaper'){RPT.paper=t.value;keep();}if(t.id==='rOrient'){RPT.orient=t.value;keep();}});
+    if(t.name==='rfmt'){RPT.format=t.value;d.querySelectorAll('.rfmt').forEach(l=>l.classList.toggle('on',!!l.querySelector('input:checked')));keep();return;}if(t.id==='rPaper'){RPT.paper=t.value;keep();}if(t.id==='rOrient'){RPT.orient=t.value;keep();}if(t.id==='rHide')LS.set('patchbay.share',t.value);});
   d.addEventListener('input',e=>{const t=e.target;if(t.id==='rTitle')RPT.title=t.value;if(t.id==='rBy')RPT.by=t.value;if(t.id==='rEmpty')RPT.empty=t.value;keep();});
   d.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
     if(b.dataset.rpre){RPT.sections=RPT_PRESETS[b.dataset.rpre].slice();keep();openReportBuilder();return;}

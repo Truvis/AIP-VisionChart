@@ -86,6 +86,8 @@ window.addEventListener('keydown',e=>{if(e.defaultPrevented||keyCapture)return;i
   if((k==='Enter'||k==='Space')&&e.target.closest&&e.target.closest('button,a,summary,[role=menuitem],[role=tab],[role=button]'))return;
   if(document.querySelector('.menu')&&['Enter','ArrowUp','ArrowDown','Home','End'].includes(k))return;
   const id=keyMap.get(k);if(!id){if(keyDefaults.has(k))e.stopImmediatePropagation();return;}
+  // In the middle of a drag only undo works (it cancels the drag): anything else could remove what is being dragged.
+  if(op&&op.moved&&id!=='undo'){e.stopImmediatePropagation();e.preventDefault();return;}
   e.stopImmediatePropagation();let r;try{r=KCMD[id].a(e);}catch(err){console.warn(err);}if(r!==false)e.preventDefault();},true);
 /* menus show the current keys */
 // Menu item label -> command id, so menus show the user's keys rather than the defaults.

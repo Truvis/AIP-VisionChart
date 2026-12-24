@@ -7,7 +7,7 @@
     "check:static": "node check-static.js",
     "check:offline": "node check-offline.js",
     "check": "node check-static.js && node check-offline.js",
-    "test": "node --test test/import.test.js test/edit.test.js test/report.test.js test/security.test.js test/speed.test.js",
+    "test": "node --test test/import.test.js test/edit.test.js test/report.test.js test/security.test.js test/sync.test.js test/speed.test.js",
     "test:server": "node test/server.e2e.js",
     "measure": "node measure.js",
     "screenshots": "node screenshots.js"

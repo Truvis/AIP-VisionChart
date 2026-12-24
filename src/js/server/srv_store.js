@@ -6,24 +6,30 @@
  * page's own origin, which the page's Content-Security-Policy also enforces.
  *
  * How a diagram and the server stay in step:
- *   - Every diagram that is opened gets a session id (doc.uid). LINKS maps it to { id, rev }: the diagram
- *     on the server and the revision this browser last saw. The map, not the document, holds the link, so
+ *   - Every diagram that is opened gets a session id (doc.uid). LINKS maps it to { id, rev, h }: the diagram
+ *     on the server, the revision this browser last saw, and a checksum of its content. The map, not the document, holds the link, so
  *     undoing back to another diagram can never write that diagram's content over this one.
  *   - Ctrl+S saves by hand and creates the diagram on first use. After that, changes are sent two seconds
  *     after the last edit as autosaves, which the server merges into one version per stretch of work.
+ *   - Saves go out one at a time, in order (QUEUE). Each holds the content of the moment it was asked for, so
+ *     opening another diagram, or naming a version while an autosave is on its way, loses nothing.
  *   - Each save names the revision it is based on. If someone else saved in between, the server refuses
- *     and the user chooses: take theirs, keep both, or overwrite. No choice destroys the other version.
- *   - The normal autosave in this browser keeps running, so work survives a server that is down.
+ *     and the user chooses: take theirs, keep both, or overwrite. No choice destroys the other version. If the
+ *     diagram is no longer open there is nobody to ask, so the edits are kept as a separate copy.
+ *   - The normal autosave in this browser keeps running, so work survives a server that is down. It notes the
+ *     revision it is based on (patchbay.srvbase): two tabs share the autosave but not their revisions.
  */
 /* ============================== SERVER STORAGE ============================== */
 const LINKS=(()=>{try{const m=JSON.parse(LS.get('patchbay.srv')||'{}');return m&&typeof m==='object'&&!Array.isArray(m)?m:{};}catch(_){return{};}})();
-const SRV={ready:false,signedIn:false,password:true,busy:false,again:false,timer:0,sent:new Map(),asking:false,maxBytes:25<<20};
+const SRV={ready:false,signedIn:false,password:true,timer:0,retry:0,sent:new Map(),unsent:[],asking:false,told:'',tab:uid(),maxBytes:25<<20};
 // Store the link of one diagram. Other tabs keep theirs in the same place, so only this key is changed.
 function linksSave(key){let m={};try{m=JSON.parse(LS.get('patchbay.srv')||'{}')||{};}catch(_){}delete m[key];if(LINKS[key])m[key]=LINKS[key];const old=Object.keys(m);for(const k of old.slice(0,Math.max(0,old.length-40)))delete m[k];LS.set('patchbay.srv',JSON.stringify(m));}
 const srvLink=()=>doc.uid?LINKS[doc.uid]:undefined;
 // The document as it is sent. View (pan and zoom) and the session id stay out, so scrolling around is
 // not a change, and two saves of the same content are recognised as equal.
 const srvBody=()=>JSON.stringify(doc,(k,v)=>k==='view'||k==='uid'?undefined:v);
+// Checksum of a body, to tell whether anything changed since a revision. Not for security.
+function srvHash(s){let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677);}return(a>>>0).toString(36)+(b>>>0).toString(36)+s.length.toString(36);}
 class SrvError extends Error{constructor(status,data){super(data&&data.error||(status?`the server answered ${status}`:'the server cannot be reached'));this.status=status;this.data=data||{};}}
 // The only request function. path is always below /api of this page's own origin.
 async function srvApi(method,path,body,headers){let r;try{r=await fetch('/api'+path,{method,headers:Object.assign(body===undefined?{}:{'Content-Type':'application/json'},headers||{}),body,credentials:'same-origin',cache:'no-store',redirect:'error'});}catch(_){throw new SrvError(0);}
@@ -38,40 +44,63 @@ function srvStatus(t){const el=$('#stSrv');if(!el)return;const l=srvLink();el.te
 // check: afterwards, compare the open diagram with the server (not needed when a save follows anyway).
 function srvSignIn(check=true){return new Promise(res=>{const d=openDialog('Sign in',`<p class="muted" style="margin:0">Diagrams on this server are protected by a password. Work you have open stays in this browser meanwhile.</p><label class="fld"><span>Password</span><input id="srvPw" type="password" autocomplete="current-password"></label><p id="srvPwMsg" class="hly-err" role="alert" style="margin:0"></p>`,`<button class="btn" data-x>Work without the server</button><button class="btn primary" id="srvPwGo">Sign in</button>`,'sm');
     const i=d.querySelector('#srvPw'),go=d.querySelector('#srvPwGo');i.focus();i.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();if(e.key==='Enter')go.click();});
-    go.onclick=async()=>{if(!i.value)return;go.disabled=true;try{await srvApi('POST','/login',JSON.stringify({password:i.value}));SRV.signedIn=SRV.ready=true;closeDialog();srvStatus();if(check)srvCheck();res(true);}catch(e){d.querySelector('#srvPwMsg').textContent=e.status===401?'That password is not right.':e.message+'.';go.disabled=false;i.select();}};
+    go.onclick=async()=>{if(!i.value)return;go.disabled=true;try{await srvApi('POST','/login',JSON.stringify({password:i.value}));SRV.signedIn=SRV.ready=true;closeDialog();srvStatus();if(check){srvCheck();if(SRV.unsent.length)srvRetry();}res(true);}catch(e){d.querySelector('#srvPwMsg').textContent=e.status===401?'That password is not right.':e.message+'.';go.disabled=false;i.select();}};
     new MutationObserver((_,o)=>{if(!d.isConnected){o.disconnect();res(SRV.signedIn);}}).observe(document.body,{childList:true});});}
 
 /* ---------- saving ---------- */
 // The document restored at start-up has no session id yet. Give it one, and give the same one to its
 // undo steps, so undoing an edit does not look like switching to another diagram.
-function srvUid(){if(doc.uid)return;doc.uid=uid();for(const e of[...hist.undo,...hist.redo])if(e&&e.h){const o=JSON.parse(e.h);if(!o.uid){o.uid=doc.uid;e.h=JSON.stringify(o);}}hist.cur=hsnap(hist.cur);}
-// Save now. auto: autosave (silent, merged in history). Returns true when the server has the content.
+function srvUid(){if(doc.uid)return;doc.uid=uid();for(const e of[...hist.undo,...hist.redo])if(e&&e.h){const o=JSON.parse(e.h);if(!o.uid){o.uid=doc.uid;e.h=JSON.stringify(o);}}hist.cur=hsnap(hist.cur);scheduleSave();}   // stored here too, or a reload would lose the link
+// Save now. auto: autosave (silent, merged in history). note: name of the version. Resolves to true when the
+// server has the content.
+const QUEUE=[];   // QUEUE[0] is on its way
 async function srvSave(auto,note=''){if(!SRV.signedIn){if(auto)return false;if(!await srvSignIn(false))return false;}
-  if(SRV.busy){SRV.again=true;return false;}clearTimeout(SRV.timer);SRV.timer=0;
-  srvUid();const key=doc.uid,body=srvBody(),link=LINKS[key];if(!link&&auto)return false;
-  if(auto&&SRV.sent.get(key)===body)return true;if(body.length>SRV.maxBytes){srvStatus('Too large for the server · kept in this browser');if(!auto)toast('This diagram is larger than the server accepts. Export it as a file instead.',6000);return false;}
-  SRV.busy=true;srvStatus('Saving to the server…');const pay=`{"doc":${body},"auto":${!!auto},"note":${JSON.stringify(note)}}`;
-  try{const r=link?await srvApi('PUT','/diagrams/'+link.id,pay,{'If-Match':String(link.rev)}):await srvApi('POST','/diagrams',pay);
-    LINKS[key]={id:r.data.id,rev:r.data.rev};SRV.sent.set(key,body);SRV.ready=true;linksSave(key);srvStatus();if(!auto)toast(link?`Saved on the server as version ${r.data.rev}`:'Saved on the server. Changes from now on are saved there automatically.',link?2200:4500);return true;}
-  catch(e){SRV.ready=e.status!==0;srvStatus();if(e.status===409)srvConflict(key,e.data.current);
-    else if(e.status===401&&!auto)setTimeout(async()=>{if(await srvSignIn(false))srvSave(false,note);});   // the session ended: ask, then save
-   else if(e.status===404&&link){delete LINKS[key];linksSave(key);srvStatus();toast('This diagram is no longer on the server (deleted or in the trash). Ctrl+S saves it as a new one.',7000);}
-    else if(e.status===0){SRV.timer=setTimeout(()=>srvSave(true),15000);if(!auto)toast('The server cannot be reached. Your work is kept in this browser and sent when the server is back.',6000);}else if(!auto||e.status!==401)toast('Not saved on the server: '+e.message,6000);return false;}
-  finally{SRV.busy=false;if(SRV.again){SRV.again=false;srvLater(200);}}}
+  clearTimeout(SRV.timer);SRV.timer=0;srvUid();const key=doc.uid,body=srvBody();if(!LINKS[key]&&auto)return false;
+  const last=QUEUE.filter(j=>j.key===key).pop();if(auto&&(last?last.body:SRV.sent.get(key))===body)return last?last.done:true;
+  // The limit is in bytes; only text that could reach it is measured.
+  if(body.length*3>SRV.maxBytes&&new Blob([body]).size>SRV.maxBytes){srvStatus('Too large for the server · kept in this browser');if(!auto)toast('This diagram is larger than the server accepts. Export it as a file instead.',6000);return false;}
+  return srvQueue({key,body,auto:!!auto,note,title:doc.title||'Untitled diagram'});}
+function srvQueue(j){j.done=new Promise(r=>j.end=r);const w=QUEUE.length>1&&QUEUE[QUEUE.length-1];
+  if(w&&w.key===j.key&&w.auto){QUEUE.pop();j.done.then(w.end);}   // an autosave that has not left yet is replaced by the newer content
+  QUEUE.push(j);if(QUEUE.length===1)srvPump();return j.done;}
+async function srvPump(){while(QUEUE.length){const j=QUEUE[0];let ok=false;try{ok=await srvSend(j);}catch(e){toast('Not saved on the server: '+e.message,6000);}QUEUE.shift();j.end(ok);}}
+// Take every waiting save of one diagram out of the queue (the one on its way stays).
+function srvUnqueue(key){const a=[];for(let i=QUEUE.length-1;i>0;i--)if(QUEUE[i].key===key)a.unshift(...QUEUE.splice(i,1));a.forEach(j=>j.end(false));return a;}
+async function srvSend(j){const link=LINKS[j.key],here=()=>doc.uid===j.key;if(!link&&j.auto)return false;if(here())srvStatus('Saving to the server…');
+  const pay=t=>`{"doc":${t},"auto":${j.auto},"note":${JSON.stringify(j.note)}}`;
+  try{const r=link?await srvApi('PUT','/diagrams/'+link.id,pay(j.body),{'If-Match':String(link.rev)}):await srvApi('POST','/diagrams',pay(j.body));
+    LINKS[j.key]={id:r.data.id,rev:r.data.rev,h:srvHash(j.body)};SRV.sent.set(j.key,j.body);SRV.ready=true;SRV.told='';linksSave(j.key);srvBase(j.key);srvStatus();
+    if(!j.auto)toast(link?`Saved on the server as version ${r.data.rev}`:'Saved on the server. Changes from now on are saved there automatically.',link?2200:4500);return true;}
+  catch(e){SRV.ready=e.status!==0;srvStatus();
+    if(e.status===409){const all=[j,...srvUnqueue(j.key)],top=all[all.length-1],note=all.map(x=>x.note).filter(Boolean).pop()||'';
+      if(here())srvConflict(j.key,e.data.current,note);
+      else{const d=JSON.parse(top.body);d.title=top.title+' (my copy)';const c=(await srvApi('POST','/diagrams',JSON.stringify({doc:d,note}))).data;LINKS[j.key]={id:c.id,rev:c.rev};linksSave(j.key);toast(`“${top.title}” was changed elsewhere too. Your last edits to it are on the server as “${d.title}”.`,9000);}}
+    else if(e.status===404&&link){delete LINKS[j.key];linksSave(j.key);srvStatus();toast('This diagram is no longer on the server (deleted or in the trash). Ctrl+S saves it as a new one.',7000);}
+    else if(e.status===401||e.status===0||e.status===429||e.status>=500){   // kept, and sent when the server takes it
+      if(j.auto)SRV.unsent=SRV.unsent.filter(x=>!(x.auto&&x.key===j.key));SRV.unsent.push(j);
+      if(e.status===401){if(!j.auto)whenFree(()=>srvSignIn(false).then(ok=>ok&&srvRetry()));}
+      else{clearTimeout(SRV.retry);SRV.retry=setTimeout(srvRetry,15000);if(!j.auto||e.status&&SRV.told!==e.message)toast(e.status?`Not saved on the server: ${e.message}. Your work is kept in this browser and sent again shortly.`:'The server cannot be reached. Your work is kept in this browser and sent when the server is back.',6000);SRV.told=e.message;}}
+    else if(!j.auto||SRV.told!==e.message){SRV.told=e.message;toast('Not saved on the server: '+e.message,6000);}return false;}}
+// Send what could not be sent: named versions and diagrams that are no longer open as they were, then the
+// open diagram as it is now.
+function srvRetry(){clearTimeout(SRV.retry);if(!SRV.signedIn)return;for(const j of SRV.unsent.splice(0))if(!j.auto||j.key!==doc.uid)srvQueue({key:j.key,body:j.body,auto:j.auto,note:j.note,title:j.title});if(srvLink())srvSave(true);}
 function srvLater(ms=2000){if(!srvLink()||!SRV.signedIn||SRV.asking)return;clearTimeout(SRV.timer);SRV.timer=setTimeout(()=>srvSave(true),ms);}
-// Every local autosave is followed by one to the server.
-const _slV0=saveLocal;saveLocal=function(){const r=_slV0.apply(this,arguments);if(!restoring)srvLater();return r;};
+// Every local autosave is followed by one to the server. Beside it stands the revision it is based on:
+// written by the tab that made the autosave, and raised only by that tab's own saves.
+const srvBaseGet=()=>{try{return JSON.parse(LS.get('patchbay.srvbase')||'{}')||{};}catch(_){return{};}};
+function srvBase(key){const b=srvBaseGet();if(key&&(b.tab!==SRV.tab||b.uid!==key))return;const u=key||doc.uid;LS.set('patchbay.srvbase',JSON.stringify({uid:u||'',rev:LINKS[u]?.rev||0,h:LINKS[u]?.h,tab:SRV.tab}));}
+const _slV0=saveLocal;saveLocal=function(){const r=_slV0.apply(this,arguments);if(!restoring){srvBase();srvLater();}return r;};
 
 // Someone else saved in between. Each way out keeps both versions somewhere.
-function srvConflict(key,cur){if(SRV.asking||doc.uid!==key)return;SRV.asking=true;const v=cur.versions&&cur.versions[0];
+function srvConflict(key,cur,note=''){if(SRV.asking||doc.uid!==key)return;SRV.asking=true;srvStatus('Changed by someone else');whenFree(()=>{if(doc.uid!==key){SRV.asking=false;srvStatus();return;}const v=cur.versions&&cur.versions[0];
   const d=openDialog('Changed by someone else',`<p style="margin:0;line-height:1.5">“${esc(cur.title)}” was saved from another browser${v?` at ${esc(new Date(v.time).toLocaleString())}`:''} (version ${cur.rev}) while you were working on an older version.</p>
    <ul class="srvchoice"><li><b>Load theirs</b> shows their version. Yours stays in Undo.</li><li><b>Save mine as a copy</b> puts yours on the server as a separate diagram.</li><li><b>Replace theirs</b> saves yours as the newest version. Theirs stays in the version history.</li></ul>`,
    `<button class="btn" id="cfTheirs">Load theirs</button><button class="btn" id="cfOver">Replace theirs</button><button class="btn primary" id="cfCopy">Save mine as a copy</button>`,'sm');
   const done=()=>{SRV.asking=false;closeDialog();};
-  d.querySelector('#cfTheirs').onclick=()=>{done();srvOpen(cur.id);};
-  d.querySelector('#cfOver').onclick=()=>{done();LINKS[key]={id:cur.id,rev:cur.rev};srvSave(false);};
-  d.querySelector('#cfCopy').onclick=()=>{done();delete LINKS[key];doc.title=(doc.title||'Untitled diagram')+' (my copy)';$('#docTitle').value=doc.title;commit();srvSave(false);};
-  new MutationObserver((_,o)=>{if(!d.isConnected){o.disconnect();SRV.asking=false;srvStatus();}}).observe(document.body,{childList:true});}
+  d.querySelector('#cfTheirs').onclick=()=>{done();srvOpen(cur.id,0,false);};
+  d.querySelector('#cfOver').onclick=()=>{done();LINKS[key]={id:cur.id,rev:cur.rev};srvSave(false,note);};
+  d.querySelector('#cfCopy').onclick=()=>{done();delete LINKS[key];doc.title=(doc.title||'Untitled diagram')+' (my copy)';$('#docTitle').value=doc.title;commit();srvSave(false,note);};
+  new MutationObserver((_,o)=>{if(!d.isConnected){o.disconnect();SRV.asking=false;srvStatus();}}).observe(document.body,{childList:true});});}
 
 /* ---------- opening ---------- */
 let _srvOpening=false;
@@ -79,19 +108,23 @@ let _srvOpening=false;
 // link inside a file is ignored: it could point at a diagram that has moved on since.
 const _odV0=openDoc;openDoc=function(d){if(d&&typeof d==='object'&&Array.isArray(d.pages)&&!_srvOpening){if(srvLink())srvSave(true);   // edits of the last two seconds, before the diagram changes
     d.uid=uid();}const r=_odV0.apply(this,arguments);srvStatus();return r;};
-for(const f of[()=>{const u=undo;undo=function(){const r=u.apply(this,arguments);srvStatus();return r;};},()=>{const u=redo;redo=function(){const r=u.apply(this,arguments);srvStatus();return r;};}])f();
-async function srvOpen(id,rev){try{const r=await srvApi('GET','/diagrams/'+id+(rev?'/versions/'+rev:''));const d=r.data;if(!d||d.app!=='patchbay')throw new Error('that is not a diagram');
+// Undo and redo can lead to another diagram too. The one left behind is not saved then: on the way back it was
+// undone step by step, and that must not replace the work the server has.
+const srvAround=f=>function(){const was=doc.uid;const r=f.apply(this,arguments);if(doc.uid!==was){clearTimeout(SRV.timer);SRV.timer=0;}srvStatus();return r;};undo=srvAround(undo);redo=srvAround(redo);
+// keep: first save what is open (not after a conflict, where the user has just decided against it).
+async function srvOpen(id,rev,keep=true){try{if(keep&&srvLink()&&!await srvSave(true)&&SRV.asking)return false;const r=await srvApi('GET','/diagrams/'+id+(rev?'/versions/'+rev:''));const d=r.data;if(!d||d.app!=='patchbay')throw new Error('that is not a diagram');
     let cur=+(r.etag||'').replace(/\D/g,'');if(rev)cur=(await srvApi('GET','/diagrams/'+id+'/versions')).data.rev;
-    if(srvLink())await srvSave(true);d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave(d.uid);_srvOpening=true;try{openDoc(d);}finally{_srvOpening=false;}
-    if(!rev)SRV.sent.set(d.uid,srvBody());srvStatus();toast(rev?`Version ${rev} is back as the current diagram. Undo returns to the newer one.`:'Opened '+doc.title,rev?5000:2200);if(rev)srvSave(false,`Restored version ${rev}`);return true;}
+    d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave(d.uid);_srvOpening=true;try{if(openDoc(d)===false){delete LINKS[d.uid];linksSave(d.uid);return false;}}finally{_srvOpening=false;}
+    if(!rev){const b=srvBody();SRV.sent.set(d.uid,b);LINKS[d.uid].h=srvHash(b);linksSave(d.uid);}srvStatus();toast(rev?`Version ${rev} is back as the current diagram. Undo returns to the newer one.`:'Opened '+doc.title,rev?5000:2200);if(rev)srvSave(false,`Restored version ${rev}`);return true;}
   catch(e){toast('Could not open it: '+e.message,5000);return false;}}
 
 // At start-up and after signing in: is there something newer on the server than what this browser kept?
-async function srvCheck(){const l=srvLink();if(!l||!SRV.signedIn)return;const key=doc.uid;try{const m=(await srvApi('GET','/diagrams/'+l.id+'/versions')).data;if(doc.uid!==key)return;
-    if(m.rev===l.rev){const now=(await srvApi('GET','/diagrams/'+l.id)).data;if(doc.uid===key&&JSON.stringify(now)===srvBody()){SRV.sent.set(key,srvBody());srvStatus();}else srvSave(true);return;}
+async function srvCheck(){const key=doc.uid,l=srvLink();if(!l||!SRV.signedIn)return;const get=async p=>(await srvApi('GET','/diagrams/'+l.id+p)).data;
+  try{const m=await get('/versions'),now=JSON.stringify(await get(''));if(doc.uid!==key||srvLink()!==l||QUEUE.length)return;   // saved or changed meanwhile: that save settles it
+    if(now===srvBody()){LINKS[key]={id:l.id,rev:m.rev,h:srvHash(now)};linksSave(key);SRV.sent.set(key,now);srvBase(key);srvStatus();return;}
+    if(m.rev===l.rev){srvSave(true);return;}
     // Unchanged here since the revision we know: just take the newer one. Otherwise ask.
-    let same=false;try{const old=(await srvApi('GET','/diagrams/'+l.id+'/versions/'+l.rev)).data;same=JSON.stringify(old)===srvBody();}catch(_){}
-    if(same)srvOpen(l.id);else srvConflict(key,Object.assign({},m,{versions:m.versions.slice(-1)}));}
+    if(l.h===srvHash(srvBody()))srvOpen(l.id,0,false);else srvConflict(key,Object.assign({},m,{versions:m.versions.slice(-1)}));}
   catch(e){if(e.status===404){delete LINKS[key];linksSave(key);}srvStatus();}}
 
 /* ---------- dialogs ---------- */
@@ -107,7 +140,7 @@ async function openServer(trash=false){if(!SRV.signedIn&&!await srvSignIn())retu
         case'del':await srvApi('DELETE','/diagrams/'+id);if(id===here){delete LINKS[doc.uid];linksSave(doc.uid);srvStatus();}toast(`“${name}” is in the trash`);openServer();break;
         case'restore':await srvApi('POST','/trash/'+id+'/restore');toast(`“${name}” is back`);openServer(true);break;
         case'purge':confirmBox(`Delete “${name}” for good?`,'All of its versions are removed from the server. This cannot be undone.','Delete for good',async()=>{try{await srvApi('DELETE','/trash/'+id);}catch(err){toast('Not deleted: '+err.message,5000);}openServer(true);});break;
-        case'out':await srvApi('POST','/logout');SRV.signedIn=false;closeDialog();srvStatus();toast('Signed out. The open diagram stays in this browser.');break;
+        case'out':if(srvLink())await srvSave(true);await srvApi('POST','/logout');SRV.signedIn=false;closeDialog();srvStatus();toast('Signed out. The open diagram stays in this browser.');break;
         case'backup':{const a=document.createElement('a');a.href='/api/backup';a.download='';document.body.appendChild(a);a.click();a.remove();b.disabled=false;}}}
     catch(err){b.disabled=false;toast(err.message,5000);}});}
 // What changed between two documents, counted by item id.
@@ -137,4 +170,6 @@ try{KCMD.save.l='Save on the server';KCMD.save.a=()=>srvSave(false);KCMDS.push({
 .srvlist button[aria-selected=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.srvprev{overflow:hidden;display:flex;flex-direction:column;min-width:0}.srvprev p{margin:0 0 8px;font-size:12.5px}#srvPic{flex:1;min-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}#srvPic svg{width:100%;height:100%;display:block}
 @media (max-width:760px){.srvhist{grid-template-columns:1fr;grid-template-rows:200px 1fr}}`;document.head.appendChild(c);}
 (async()=>{try{const m=(await srvApi('GET','/me')).data;SRV.ready=true;SRV.signedIn=m.signedIn;SRV.password=m.password;SRV.maxBytes=m.maxBytes||SRV.maxBytes;}catch(_){}
+  // A big diagram is still being read from IndexedDB at this point.
+  while(restoring)await new Promise(r=>setTimeout(r,50));const b=srvBaseGet(),l=srvLink();if(l&&b.uid===doc.uid&&b.rev>0&&b.rev<l.rev)LINKS[doc.uid]={id:l.id,rev:b.rev,h:b.h};if(b.uid===doc.uid)srvBase();
   srvStatus();if(SRV.ready&&!SRV.signedIn)srvSignIn();else srvCheck();})();

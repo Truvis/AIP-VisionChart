@@ -27,8 +27,9 @@ async function unzip(buf){const dv=new DataView(buf),u8=new Uint8Array(buf);let 
   for(let k=0;k<n;k++){if(dv.getUint32(off,true)!==0x02014b50)break;const method=dv.getUint16(off+10,true),csize=dv.getUint32(off+20,true),nl=dv.getUint16(off+28,true),xl=dv.getUint16(off+30,true),cl=dv.getUint16(off+32,true),lho=dv.getUint32(off+42,true);
     const name=td.decode(u8.subarray(off+46,off+46+nl));off+=46+nl+xl+cl;if(name.endsWith('/'))continue;const lnl=dv.getUint16(lho+26,true),lxl=dv.getUint16(lho+28,true);const data=u8.subarray(lho+30+lnl+lxl,lho+30+lnl+lxl+csize);
     out.push({name,method,data});}
-  const res=[];for(const f of out){if(!/\.(svg|png|jpe?g|gif|webp)$/i.test(f.name)||/(^|\/)(__MACOSX|\.)/.test(f.name))continue;let bytes=f.data;
-    if(f.method===8)bytes=await inflateBytes(f.data);else if(f.method!==0)continue;res.push({name:f.name,bytes});}
+  const res=[];let left=100<<20;for(const f of out){   // 4 MB for one icon and 100 MB in all: several entries may point at the same data
+    if(left<=0)throw new Error('it unpacks to more than 100 MB');if(!/\.(svg|png|jpe?g|gif|webp)$/i.test(f.name)||/(^|\/)(__MACOSX|\.)/.test(f.name))continue;let bytes=f.data;
+    if(f.method===8)try{bytes=await inflateBytes(f.data,4<<20);}catch(_){left-=4<<20;continue;}else if(f.method!==0)continue;left-=bytes.length;if(bytes.length>4<<20)continue;res.push({name:f.name,bytes});}
   return res;}
 // Bytes -> base64, in 32 KB chunks to stay under the argument-count limit of
 // String.fromCharCode.apply.

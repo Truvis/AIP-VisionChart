@@ -139,8 +139,8 @@ function normalizeRacks(p=pg()){let k=0;for(const r of p.nodes.filter(isRack)){c
     for(const d of bad){snapRackDevices([d.id]);k++;}}return k;}
 const _cmRk0=commit;commit=function(){try{if(typeof pg==='function'&&pg())normalizeRacks(pg());}catch(_){}return _cmRk0.apply(this,arguments);};
 /* a pasted or duplicated rack goes beside the original (then further right past any rack already there), not 20 px on top of it */
-const _pfR0=pasteFragment;pasteFragment=function(frag,cx,cy,offset){try{if(cx==null&&frag&&Array.isArray(frag.nodes)&&frag.nodes.some(isRack)){const off=offset??20;const b=unionBox(frag.nodes.map(labelBox));
+const _pfR0=pasteFragment;pasteFragment=function(frag,cx,cy,offset,noCommit){try{if(cx==null&&frag&&Array.isArray(frag.nodes)&&frag.nodes.some(isRack)){const off=offset??20;const b=unionBox(frag.nodes.map(labelBox));
     const racks=pg().nodes.filter(isRack);let x=b.x+b.w+40;const placed=pg().nodes.filter(n=>n.kind==='rackdev');const boxes=[...racks,...placed].map(labelBox);const hit=X=>boxes.find(q=>q.x<X+b.w+40&&q.x+q.w+40>X&&q.y<b.y+b.h&&q.y+q.h>b.y);let guard=0,q;while((q=hit(x))&&guard++<200)x=q.x+q.w+40;
     const dx=x-b.x-off,dy=-off;frag=JSON.parse(JSON.stringify(frag));frag.nodes.forEach(n=>{n.x+=dx;n.y+=dy;});
     (frag.edges||[]).forEach(e=>{e.pts=(e.pts||[]).map(q=>({x:q.x+dx,y:q.y+dy}));for(const k of['s','t'])if(e[k]&&!e[k].id&&e[k].x!=null)e[k]={x:e[k].x+dx,y:e[k].y+dy};});}}catch(_){}
-  return _pfR0.call(this,frag,cx,cy,offset);};
+  return _pfR0.call(this,frag,cx,cy,offset,noCommit);};

@@ -95,7 +95,7 @@ func setupAuth(s *Store, password string) (a *Auth, generated string, err error)
 	if b, err = json.Marshal(pf); err != nil {
 		return nil, "", err
 	}
-	return newAuth(pf), generated, s.writeFile("password.json", b)
+	return newAuth(pf), generated, s.writeFile("password.json", asIs(b))
 }
 
 func peer(r *http.Request) string {
@@ -131,20 +131,29 @@ func (a *Auth) allow(client string) bool {
 	return true
 }
 
-// login returns a new session token, or "" for a wrong password.
-func (a *Auth) login(client, password string) string {
+// login returns a new session token, "" for a wrong password, or tooMany. The brake is asked only when it is
+// this attempt's turn, so a team that signs in at the same moment does not count as many guesses.
+func (a *Auth) login(client, password string) (token string, tooMany bool) {
 	a.slots <- struct{}{}
+	if !a.allow(client) {
+		<-a.slots
+		return "", true
+	}
 	ok := subtle.ConstantTimeCompare(hashPassword(password, a.pw.Salt, a.pw.Rounds), a.pw.Hash) == 1
+	if ok {
+		a.mu.Lock()
+		delete(a.fails, client)
+		a.mu.Unlock()
+	}
 	<-a.slots
 	if !ok {
-		return ""
+		return "", false
 	}
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
-	token := base64.RawURLEncoding.EncodeToString(raw)
+	token = base64.RawURLEncoding.EncodeToString(raw)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	delete(a.fails, client)
 	now := a.now()
 	for k, s := range a.sessions {
 		if a.expired(s, now) || len(a.sessions) >= maxSessions {
@@ -152,7 +161,7 @@ func (a *Auth) login(client, password string) string {
 		}
 	}
 	a.sessions[sha256.Sum256([]byte(token))] = session{now, now}
-	return token
+	return token, false
 }
 
 func (a *Auth) expired(s session, now time.Time) bool {

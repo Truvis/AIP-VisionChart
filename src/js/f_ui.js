@@ -152,12 +152,14 @@ function openQuick(x,y,ctx){closeFloating();const q=document.createElement('div'
 // each category the user opened or closed (localStorage patchbay.cats).
 const catOrder=['basic','zones','net','sec','soc','ident','threat','compute','data','cloud','homelab','rack','dfd','flow','iso'];
 const defaultOpen=new Set(['recent','my','basic','zones','net','sec','threat','homelab']);
-let catState={};try{catState=JSON.parse(LS.get('patchbay.cats')||'{}');}catch(_){}
+let catState={};try{const o=JSON.parse(LS.get('patchbay.cats')||'{}');if(o&&typeof o==='object')catState=o;}catch(_){}
 // Recently used items (patchbay.recent) and the user's saved "My shapes" (patchbay.my).
-const recent=()=>{try{return JSON.parse(LS.get('patchbay.recent')||'[]');}catch(_){return[];}};
+// Stored lists are read defensively: a damaged entry must not stop the app from starting.
+const storedList=(k,ok)=>{try{const a=JSON.parse(LS.get(k)||'[]');return Array.isArray(a)?a.filter(ok):[];}catch(_){return[];}};
+const recent=()=>storedList('patchbay.recent',x=>typeof x==='string');
 // Move an item to the front of the recent list (twelve kept).
 function pushRecent(id){if(!id)return;const r=recent().filter(x=>x!==id);r.unshift(id);LS.set('patchbay.recent',JSON.stringify(r.slice(0,12)));if(!$('#libSearch').value)renderLibrary();}
-const myShapes=()=>{try{return JSON.parse(LS.get('patchbay.my')||'[]');}catch(_){return[];}};
+const myShapes=()=>storedList('patchbay.my',x=>x&&typeof x==='object'&&typeof x.id==='string');
 // Save the selected shapes, plus the connectors between them, as a reusable "My shapes"
 // fragment (newest first, forty kept). Fragments are stored in localStorage, not in the diagram.
 function saveToMy(){const ns=selNodes();if(!ns.length)return;const f=fragmentOf(ns,selEdges());const name=ns.length===1?(ns[0].label||'Shape'):`${ns.length} shapes`;const my=myShapes();my.unshift({id:'my_'+uid(),name,frag:f});
@@ -323,7 +325,7 @@ function renderProps(){
         <div class="fld"><span>ATT&CK techniques</span>${inp('n','data.attack',ns,'text','class="mono" placeholder="T1059.001, T1003.001"')}</div>
         <div class="fld"><span>STRIDE threats</span><div class="stride">${'STRIDE'.split('').map(c=>`<label title="${{S:'Spoofing',T:'Tampering',R:'Repudiation',I:'Information disclosure',D:'Denial of service',E:'Elevation of privilege'}[c]}"><input type="checkbox" data-s="n" data-k="data.stride.${c}" data-t="bool" ${common(ns,'data.stride.'+c)?'checked':''}><span>${c}</span></label>`).join('')}</div></div></div>`;
       if(one){h+=`<div class="sec"><h4>Notes</h4><textarea rows="4" data-s="n" data-k="data.notes" data-t="str" placeholder="Hardening notes, open findings, owners…">${esc(one.data?.notes||'')}</textarea></div>`;
-        const cf=one.data?.custom||[];h+=`<div class="sec"><h4>Custom fields</h4>${cf.map((kv,i)=>`<div class="kv"><input type="text" data-cf="${i}" data-cfk="0" value="${esc(kv[0])}" placeholder="Field"><input type="text" data-cf="${i}" data-cfk="1" value="${esc(kv[1])}" placeholder="Value"><button class="ibtn" data-cfdel="${i}" title="Remove field"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`).join('')}<button class="btn" data-act="cfadd">Add field</button></div>`;}
+        const cf=Array.isArray(one.data?.custom)?one.data.custom:[];h+=`<div class="sec"><h4>Custom fields</h4>${cf.map((kv,i)=>`<div class="kv"><input type="text" data-cf="${i}" data-cfk="0" value="${esc(kv[0])}" placeholder="Field"><input type="text" data-cf="${i}" data-cfk="1" value="${esc(kv[1])}" placeholder="Value"><button class="ibtn" data-cfdel="${i}" title="Remove field"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>`).join('')}<button class="btn" data-act="cfadd">Add field</button></div>`;}
     }
     // Position, size and rotation for a single shape, then order, align, distribute and structure.
     if(t==='arrange'){
@@ -369,7 +371,7 @@ function renderProps(){
   body.innerHTML=h;body.scrollTop=scroll;
 }
 // Human-readable kind for the inspector title.
-function kindName(n){if(!n)return'';if(n.kind==='icon'){const it=LIB.find(i=>i.kind==='icon'&&i.type===n.type);return it?it.name:'Icon';}if(n.kind==='container')return n.type==='rack'?'Rack':'Zone';if(n.kind==='rackdev')return'Rack device';if(n.kind==='iso')return'Isometric block';if(n.kind==='image')return'Image';return n.type==='text'?'Text':n.type==='note'?'Sticky note':'Shape';}
+function kindName(n){if(!n)return'';if(n.kind==='icon'){const it=iconItem(n.type,n.style?.badge);return it?it.name:'Icon';}if(n.kind==='container')return n.type==='rack'?'Rack':'Zone';if(n.kind==='rackdev')return'Rack device';if(n.kind==='iso')return'Isometric block';if(n.kind==='image')return'Image';return n.type==='text'?'Text':n.type==='note'?'Sticky note':'Shape';}
 $('#propTabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;const mode=selNodes().length?'node':selEdges().length?'edge':'page';propTab[mode]=b.dataset.tab;renderProps();});
 function targets(scope){return scope==='n'?selNodes():scope==='e'?selEdges():[pg()];}
 // Convert a control's raw value: numbers are clamped to the input's min / max and rotation is
@@ -479,18 +481,26 @@ function openFind(){const d=openDialog('Find in diagram',`<input id="findD" type
 function openDialog(title,body,foot,size=''){closeDialog();closeFloating();const s=document.createElement('div');s.className='scrim';s.innerHTML=`<div class="dlg ${size}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><header role="none"><h3>${esc(title)}</h3><button class="ibtn" data-x title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><div class="body">${body}</div>${foot?`<footer role="none">${foot}</footer>`:''}</div>`;
   document.body.appendChild(s);s.addEventListener('click',e=>{if(e.target===s||e.target.closest('[data-x]'))closeDialog();});return s;}
 function closeDialog(){$$('.scrim').forEach(s=>s.remove());}
+// For questions nobody asked for (another tab or another person changed the diagram): run f once no dialog is
+// open and nothing is being typed or dragged, because opening a dialog replaces the open one and takes the keys.
+let lastInput_=0;for(const t of['keydown','pointerdown','pointermove'])window.addEventListener(t,e=>{if(t!=='pointermove'||e.buttons)lastInput_=Date.now();},{capture:true,passive:true});
+function whenFree(f){if(document.querySelector('.scrim')||ui.editing||Date.now()-lastInput_<700)setTimeout(()=>whenFree(f),250);else f();}
 function confirmBox(title,msg,okLabel,fn){openDialog(title,`<p style="margin:0;line-height:1.5">${esc(msg)}</p>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="cfOk">${esc(okLabel)}</button>`,'sm');$('#cfOk').onclick=()=>{closeDialog();fn();};$('#cfOk').focus();}
 function newDiagram(){confirmBox('Start a new diagram?','The current diagram is replaced in this browser. Export it first if you want a copy. You can undo this.','Start new',()=>{const d=newDoc();openDoc(d,true);});}
 // Open a diagram object. It must carry app 'patchbay' and at least one page; missing fields are
 // filled with defaults so files from older versions open. Opening is an ordinary commit, so undo
 // returns to the previous diagram (keepHist is accepted for callers but not used here).
-function openDoc(d,keepHist){if(!d||d.app!=='patchbay'||!Array.isArray(d.pages)||!d.pages.length){toast('That file isn’t a VisionChart diagram');return;}
+function openDoc(d,keepHist){if(!d||d.app!=='patchbay'||!Array.isArray(d.pages)||!d.pages.length){toast('That file isn’t a VisionChart diagram');return false;}
   d.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};p.layers=p.layers?.length?p.layers:[{id:'L1',name:'Base',visible:true,locked:false}];p.activeLayer=p.activeLayer||p.layers[0].id;p.settings=Object.assign(newPage('').settings,p.settings||{});p.nodes=p.nodes||[];p.edges=p.edges||[];
     p.nodes.forEach(n=>{n.style=Object.assign(defaultStyle(n.kind),n.style||{});n.data=n.data||{};n.layer=n.layer||p.layers[0].id;n.rot=n.rot||0;});p.edges.forEach(e=>{e.pts=e.pts||[];e.style=Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:'arrow',flow:false,fs:11,text:'auto'},e.style||{});e.data=e.data||{};e.layer=e.layer||p.layers[0].id;});});
-  d.active=clamp(d.active||0,0,d.pages.length-1);doc=d;sel.clear();commit();refreshAll();requestAnimationFrame(()=>fit());}
+  d.active=clamp(d.active||0,0,d.pages.length-1);
+  // Shown first and stored after that: commit() starts the autosave, and a document that cannot be shown must not
+  // replace the one that can. Returns false when nothing was opened.
+  const before=doc;doc=d;sel.clear();try{refreshAll();}catch(err){console.warn(err);doc=before;refreshAll();toast('That diagram cannot be shown, so it was not opened. Yours is unchanged.',7000);return false;}
+  commit();requestRender();requestAnimationFrame(()=>fit());return true;}
 function refreshAll(){renderPages();render();renderProps();updateUndo();}
 // File > Open: read a .json chosen by the user.
-$('#fileJson').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const fr=new FileReader();fr.onload=()=>{try{openDoc(JSON.parse(fr.result));toast('Opened '+f.name);}catch(_){toast('Couldn’t read that file. Choose a .json exported from VisionChart.');}};fr.readAsText(f);});
+$('#fileJson').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const fr=new FileReader();fr.onload=()=>{try{if(openDoc(JSON.parse(fr.result))!==false)toast('Opened '+f.name);}catch(_){toast('Couldn’t read that file. Choose a .json exported from VisionChart.');}};fr.readAsText(f);});
 $('#fileImg').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';readImage(f);});
 
 // Shortcuts and gestures reference.

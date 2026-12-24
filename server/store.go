@@ -3,14 +3,17 @@
 //	<data>/diagrams/<id>/meta.json        title, current revision, list of versions
 //	<data>/diagrams/<id>/v/<rev>.json.gz  the document as it was saved at that revision
 //	<data>/trash/<id>/                    deleted diagrams, same layout
+//	<data>/gone/<id>/                     deleted for good, about to be removed
 //
 // Plain files keep backup and recovery simple: copy the directory, or read a version with zcat. Every
-// write goes to a temporary file that is synced and renamed, so a crash leaves the old file or the new
-// one, never half of one. All paths are opened through os.Root, which refuses to leave the data
+// write goes to a temporary file that is synced and renamed, and the directory is synced too, so a crash or a
+// power cut leaves the old file or the new one, never half of one, and a save that was confirmed stays.
+// Version files never change once written; that is what lets a backup run beside saving. All paths are opened through os.Root, which refuses to leave the data
 // directory even if an id were ever wrong.
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
@@ -19,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"regexp"
@@ -73,6 +77,12 @@ type Store struct {
 	keep        int           // autosave versions kept per diagram
 	maxDiagrams int
 	now         func() time.Time
+	log         *slog.Logger
+	lockFile    *os.File
+
+	backups  int             // backups being downloaded; files they may still need are not removed
+	later    []string        // … but remembered here
+	reported map[string]bool // damaged diagrams already in the log
 }
 
 func openStore(dir string, merge time.Duration, keep int) (*Store, error) {
@@ -80,31 +90,82 @@ func openStore(dir string, merge time.Duration, keep int) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range []string{"diagrams", "trash"} {
+	for _, d := range []string{"diagrams", "trash", "gone"} {
 		if err := root.Mkdir(d, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}
 	}
-	s := &Store{root: root, merge: merge, keep: keep, maxDiagrams: 5000, now: func() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }}
+	s := &Store{root: root, merge: merge, keep: keep, maxDiagrams: 5000, log: slog.New(slog.DiscardHandler), reported: map[string]bool{}, now: func() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }}
 	return s, s.writable()
+}
+
+// tidy removes what a crash can leave behind: diagrams that were being deleted for good, and the temporary
+// files that backups used in earlier versions.
+func (s *Store) tidy() {
+	for _, dir := range []string{"gone", "."} {
+		for _, name := range s.names(dir) {
+			if dir == "gone" || strings.HasPrefix(name, ".backup-") {
+				_ = s.root.RemoveAll(path.Join(dir, name))
+			}
+		}
+	}
+}
+
+func (s *Store) names(dir string) []string {
+	d, err := s.root.Open(dir)
+	if err != nil {
+		return nil
+	}
+	defer d.Close()
+	names, _ := d.Readdirnames(-1)
+	return names
+}
+
+// remove deletes a file or directory nothing refers to any more. While a backup runs it waits.
+func (s *Store) remove(name string) {
+	if s.backups > 0 {
+		s.later = append(s.later, name)
+		return
+	}
+	_ = s.root.RemoveAll(name)
+}
+
+// syncDir makes renames and new entries in a directory survive a power cut.
+func (s *Store) syncDir(names ...string) error {
+	for _, name := range names {
+		d, err := s.root.Open(name)
+		if err != nil {
+			return err
+		}
+		err = d.Sync()
+		d.Close()
+		if err != nil && !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, os.ErrInvalid) {
+			return err
+		}
+	}
+	return nil
 }
 
 // writable proves that the volume accepts writes; also used by the health check.
 func (s *Store) writable() error {
-	if err := s.writeFile(".probe", []byte("ok")); err != nil {
+	if err := s.writeFile(".probe", asIs([]byte("ok"))); err != nil {
 		return fmt.Errorf("data directory is not writable: %w", err)
 	}
 	return s.root.Remove(".probe")
 }
 
-// writeFile replaces a file atomically.
-func (s *Store) writeFile(name string, data []byte) error {
+func asIs(data []byte) func(io.Writer) error {
+	return func(w io.Writer) error { _, err := w.Write(data); return err }
+}
+
+// writeFile replaces a file atomically; fill writes the content.
+func (s *Store) writeFile(name string, fill func(io.Writer) error) error {
 	tmp := name + ".tmp"
 	f, err := s.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err = f.Write(data); err == nil {
+	if err = fill(f); err == nil {
 		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
@@ -115,8 +176,9 @@ func (s *Store) writeFile(name string, data []byte) error {
 	}
 	if err != nil {
 		_ = s.root.Remove(tmp)
+		return err
 	}
-	return err
+	return s.syncDir(path.Dir(name))
 }
 
 func versionPath(area, id string, rev int) string {
@@ -141,6 +203,13 @@ func (s *Store) readMeta(area, id string) (Meta, error) {
 	if m.ID != id || len(m.Versions) == 0 {
 		return m, fmt.Errorf("%s/%s/meta.json is damaged", area, id)
 	}
+	// Where the directory is decides whether a diagram is deleted. The date is only information, and may be
+	// missing or left over when the disk was full while it was moved.
+	if area == "diagrams" {
+		m.Deleted = time.Time{}
+	} else if m.Deleted.IsZero() {
+		m.Deleted = m.Updated
+	}
 	return m, nil
 }
 
@@ -149,53 +218,69 @@ func (s *Store) writeMeta(area string, m Meta) error {
 	if err != nil {
 		return err
 	}
-	return s.writeFile(path.Join(area, m.ID, "meta.json"), b)
+	return s.writeFile(path.Join(area, m.ID, "meta.json"), asIs(b))
 }
 
-// docInfo checks that data is a VisionChart document and returns what the lists show about it. The
-// document itself is stored as it came; the browser cleans it again whenever it opens one.
+// docInfo checks that data, which must be valid JSON, is a VisionChart document and returns what the lists
+// show about it. The document itself is stored as it came; the browser cleans it again whenever it opens one.
 func docInfo(data []byte) (title string, pages, items int, err error) {
-	var d struct {
-		App   string `json:"app"`
-		Title string `json:"title"`
-		Pages []struct {
-			Nodes []json.RawMessage `json:"nodes"`
-			Edges []json.RawMessage `json:"edges"`
-		} `json:"pages"`
-	}
-	if json.Unmarshal(data, &d) != nil || d.App != "patchbay" || len(d.Pages) == 0 {
+	app, s := "", &scanner{b: data}
+	count := func() { s.skip(); items++ }
+	s.object(func(key string) {
+		switch key {
+		case "app":
+			app = text(s.skip())
+		case "title":
+			title = text(s.skip())
+		case "pages":
+			pages, items = 0, 0
+			s.array(func() {
+				pages++
+				s.object(func(key string) {
+					if key == "nodes" || key == "edges" {
+						s.array(count)
+						return
+					}
+					s.skip()
+				})
+			})
+		default:
+			s.skip()
+		}
+	})
+	if app != "patchbay" || pages == 0 {
 		return "", 0, 0, errBadDoc
 	}
-	for _, p := range d.Pages {
-		items += len(p.Nodes) + len(p.Edges)
-	}
-	title = strings.TrimSpace(d.Title)
+	title = strings.TrimSpace(title)
 	if r := []rune(title); len(r) > 200 {
 		title = string(r[:200])
 	}
 	if title == "" {
 		title = "Untitled diagram"
 	}
-	return title, len(d.Pages), items, nil
+	return title, pages, items, nil
 }
 
 func (s *Store) list(area string) ([]Meta, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	dir, err := s.root.Open(area)
+	s.mu.Lock() // reported is written
+	defer s.mu.Unlock()
+	d, err := s.root.Open(area)
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
-	entries, err := dir.ReadDir(-1)
+	names, err := d.Readdirnames(-1)
+	d.Close()
 	if err != nil {
 		return nil, err
 	}
 	out := []Meta{}
-	for _, e := range entries {
-		// A directory that cannot be read is skipped, so one damaged diagram does not hide the others.
-		if m, err := s.readMeta(area, e.Name()); err == nil {
+	for _, name := range names {
+		// One damaged diagram does not hide the others, but the log says so.
+		if m, err := s.readMeta(area, name); err == nil {
 			out = append(out, m.summary())
+		} else if !s.reported[area+name] {
+			s.reported[area+name] = true
+			s.log.Error("a diagram cannot be listed", "directory", path.Join(area, name), "err", err.Error())
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
@@ -208,8 +293,9 @@ func (s *Store) meta(id string) (Meta, error) {
 	return s.readMeta("diagrams", id)
 }
 
-// read returns the document at a revision; rev 0 means the current one.
-func (s *Store) read(id string, rev int) (Meta, []byte, error) {
+// open returns the gzip file with the document at a revision; rev 0 means the current one. The file stays
+// readable after the lock is released, even if the version is dropped from the history meanwhile.
+func (s *Store) open(id string, rev int) (Meta, *os.File, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	m, err := s.readMeta("diagrams", id)
@@ -221,30 +307,19 @@ func (s *Store) read(id string, rev int) (Meta, []byte, error) {
 	}
 	f, err := s.root.Open(versionPath("diagrams", id, rev))
 	if errors.Is(err, os.ErrNotExist) {
-		return m, nil, errNotFound
+		err = errNotFound
 	}
-	if err != nil {
-		return m, nil, err
-	}
-	defer f.Close()
-	z, err := gzip.NewReader(f)
-	if err != nil {
-		return m, nil, err
-	}
-	data, err := io.ReadAll(z)
-	return m, data, err
+	return m, f, err
 }
 
 func (s *Store) writeVersion(id string, rev int, data []byte) error {
-	var buf bytes.Buffer
-	z := gzip.NewWriter(&buf)
-	if _, err := z.Write(data); err != nil {
-		return err
-	}
-	if err := z.Close(); err != nil {
-		return err
-	}
-	return s.writeFile(versionPath("diagrams", id, rev), buf.Bytes())
+	return s.writeFile(versionPath("diagrams", id, rev), func(w io.Writer) error {
+		z := gzip.NewWriter(w)
+		if _, err := z.Write(data); err != nil {
+			return err
+		}
+		return z.Close()
+	})
 }
 
 func (s *Store) create(data []byte, note string) (Meta, error) {
@@ -254,30 +329,33 @@ func (s *Store) create(data []byte, note string) (Meta, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d, err := s.root.Open("diagrams"); err == nil {
-		names, _ := d.Readdirnames(-1)
-		d.Close()
-		if len(names) >= s.maxDiagrams {
-			return Meta{}, errTooMany
-		}
+	if len(s.names("diagrams")) >= s.maxDiagrams {
+		return Meta{}, errTooMany
 	}
 	raw := make([]byte, 8)
 	_, _ = rand.Read(raw)
 	id := hex.EncodeToString(raw)
-	if err := s.root.MkdirAll(path.Join("diagrams", id, "v"), 0o700); err != nil {
-		return Meta{}, err
-	}
-	now := s.now()
+	dir, now := path.Join("diagrams", id), s.now()
 	m := Meta{ID: id, Title: title, Rev: 1, Created: now, Updated: now, Versions: []Version{{Rev: 1, Time: now, Since: now, Bytes: len(data), Pages: pages, Items: items, Note: note}}}
-	if err := s.writeVersion(id, 1, data); err != nil {
+	if err = s.root.MkdirAll(path.Join(dir, "v"), 0o700); err == nil {
+		err = s.writeVersion(id, 1, data)
+	}
+	if err == nil {
+		err = s.writeMeta("diagrams", m)
+	}
+	if err == nil {
+		err = s.syncDir("diagrams")
+	}
+	if err != nil { // a full disk, for example: leave nothing half made
+		_ = s.root.RemoveAll(dir)
 		return Meta{}, err
 	}
-	return m, s.writeMeta("diagrams", m)
+	return m, nil
 }
 
 // save stores a new revision if base is still the current one. Consecutive autosaves within the merge
 // window replace each other, so history shows stretches of work rather than keystrokes; anything saved
-// by hand, and the version before it, is never replaced.
+// by hand or given a name, and the version before it, is never replaced.
 func (s *Store) save(id string, base int, data []byte, note string, auto bool) (Meta, error) {
 	title, pages, items, err := docInfo(data)
 	if err != nil {
@@ -293,12 +371,13 @@ func (s *Store) save(id string, base int, data []byte, note string, auto bool) (
 		return m, conflictError{m}
 	}
 	now := s.now()
+	auto = auto && note == ""
 	v := Version{Rev: m.Rev + 1, Time: now, Since: now, Bytes: len(data), Pages: pages, Items: items, Auto: auto, Note: note}
 	if err := s.writeVersion(id, v.Rev, data); err != nil {
 		return m, err
 	}
 	var drop []int
-	if last := m.Versions[len(m.Versions)-1]; auto && last.Auto && now.Sub(last.Since) < s.merge {
+	if last := m.Versions[len(m.Versions)-1]; auto && last.Auto && !now.Before(last.Since) && now.Sub(last.Since) < s.merge { // not after the clock was set back
 		v.Since = last.Since
 		drop = append(drop, last.Rev)
 		m.Versions = m.Versions[:len(m.Versions)-1]
@@ -326,7 +405,7 @@ func (s *Store) save(id string, base int, data []byte, note string, auto bool) (
 	}
 	// Only once meta.json no longer mentions them. A crash in between leaves an unused file, not a gap.
 	for _, rev := range drop {
-		_ = s.root.Remove(versionPath("diagrams", id, rev))
+		s.remove(versionPath("diagrams", id, rev))
 	}
 	return m, nil
 }
@@ -346,7 +425,11 @@ func (s *Store) move(id, from, to string) (Meta, error) {
 	if err := s.root.Rename(path.Join(from, id), path.Join(to, id)); err != nil {
 		return m, err
 	}
-	return m, s.writeMeta(to, m)
+	// The diagram has moved. A full disk must not turn that into an error: deleting is how space is made.
+	if err := s.writeMeta(to, m); err != nil {
+		s.log.Warn("the date of deletion was not stored", "id", id, "err", err.Error())
+	}
+	return m, s.syncDir(from, to)
 }
 
 // purge removes a diagram from the trash for good.
@@ -356,5 +439,103 @@ func (s *Store) purge(id string) error {
 	if _, err := s.readMeta("trash", id); err != nil {
 		return err
 	}
-	return s.root.RemoveAll(path.Join("trash", id))
+	// Renamed first, so it disappears at once and completely, whatever happens while it is removed.
+	if err := s.root.Rename(path.Join("trash", id), path.Join("gone", id)); err != nil {
+		return err
+	}
+	s.remove(path.Join("gone", id))
+	return s.syncDir("trash")
+}
+
+// writeBackup puts a ZIP of all diagrams and the trash into w. The password file is not included. The list
+// is taken in one moment. The files are then read one by one without holding up saving, however slow the
+// receiver is: version files never change, and remove leaves them in place until the backup is done.
+func (s *Store) writeBackup(w io.Writer) error {
+	type entry struct {
+		area string
+		meta Meta
+		raw  string // instead: one file of a diagram whose meta.json is damaged, for repair by hand
+	}
+	var all []entry
+	s.mu.Lock()
+	for _, area := range []string{"diagrams", "trash"} {
+		for _, id := range s.names(area) {
+			dir := path.Join(area, id)
+			if m, err := s.readMeta(area, id); err == nil {
+				all = append(all, entry{area: area, meta: m})
+			} else {
+				all = append(all, entry{raw: path.Join(dir, "meta.json")})
+				for _, f := range s.names(path.Join(dir, "v")) {
+					all = append(all, entry{raw: path.Join(dir, "v", f)})
+				}
+			}
+		}
+	}
+	s.backups++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.backups--; s.backups == 0 {
+			for _, name := range s.later {
+				_ = s.root.RemoveAll(name)
+			}
+			s.later = nil
+		}
+	}()
+	z := zip.NewWriter(w)
+	add := func(name string, t time.Time, r io.Reader) error {
+		e, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: t})
+		if err == nil {
+			_, err = io.Copy(e, r)
+		}
+		return err
+	}
+	for _, x := range all {
+		if x.raw != "" {
+			if f, err := s.root.Open(x.raw); err == nil {
+				err = add(x.raw, s.now(), f)
+				f.Close()
+				if err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		b, err := json.MarshalIndent(x.meta, "", " ")
+		if err == nil {
+			err = add(path.Join(x.area, x.meta.ID, "meta.json"), x.meta.Updated, bytes.NewReader(b))
+		}
+		if err != nil {
+			return err
+		}
+		for _, v := range x.meta.Versions {
+			f, err := s.find(x.meta.ID, v.Rev)
+			if errors.Is(err, os.ErrNotExist) { // lost earlier; the rest is still worth having
+				s.log.Error("a version is missing", "id", x.meta.ID, "rev", v.Rev)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			err = add(versionPath(x.area, x.meta.ID, v.Rev), v.Time, f)
+			f.Close()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return z.Close()
+}
+
+// find opens a version file wherever its diagram is now; it may have been moved during a backup.
+func (s *Store) find(id string, rev int) (f *os.File, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, area := range []string{"diagrams", "trash", "gone"} {
+		if f, err = s.root.Open(versionPath(area, id, rev)); err == nil {
+			return f, nil
+		}
+	}
+	return nil, err
 }

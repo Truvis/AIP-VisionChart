@@ -53,7 +53,7 @@ const HL_LISTS={hw:{t:'Hardware',one:'part',cols:[['label','Part','CPU'],['value
 const HL_POOL_GROUP=['kind','count','label','sub'],HL_POOL_DISK=['name','role','used','size','pct','free'];
 const hlPct=v=>{const p=parseFloat(String(v).replace(',','.'));return Number.isFinite(p)?String(Math.max(0,Math.min(100,Math.round(p*10)/10))):'';};
 // Cleaned text: control characters removed, length capped.
-const hlStr=(v,n=300)=>v==null?'':String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').slice(0,n);
+const hlStr=(v,n=300)=>v==null||typeof v==='object'?'':String(v).slice(0,n*4).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'').slice(0,n);
 function hlCleanList(a,k){const L=HL_LISTS[k];if(!L)return[];return(Array.isArray(a)?a:[]).filter(x=>x&&typeof x==='object'&&!Array.isArray(x)).slice(0,200).map(x=>{const o={};
     for(const[c]of L.cols){if(x[c]!=null&&x[c]!=='')o[c]=hlStr(x[c],c==='note'||c==='sub'||c==='used'?300:160);}
     if(k==='pools'&&o.pct!=null){const p=parseFloat(o.pct);if(Number.isFinite(p))o.pct=String(Math.max(0,Math.min(100,Math.round(p*10)/10)));else delete o.pct;}
@@ -90,7 +90,7 @@ const _ciH0=cleanItems;cleanItems=function(nodes){const keep=new Map();
   const r=_ciH0.apply(this,arguments);let fixed=0;
   for(const n of r.nodes){const pi=keep.get(n);
     if(pi&&n.portInfo)for(const k of Object.keys(n.portInfo)){const v=pi[k];if(!v||typeof v!=='object')continue;
-      for(const f of['untagged','tagged','speed']){if(v[f]==null||v[f]==='')continue;const s=String(v[f]).trim().slice(0,120);
+      for(const f of['untagged','tagged','speed']){if(v[f]==null||v[f]==='')continue;let s=String(v[f]).trim().slice(0,20480);if(f==='tagged'&&s.length>120)s=compactVlans(parseVlans(s));
         if(f==='speed'?HL_SPEEDS.includes(s):f==='untagged'?/^\d{1,4}$/.test(s):/^[\d\s,;\-]*$/.test(s))n.portInfo[k][f]=s;else fixed++;}}
     fixed+=hlCleanNodeData(n);}
   for(const e of r.edges)fixed+=hlCleanEdgeData(e);r.fixed+=fixed;return r;};
@@ -122,7 +122,7 @@ const HL_ISO_ROLE={server:'server',rack:'device',firewall:'firewall',switch:'swi
 // type, then a guess from its type text, label or kind name; 'device' when nothing fits.
 function hlRole(n){const d=n.data||{};if(d.role&&HL_ROLE_SET.has(d.role))return d.role;
   if(d.gkind==='VM')return'vm';if(d.gkind==='CT'||d.gkind==='Docker')return'container';
-  if(n.kind==='icon'){const it=LIB.find(i=>i.kind==='icon'&&i.type===n.type);const r=it&&HL_ROLE_BY_LIB[it.id];if(r)return r;}
+  if(n.kind==='icon'){const it=iconItem(n.type,n.style?.badge);const r=it&&HL_ROLE_BY_LIB[it.id];if(r)return r;}
   if(n.kind==='shape'&&n.type==='portpanel'){const r=(n.style||{}).role;return r==='switch'?'switch':r==='jack'?'patch':'patch';}
   if(n.kind==='rackdev')return HL_RACK_ROLE[n.type]||hlRoleFromText(n.label)||'device';
   if(n.kind==='iso')return HL_ISO_ROLE[n.type]||'device';
@@ -300,7 +300,7 @@ function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=
     const k=edgeNet(e,p);const L={from:A,to:B,fromPort:hlPortName(a,e.s.port,e,'s'),toPort:hlPortName(b,e.t.port,e,'t'),fromPid:e.s.port||'',toPid:e.t.port||'',speed:e.data?.speed||'',medium:e.data?.medium||(e.style?.dash&&!A.hostKey&&!B.hostKey?'logical':''),
       vlans:k.vlans?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
     const sig=[A.key,L.fromPort,B.key,L.toPort,p.id,e.id].join('|');if(seenL.has(sig))continue;seenL.add(sig);links.push(L);
-    for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=L.vlans.filter(v=>v!==L.native).join(',');if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
+    for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=compactVlans(new Set(L.vlans.filter(v=>v!==L.native)));if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
   const vlans=hlVlanInfo();const used=new Map();const bump=v=>{if(v)used.set(String(v),(used.get(String(v))||0)+1);};
   for(const r of recs){parseVlans(r.vlan).forEach(bump);}for(const v of vlans)v.count=used.get(v.id)||0;
   const racks=[];for(const p of scopePages)for(const r of p.nodes)if(typeof isRack==='function'&&isRack(r))racks.push({name:hlTrim(r.label)||'Rack',units:unitsOf(r),page:p.name,devices:devicesIn(r,p).map(n=>({name:hlTrim(n.label)||kindName(n),u:uLabel(r,n),height:devU(n),type:n.type})).sort((a,b)=>b.u-a.u)});

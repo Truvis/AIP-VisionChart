@@ -8,22 +8,22 @@
 package main
 
 import (
-	"archive/zip"
+	"bytes"
+	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,11 +78,21 @@ func loadConfig() (config, error) {
 	default:
 		return c, fmt.Errorf("VC_AUTH must be password or none, not %q", a)
 	}
-	c.secureCookie = env("VC_SECURE_COOKIE", "0") == "1"
+	switch v := strings.ToLower(env("VC_SECURE_COOKIE", "0")); v {
+	case "1", "true", "yes", "on":
+		c.secureCookie = true
+	case "0", "false", "no", "off":
+	default:
+		return c, fmt.Errorf("VC_SECURE_COOKIE must be 1 or 0, not %q", v)
+	}
 	for _, h := range strings.Split(env("VC_ALLOWED_HOSTS", ""), ",") {
-		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
-			c.hosts = append(c.hosts, h)
+		if h = strings.TrimSpace(h); h == "" {
+			continue
 		}
+		if strings.ContainsAny(h, "/* ") {
+			return c, fmt.Errorf("VC_ALLOWED_HOSTS takes host names such as charts.example.com, not %q", h)
+		}
+		c.hosts = append(c.hosts, hostName(h))
 	}
 	mb, err := envInt("VC_MAX_MB", 25, 1, 500)
 	if err != nil {
@@ -109,6 +119,12 @@ type server struct {
 	healthMu sync.Mutex
 	healthAt time.Time
 	healthOK bool
+
+	logMu    sync.Mutex
+	logFrom  time.Time
+	logLines int
+
+	large chan struct{} // see largeSlots
 }
 
 // healthy tests the volume at most every ten seconds, so asking for it cannot be used to wear the disk.
@@ -176,25 +192,53 @@ func (s *server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// body reads a request of at most the configured size: { "doc": …, "note": "…", "auto": true }.
-func (s *server) body(w http.ResponseWriter, r *http.Request) (doc []byte, note string, auto, ok bool) {
-	var in struct {
-		Doc  json.RawMessage `json:"doc"`
-		Note string          `json:"note"`
-		Auto bool            `json:"auto"`
+// body reads { "doc": …, "note": "…", "auto": true }, at most the configured size. doc is a part of the
+// buffer the request was read into, so a diagram is in memory once.
+func (s *server) body(w http.ResponseWriter, r *http.Request, use func(doc []byte, note string, auto bool)) {
+	n := r.ContentLength
+	if n > s.cfg.maxBytes {
+		s.fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the diagram is larger than %d MB", s.cfg.maxBytes>>20))
+		return
 	}
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, s.cfg.maxBytes)).Decode(&in)
+	if n < 0 || n > largeBody { // unknown counts as large
+		select {
+		case s.large <- struct{}{}:
+			defer func() { <-s.large }()
+		case <-time.After(20 * time.Second):
+			w.Header().Set("Retry-After", "15")
+			s.fail(w, http.StatusServiceUnavailable, "the server is busy with other large diagrams")
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+	allowTime(w, max(n, 0))
+	var buf bytes.Buffer
+	buf.Grow(int(max(n, 0)) + bytes.MinRead)
+	_, err := buf.ReadFrom(http.MaxBytesReader(w, r.Body, s.cfg.maxBytes))
 	var big *http.MaxBytesError
 	if errors.As(err, &big) {
 		s.fail(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the diagram is larger than %d MB", s.cfg.maxBytes>>20))
 		return
 	}
-	if err != nil {
+	if err != nil || !json.Valid(buf.Bytes()) {
 		s.fail(w, http.StatusBadRequest, "the request is not valid JSON")
 		return
 	}
-	n := []rune(strings.TrimSpace(in.Note))
-	return in.Doc, string(n[:min(len(n), 200)]), in.Auto, true
+	var doc []byte
+	note, auto, in := "", false, &scanner{b: buf.Bytes()}
+	in.object(func(key string) {
+		switch v := in.skip(); key {
+		case "doc":
+			doc = v
+		case "note":
+			note = strings.TrimSpace(text(v))
+		case "auto":
+			auto = string(v) == "true"
+		}
+	})
+	short := []rune(note)
+	use(doc, string(short[:min(len(short), 200)]), auto)
 }
 
 func (s *server) routes() http.Handler {
@@ -227,17 +271,15 @@ func (s *server) routes() http.Handler {
 	api.HandleFunc("GET /api/diagrams", s.lists("diagrams"))
 	api.HandleFunc("GET /api/trash", s.lists("trash"))
 	api.HandleFunc("POST /api/diagrams", func(w http.ResponseWriter, r *http.Request) {
-		doc, note, _, ok := s.body(w, r)
-		if !ok {
-			return
-		}
-		m, err := s.store.create(doc, note)
-		if err != nil {
-			s.storeError(w, r, err)
-			return
-		}
-		s.log.Info("diagram created", "id", m.ID, "client", peer(r))
-		s.json(w, http.StatusCreated, m.summary())
+		s.body(w, r, func(doc []byte, note string, _ bool) {
+			m, err := s.store.create(doc, note)
+			if err != nil {
+				s.storeError(w, r, err)
+				return
+			}
+			s.log.Info("diagram created", "id", m.ID, "client", peer(r))
+			s.json(w, http.StatusCreated, m.summary())
+		})
 	})
 	api.HandleFunc("GET /api/diagrams/{id}", s.read)
 	api.HandleFunc("GET /api/diagrams/{id}/versions/{rev}", s.read)
@@ -255,19 +297,17 @@ func (s *server) routes() http.Handler {
 			s.fail(w, http.StatusPreconditionRequired, "If-Match must carry the revision this change is based on")
 			return
 		}
-		doc, note, auto, ok := s.body(w, r)
-		if !ok {
-			return
-		}
-		m, err := s.store.save(r.PathValue("id"), base, doc, note, auto)
-		if err != nil {
-			s.storeError(w, r, err)
-			return
-		}
-		if !auto {
-			s.log.Info("diagram saved", "id", m.ID, "rev", m.Rev, "client", peer(r))
-		}
-		s.json(w, 200, m.summary())
+		s.body(w, r, func(doc []byte, note string, auto bool) {
+			m, err := s.store.save(r.PathValue("id"), base, doc, note, auto)
+			if err != nil {
+				s.storeError(w, r, err)
+				return
+			}
+			if !auto {
+				s.log.Info("diagram saved", "id", m.ID, "rev", m.Rev, "client", peer(r))
+			}
+			s.json(w, 200, m.summary())
+		})
 	})
 	move := func(from, to, event string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -306,7 +346,8 @@ func (s *server) lists(area string) http.HandlerFunc {
 	}
 }
 
-// read answers with the stored document and its revision in the ETag header.
+// read answers with the stored document and its revision in the ETag header. It passes the file on piece by
+// piece, still compressed if the client takes that, so reading costs next to no memory.
 func (s *server) read(w http.ResponseWriter, r *http.Request) {
 	rev := 0
 	if v := r.PathValue("rev"); v != "" {
@@ -316,76 +357,52 @@ func (s *server) read(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m, data, err := s.store.read(r.PathValue("id"), rev)
+	m, f, err := s.store.open(r.PathValue("id"), rev)
 	if err != nil {
 		s.storeError(w, r, err)
 		return
 	}
+	defer f.Close()
 	if rev == 0 {
 		rev = m.Rev
 	}
-	w.Header().Set("ETag", `"`+strconv.Itoa(rev)+`"`)
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(data)
-}
-
-// writeBackup puts a ZIP of all diagrams and the trash into w. The password file is not included.
-func (s *Store) writeBackup(w io.Writer) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	z, fsys := zip.NewWriter(w), s.root.FS()
-	for _, area := range []string{"diagrams", "trash"} {
-		err := fs.WalkDir(fsys, area, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || strings.HasSuffix(p, ".tmp") {
-				return err
-			}
-			f, err := fsys.Open(p)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			e, err := z.CreateHeader(&zip.FileHeader{Name: p, Method: zip.Store, Modified: time.Now()})
-			if err == nil {
-				_, err = io.Copy(e, f)
-			}
-			return err
-		})
-		if err != nil {
-			return err
+	body, h := io.Reader(f), w.Header()
+	h.Set("ETag", `"`+strconv.Itoa(rev)+`"`)
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("Vary", "Accept-Encoding")
+	if a := r.Header.Get("Accept-Encoding"); strings.Contains(a, "gzip") && !strings.Contains(a, "gzip;q=0") {
+		h.Set("Content-Encoding", "gzip")
+	} else if body, err = gzip.NewReader(f); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	for _, v := range m.Versions {
+		if v.Rev == rev {
+			allowTime(w, int64(v.Bytes))
 		}
 	}
-	return z.Close()
+	s.send(w, r, body)
 }
 
-// backup builds the ZIP in a temporary file first, so a slow download does not hold up saving.
+// send copies a stored file to the client. If the file turns out to be damaged the connection is cut, so
+// the client sees an error and not a short but complete looking answer.
+func (s *server) send(w http.ResponseWriter, r *http.Request, body io.Reader) {
+	if _, err := io.Copy(w, body); err != nil && r.Context().Err() == nil {
+		s.log.Error("sending failed", "path", r.URL.Path, "err", err.Error())
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// backup streams a ZIP. Nothing is written to the volume, so it also works when the volume is full.
 func (s *server) backup(w http.ResponseWriter, r *http.Request) {
-	raw := make([]byte, 8)
-	_, _ = rand.Read(raw)
-	name := ".backup-" + hex.EncodeToString(raw)
-	f, err := s.store.root.OpenFile(name, os.O_CREATE|os.O_RDWR|os.O_EXCL, 0o600)
-	if err != nil {
-		s.storeError(w, r, err)
-		return
-	}
-	defer func() { f.Close(); _ = s.store.root.Remove(name) }()
-	if err := s.store.writeBackup(f); err != nil {
-		s.storeError(w, r, err)
-		return
-	}
-	size, err := f.Seek(0, io.SeekCurrent)
-	if err == nil {
-		_, err = f.Seek(0, io.SeekStart)
-	}
-	if err != nil {
-		s.storeError(w, r, err)
-		return
-	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Hour))
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("Content-Disposition", `attachment; filename="visionchart-backup-`+time.Now().UTC().Format("2006-01-02")+`.zip"`)
-	_, _ = io.Copy(w, f)
-	s.log.Info("backup downloaded", "client", peer(r), "bytes", size)
+	if err := s.store.writeBackup(w); err != nil {
+		s.log.Error("backup not completed", "client", peer(r), "err", err.Error())
+		panic(http.ErrAbortHandler) // the browser reports a failed download
+	}
+	s.log.Info("backup downloaded", "client", peer(r))
 }
 
 func (s *server) cookie(v string, maxAge int) *http.Cookie {
@@ -400,18 +417,19 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Password string `json:"password"`
 	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		s.fail(w, http.StatusBadRequest, "the request is not valid JSON")
 		return
 	}
 	client := peer(r)
-	if !s.auth.allow(client) {
-		s.log.Warn("sign-in blocked", "client", client)
+	token, tooMany := s.auth.login(client, in.Password)
+	if tooMany {
+		s.refused("sign-in blocked", r)
 		w.Header().Set("Retry-After", "600")
 		s.fail(w, http.StatusTooManyRequests, "too many attempts, try again in ten minutes")
 		return
 	}
-	token := s.auth.login(client, in.Password)
 	if token == "" {
 		s.log.Warn("sign-in failed", "client", client)
 		s.fail(w, http.StatusUnauthorized, "wrong password")
@@ -446,13 +464,20 @@ func (s *server) guard(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()")
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		h.Set("Cache-Control", "no-store")
-		if len(s.cfg.hosts) > 0 && r.URL.Path != "/healthz" && !s.hostAllowed(r.Host) {
-			s.fail(w, http.StatusMisdirectedRequest, "unknown host name")
+		if r.URL.Path != "/healthz" && !s.hostAllowed(r.Host) {
+			s.refused("unknown host name", r)
+			s.fail(w, http.StatusMisdirectedRequest, "this server does not answer to that host name; add it to VC_ALLOWED_HOSTS")
+			return
+		}
+		// Nothing below /api is meant to be linked to or embedded by another site, reading included.
+		if f := r.Header.Get("Sec-Fetch-Site"); (f == "cross-site" || f == "same-site") && strings.HasPrefix(r.URL.Path, "/api/") {
+			s.refused("cross-site request refused", r)
+			s.fail(w, http.StatusForbidden, "cross-site request refused")
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if err := cross.Check(r); err != nil {
-				s.log.Warn("cross-site request refused", "client", peer(r), "path", r.URL.Path)
+				s.refused("cross-site request refused", r)
 				s.fail(w, http.StatusForbidden, "cross-site request refused")
 				return
 			}
@@ -466,13 +491,28 @@ func (s *server) guard(next http.Handler) http.Handler {
 	})
 }
 
-func (s *server) hostAllowed(host string) bool {
-	host = strings.ToLower(host)
-	if i := strings.LastIndex(host, ":"); i > strings.LastIndex(host, "]") {
+// hostName reduces a Host header or a setting to the bare name: no port, no trailing dot, lower case.
+func hostName(host string) string {
+	if i := strings.LastIndex(host, ":"); i > strings.LastIndex(host, "]") && strings.Count(host, ":") == 1 || i > 0 && host[i-1] == ']' {
 		host = host[:i]
 	}
-	for _, h := range s.cfg.hosts {
-		if h == host {
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// hostAllowed checks the name a request came in under. Without a list every name is fine as long as people
+// sign in: the session cookie belongs to one name. Without sign-in only names are accepted that nobody can
+// register, because a web site could otherwise point its own name at this server and read everything (DNS
+// rebinding).
+func (s *server) hostAllowed(host string) bool {
+	host = hostName(host)
+	if len(s.cfg.hosts) > 0 {
+		return slices.Contains(s.cfg.hosts, host)
+	}
+	if !s.cfg.noAuth || !strings.Contains(host, ".") || net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return true
+	}
+	for _, private := range []string{".local", ".localhost", ".lan", ".home", ".internal", ".home.arpa"} {
+		if strings.HasSuffix(host, private) {
 			return true
 		}
 	}
@@ -481,18 +521,27 @@ func (s *server) hostAllowed(host string) bool {
 
 // healthcheck is what the container's HEALTHCHECK runs: the image has no shell or curl.
 func healthcheck(addr string) int {
-	if strings.HasPrefix(addr, ":") {
-		addr = "127.0.0.1" + addr
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 1
 	}
-	c := http.Client{Timeout: 3 * time.Second}
-	r, err := c.Get("http://" + addr + "/healthz")
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	c := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}} // no proxy, whatever the environment says
+	r, err := c.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
 	if err != nil || r.StatusCode != 200 {
 		return 1
 	}
 	return 0
 }
 
+func newServer(cfg config, st *Store, log *slog.Logger) *server {
+	return &server{cfg: cfg, store: st, log: log, large: make(chan struct{}, largeSlots)}
+}
+
 func run() error {
+	useMemoryLimit()
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	cfg, err := loadConfig()
 	if err != nil {
@@ -506,7 +555,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	s := &server{cfg: cfg, store: st, log: log}
+	st.log = log
+	if err := st.lock(15 * time.Second); err != nil {
+		return err
+	}
+	st.tidy()
+	s := newServer(cfg, st, log)
 	if err := s.loadPage(page); err != nil {
 		return err
 	}
@@ -522,11 +576,15 @@ func run() error {
 			fmt.Printf("\n  No VC_PASSWORD was set, so one was generated. It is shown only now:\n\n      %s\n\n", generated)
 		}
 	}
-	srv := &http.Server{Addr: cfg.addr, Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10}
+	srv := &http.Server{Addr: cfg.addr, Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
+	l, err := net.Listen("tcp", cfg.addr)
+	if err != nil {
+		return err
+	}
+	go func() { errc <- srv.Serve(limitListener{l, make(chan struct{}, maxConns)}) }()
 	log.Info("listening", "addr", cfg.addr, "version", version, "signIn", !cfg.noAuth)
 	select {
 	case err := <-errc:
@@ -534,7 +592,10 @@ func run() error {
 	case <-ctx.Done():
 		c, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		return srv.Shutdown(c)
+		if srv.Shutdown(c) != nil { // someone is still downloading
+			return srv.Close()
+		}
+		return nil
 	}
 }
 

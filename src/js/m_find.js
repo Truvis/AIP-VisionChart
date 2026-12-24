@@ -47,7 +47,7 @@ function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[]
       for(const fld of itemFields(it,isEdge)){if(o.field&&o.field!=='*'){if(fld.f!==o.field)continue;}
         else if(o.where==='labels'&&!fld.lab)continue;else if(o.where==='data'&&fld.lab)continue;
         const s=String(fld.v);re.lastIndex=0;if(!re.test(s))continue;re.lastIndex=0;
-        let after=s;if(repl!=null){try{after=s.replace(re,repl);}catch(_){after=s;}}
+        let after=s;if(repl!=null){try{after=s.replace(re,o.regex?repl:()=>repl);}catch(_){after=s;}}
         rows.push({pi,item:it,isEdge,fld,before:s,after,key:`${pi}|${it.id}|${fld.f}|${fld.at||''}`});}};
     p.nodes.forEach(n=>scan(n,false));p.edges.forEach(e=>scan(e,true));}
   return rows;}
@@ -100,7 +100,7 @@ openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.pa
     if(!rows.length){$('#findMsg').textContent='No matches.';$('#fPrev').innerHTML='';return;}
     const bad=rows.filter(x=>x.after!==x.before&&badAddr(x.fld.f,x.after)).length;
     $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}. Untick a row to leave it alone.${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
-    $('#fPrev').innerHTML=`<table><thead><tr><th></th>${opts().scope==='all'?'<th>Page</th>':''}<th>Item</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${rows.slice(0,500).map((x,k)=>`<tr data-fr="${k}" style="cursor:pointer"><td><input type="checkbox" data-key="${esc(x.key)}" ${excluded.has(x.key)?'':'checked'} aria-label="Include"></td>${opts().scope==='all'?`<td>${esc(doc.pages[x.pi].name)}</td>`:''}<td>${esc(itemName(x.item,x.isEdge,doc.pages[x.pi]))}</td><td>${esc(fieldName(x.fld.f))}${x.fld.at?' '+x.fld.at:''}</td><td class="mono">${esc(x.before)}</td><td class="mono"${badAddr(x.fld.f,x.after)&&x.after!==x.before?' style="color:var(--danger)" title="Not a valid address"':''}>${x.after===''?'<span class="muted">(empty)</span>':esc(x.after)}</td></tr>`).join('')}</tbody></table>${rows.length>500?`<p class="muted">Showing 500 of ${rows.length}.</p>`:''}`;
+    $('#fPrev').innerHTML=`<table><thead><tr><th></th>${opts().scope==='all'?'<th>Page</th>':''}<th>Item</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${rows.slice(0,500).map((x,k)=>`<tr data-fr="${k}" style="cursor:pointer"><td><input type="checkbox" data-key="${esc(x.key)}" ${excluded.has(x.key)?'':'checked'} aria-label="Include"></td>${opts().scope==='all'?`<td>${esc(doc.pages[x.pi].name)}</td>`:''}<td>${esc(itemName(x.item,x.isEdge,doc.pages[x.pi]))}</td><td>${esc(fieldName(x.fld.f))}${x.fld.at?' '+esc(x.fld.at):''}</td><td class="mono">${esc(x.before)}</td><td class="mono"${badAddr(x.fld.f,x.after)&&x.after!==x.before?' style="color:var(--danger)" title="Not a valid address"':''}>${x.after===''?'<span class="muted">(empty)</span>':esc(x.after)}</td></tr>`).join('')}</tbody></table>${rows.length>500?`<p class="muted">Showing 500 of ${rows.length}.</p>`:''}`;
     $$('#fPrev input[data-key]').forEach(cb=>cb.onchange=()=>{cb.checked?excluded.delete(cb.dataset.key):excluded.add(cb.dataset.key);});
     $$('#fPrev tr[data-fr]').forEach(tr=>tr.onclick=e=>{if(e.target.closest('input'))return;focusItem(rows[+tr.dataset.fr]);});};
   [i,r].forEach(x=>x.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')$('#findGo').click();if(e.key==='Escape')closeDialog();}));

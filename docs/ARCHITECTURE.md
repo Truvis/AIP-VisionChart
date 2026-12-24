@@ -170,7 +170,9 @@ Auto layout uses the same code.
 style cannot leak a value by forgetting to hide it. A style is a function
 `(model, theme, options) => { svg, w, h }` registered in `vrBuild` (`hl_board.js`). It must use plain hex
 colours and the `vrT` / `vrR` helpers, which escape text. Ordinary exports are redacted the same way by
-`withRedaction()`, which runs the exporter against a redacted copy of the document.
+`withRedaction()`, which runs the exporter against a redacted copy of the document (`redactDoc`). Redact before
+layout, never in the finished picture: there a long name is already split over several lines. A new dialog that
+exports something should show `shareField()` and run its exporter, file name included, through `withRedaction()`.
 
 ## Input
 
@@ -203,7 +205,13 @@ Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`
 - **Escaping.** User text is passed through `esc()` wherever it is interpolated into markup.
 - **Sanitising.** `zs_sanitize.js` cleans every opened document and pasted fragment before it
   reaches the renderer. Style values must be plain CSS tokens, ids simple tokens, numbers
-  numbers, and images `data:image` URIs. `hl_model.js` extends it to the homelab fields.
+  numbers within limits (`NUM_RANGE`), data fields text (`TEXT_DATA`), and images `data:image` URIs. Names that
+  every object has, such as `constructor`, are refused as types, ids and keys. `hl_model.js` extends it to the
+  homelab fields. A new numeric style or data field belongs in these lists.
+- **Staying usable.** `itemMarkup()` draws a crossed box for a shape that cannot be drawn, and `openDoc()` shows a
+  document before it commits it, because the commit starts the autosave.
+- **Size.** Importers call `checkSize()`, `inflateBytes()` counts what comes out, and patterns that run over file
+  content must not let `\s*` meet another `\s*` or start with `^\s*` in multi-line mode (quadratic on blank text).
 - **YAML.** Parsing uses js-yaml with the CORE schema, and `hlyCopy()` then bounds size, depth and
   alias expansion and drops prototype keys.
 - **Importers.** They build items themselves, so they must pass them through `cleanItems()` before
@@ -218,9 +226,10 @@ Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`
 
 ## The server
 
-`server/` is a Go program with no dependencies: `store.go` (files and versions), `auth.go` (password and
-sessions), `main.go` (HTTP). It treats documents as opaque JSON after a shape check; cleaning stays in the
-browser, where it runs on everything that is opened. A save names the version it is based on and is refused
+`server/` is a Go program with no dependencies: `store.go` (files, versions, backup), `auth.go` (password and
+sessions), `main.go` (HTTP), `scan.go` (reads title and counts out of a document without decoding it), `limits.go`
+(connections, large requests, log lines) and `lock_*.go` (one server per data directory). It treats
+documents as opaque JSON after a shape check; cleaning stays in the browser, where it runs on everything that is opened. A save names the version it is based on and is refused
 if that is no longer the current one.
 
 In the browser, `srv_store.js` keeps the link between the open diagram and the server outside the document,

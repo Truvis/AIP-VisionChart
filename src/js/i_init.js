@@ -24,7 +24,10 @@
   renderTools();renderMenus();renderLibrary();renderPages();setTool('select');
   if(innerWidth<=900){$('#main').classList.remove('libopen','propopen');}
   if(innerWidth>900&&innerWidth<1180)$('#main').classList.add('noprops');
-  syncPanelBtns();hist.cur=hsnap(null);updateUndo();render();renderProps();
+  syncPanelBtns();hist.cur=hsnap(null);updateUndo();
+  // A stored diagram that cannot be shown is offered as a file instead of leaving an empty window.
+  try{render();renderProps();}catch(err){console.warn(err);const raw=LS.get('patchbay.doc')||'';doc=newDoc();hist.cur=hsnap(null);refreshAll();
+    openDialog('The stored diagram could not be shown','<p style="margin:0;line-height:1.5">Download it before you go on: the next change here replaces it in this browser.</p>','<button class="btn" data-x>Go on without it</button><button class="btn primary" id="rsGo">Download it</button>','sm').querySelector('#rsGo').onclick=()=>{nativeDownload('stored-diagram.visionchart.json',raw);closeDialog();};}
   const fresh=!LS.get('patchbay.doc');
   requestAnimationFrame(()=>{if(fresh||!pg().view||pg().view.z===1&&pg().view.x===80)fit();else render();});
   if(LS.get('patchbay.doc'))$('#stSave').textContent='Restored from this browser';else $('#stSave').textContent='Example diagram · edits save in this browser';

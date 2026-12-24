@@ -32,7 +32,7 @@ the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | File | Shows |
 |---|---|
 | [`architecture-board.yaml`](examples/architecture-board.yaml) | two hypervisors, containers, apps, disks, flows |
-| [`enterprise-network.csv`](examples/enterprise-network.csv) | 51 assets in 7 zones from a spreadsheet |
+| [`enterprise-network.csv`](examples/enterprise-network.csv) | 51 assets in 8 zones from a spreadsheet |
 | [`hybrid-platform.mmd`](examples/hybrid-platform.mmd) | a Mermaid flowchart with nested subnets |
 | [`topology.txt`](examples/topology.txt) | the quickest way to type a network |
 | [`homelab-example.yaml`](examples/homelab-example.yaml) | switch ports, VLANs, port forwards, a request path |
@@ -61,7 +61,7 @@ the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | a homelab | describe it in YAML, or import a `.homelab.json` | diagram, host pages, architecture board, IP plan |
 | only a picture of a diagram | **Import from an image** | a layer to trace, or a prompt that turns the picture into importable YAML |
 | a change to plan | save a named version, change the diagram | history with previews and one-click restore (Docker) |
-| to post it publicly | choose **Hide before sharing** | domain, addresses, MACs, Wi-Fi names and owners removed, in any export format |
+| to post it publicly | choose **Hide before sharing** | internet names, addresses, MACs, Wi-Fi names and owners hidden in the export; look it over before you post it (see below) |
 
 ### Import
 
@@ -109,8 +109,13 @@ A device without a recorded state gets a neutral dot; the board never claims tha
 goes for exposure: a database in a public container is listed as "on a public host", not as public.
 
 **File → Export** writes PNG, SVG, draw.io, CSV, Mermaid, Markdown, JSON and print / PDF. The **report builder**
-makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures. Every export can hide your
-domain, public addresses, MACs, Wi-Fi names, owners and, if you want, all private addresses.
+makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures.
+
+**Hide before sharing** is offered by the export dialog (print and file names included), the homelab YAML export,
+the report builder and the visual reports. It hides internet names, public addresses, MACs, Wi-Fi names, owners,
+e-mail addresses and, if you want, all private addresses. It works on patterns, so read the result before you
+publish it: a company or street name in a label, a serial number in a note or anything inside an embedded picture
+stays. The quick **Copy** and **Download** buttons in the network report always give you the full data.
 
 ### Search and checks
 
@@ -386,14 +391,20 @@ anything itself.
 Opened files are treated as untrusted input. `src/js/zs_sanitize.js` whitelists every value that
 reaches the markup, images must be `data:` URIs, and YAML is parsed with js-yaml's CORE schema
 and then bounded in size and depth (`src/js/hl_yaml.js`). The test suite puts script payloads into every
-field of every template and every import format and checks that none becomes live.
+field of every template and every import format and checks that none becomes live, and replaces single fields by
+odd values (wrong types, huge numbers, names such as `constructor`) to check that the app keeps working. A file is
+shown before it is stored, so one that cannot be shown never replaces your autosave.
+
+One thing no file can protect itself from: browsers let pages opened from disk (`file://`) share their storage, so
+another HTML file you open from your disk could read the autosaved diagram. If you open HTML files from people you
+do not trust, host VisionChart (any static web server will do) or use the Docker version.
 
 Browser storage used (all local to the browser that has the file open):
 
 | Where | Name | What |
 |---|---|---|
 | localStorage | `patchbay.doc` | autosaved diagram, or a pointer to IndexedDB when it is too large |
-| localStorage | `patchbay.library` | "Save a copy in this browser" (30 newest) |
+| localStorage | `patchbay.library` | "Save a copy in this browser" (at most 30) |
 | localStorage | `patchbay.*` (18 more) | preferences: theme, custom themes, keys, legend, panels, recent shapes, My shapes, report settings… |
 | localStorage | `patchbay.srv` | Docker only: which open diagram belongs to which one on the server |
 | IndexedDB | `visionchart-doc` | large autosaved diagrams |
@@ -433,8 +444,8 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 40 tests: importing, editing with real mouse and keyboard input, reports and exports, hostile files, speed |
-| Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup, refused requests |
+| Functional tests | `npm test` | 76 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
 | Measurement | `npm run measure` | the numbers in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
@@ -477,7 +488,7 @@ src/index.html              page skeleton: CSP, metadata, include markers in loa
 src/head, src/css, src/html icons, fonts and styles, static markup
 src/js/*.js                 the application, one file per feature area (load order below)
 src/js/server/              the browser side of server storage (Docker build only)
-src/js/vendor/              js-yaml 4.1.0 (MIT), unmodified, in a private scope
+src/js/vendor/              js-yaml 4.3.3 (MIT), unmodified, in a private scope
 examples/                   files to import: CSV, Mermaid, text and homelab YAML
 docs/IMPORTING.md           every import format with examples
 docs/DEPLOYMENT.md          offline file, Docker, settings, proxy, backup, API, security
@@ -521,7 +532,7 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `zl_legend.js` | legend show / hide and docking |
 | `zr_reports.js` | report builder and its writers |
 | `zs_sanitize.js` | import sanitiser |
-| `vendor/js-yaml-4.1.0.js` | YAML parser |
+| `vendor/js-yaml-4.3.3.js` | YAML parser |
 | `hl_model.js`, `hl_yaml.js`, `hl_json.js` | homelab model, YAML import / export, homelab-diagram import |
 | `hl_report.js`, `hl_board.js` | visual reports: poster; board, service catalogue, IP plan, redacted exports |
 | `server/srv_store.js` | saving to the server and version history (Docker build only) |
@@ -544,13 +555,16 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 40 of 40 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 76 of 76 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
+- **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
+  open, draw, export and check without an error.
 - **Hostile files.** No script payload became live in any template, dialog, report or import format, and with the
   app's own escaping bypassed the policy still stopped all of them.
 - **Docker.** The server's tests pass with the race detector. The two-browser test passes against a container
-  with a read-only file system, no capabilities and 256 MB of memory. The backup was restored into an empty
-  volume with the documented command.
+  with a read-only file system, no capabilities and 256 MB of memory. In that memory, eight 25 MB diagrams can be
+  saved at once (peak about 170 MB), and 6,000 half-open sign-ins leave it at 16 MB. The backup was restored into a
+  new Compose volume with the documented command.
 - **Speed.** See [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 Not tested: Firefox, Safari on real devices, and more than two people editing one diagram at the same time.

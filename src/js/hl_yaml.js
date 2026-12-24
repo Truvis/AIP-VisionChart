@@ -2,7 +2,7 @@
  * hl_yaml.js — homelab YAML import (Goblinmine inventory.yaml and VisionChart homelab YAML),
  * YAML export, and the image route (trace a picture, or hand its YAML transcription back in)
  *
- * See the description just below. YAML parsing uses the vendored js-yaml 4.1.0 with its CORE
+ * See the description just below. YAML parsing uses the vendored js-yaml 4.3.3 with its CORE
  * schema (plain data only: no custom tags, no functions); the parsed value is then copied through
  * hlyCopy(), which bounds size and depth and drops prototype keys, before anything reads it.
  */
@@ -42,7 +42,7 @@ const arr=v=>Array.isArray(v)?v:v==null?[]:[v];
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
 // Normalise a speed ("10 Gbit", "2.5GbE", "100 Mbps") to one of HL_SPEEDS.
 function hlySpeed(t){t=String(t||'').toLowerCase();const m=t.match(/(100|40|25|10|5|2\.5|1)\s*g(?:bit|b|be)?\b/)||t.match(/\b(100)\s*m(?:bit|b)?\b/);if(!m)return'';return m[0].includes('m')&&m[1]==='100'?'100M':m[1]+'G';}
-function hlyVlanList(v){if(v==null||v==='')return'';if(Array.isArray(v))return v.map(x=>String(x).trim()).filter(x=>/^\d{1,4}$/.test(x)).join(',');const s=String(v);return[...parseVlans(s)].filter(x=>/^\d{1,4}$/.test(x)).join(',');}
+function hlyVlanList(v){if(v==null||v==='')return'';return compactVlans(parseVlans(Array.isArray(v)?v.join(','):String(v)));}
 const hlySlug=(s,used)=>{let b=String(s||'device').toLowerCase().normalize('NFKD').replace(/[^\w]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)||'device';let k=b,i=2;while(used.has(k))k=b+'-'+i++;used.add(k);return k;};
 // Join a subnet and a host suffix ("192.168.10.0/24" + ".5" -> "192.168.10.5"); a full address
 // is kept as is.
@@ -288,7 +288,7 @@ function hlyRackPage(spec,racked,mainPage){const p=newPage(uniquePageName('Racks
   for(const nm of names){const def=spec.racks.find(r=>r.name===nm)||{units:Math.max(12,...racked.filter(d=>d.rack.name===nm).map(d=>(d.rack.u||1)+(d.rack.height||1)))};const it=LIB.find(i=>i.id==='z_rack');const r=makeNode(it,0,0);
     r.style.units=def.units||12;r.h=36+r.style.units*20;Object.assign(r,{x,y:120,label:nm,layer:p.layers[0].id});p.nodes.unshift(r);RK[nm]=r;x+=r.w+300;}
   const type=d=>d.role==='switch'?((+d.ports?.count||24)>24?'r_sw1u48':'r_sw1u'):d.role==='firewall'?'r_fw1u':d.role==='patch'?'r_patch1u':d.role==='power'?'r_ups2u':d.role==='nas'?'r_nas2u':(d.rack.height>=4?'r_srv4u':d.rack.height>=2?'r_srv2u':'r_srv1u');
-  {for(const d of racked){const r=RK[d.rack.name];const it=LIB.find(i=>i.id===type(d));const n=makeNode(it,r.x+r.w/2,r.y+60);n.layer=p.layers[0].id;n.label=d.name;if(d.ip)n.data.ip=d.ip;if(d.model)n.data.model=d.model;p.nodes.push(n);
+  {for(const d of racked){const r=RK[d.rack.name];const it=LIB.find(i=>i.id===type(d));const n=makeNode(it,r.x+r.w/2,r.y+60);if(d.rack.height>0){n.style.u=Math.min(d.rack.height,30);n.h=n.style.u*20;}n.layer=p.layers[0].id;n.label=d.name;if(d.ip)n.data.ip=d.ip;if(d.model)n.data.model=d.model;p.nodes.push(n);
       const U=devU(n),units=unitsOf(r);let slot=d.rack.u?units-d.rack.u-U+1:-1;const occ=occupancy(r,p,n);const fits=s=>s>=0&&s+U<=units&&occ.slice(s,s+U).every(v=>!v);if(!fits(slot))slot=findSlot(r,U,'top',p,n);if(slot>=0)placeAt(r,n,slot);else{n.x=r.x+r.w+24;}}}
   return p;}
 // Add the spec's VLANs to the document's VLAN group (keeping existing names and colours).
@@ -338,7 +338,7 @@ function openSpecImport(read,name){let spec;try{spec=read();}catch(e){openDialog
 function pickYamlFile(){const i=document.createElement('input');i.type='file';i.accept='.yaml,.yml,.txt,.json,text/yaml,application/yaml,application/json';i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>HLY_MAX*4){toast('That file is larger than 8 MB');return;}const t=await f.text();if(/^\s*\{/.test(t)&&/\.json$/i.test(f.name)){importText(t,f.name);return;}openYamlImport(t,f.name);};i.click();}
 // .yaml / .yml files opened or dropped anywhere go to the YAML import.
 const _itH0=importText;importText=async function(t,name=''){name=String(name??'');const nm=name.toLowerCase();if(/\.(ya?ml)$/.test(nm)){openYamlImport(t,name);return;}
-  const s=String(t||'').trim();if(s&&!s.startsWith('{')&&!s.startsWith('<')&&!/^\s*(flowchart|graph)\b/m.test(s)&&/^(visionchart|vlans|devices|meta)\s*:/m.test(s)){try{const d=hlyParse(s);if(hlyDetect(d)){openYamlImport(t,name||'pasted YAML');return;}}catch(_){}}
+  const s=String(t||'').trim();if(s&&!s.startsWith('{')&&!s.startsWith('<')&&!MM_HEAD.test(s)&&/^(visionchart|vlans|devices|meta)\s*:/m.test(s)){try{const d=hlyParse(s);if(hlyDetect(d)){openYamlImport(t,name||'pasted YAML');return;}}catch(_){}}
   return _itH0.call(this,t,name);};
 /* ---------- export: diagram → VisionChart homelab YAML ---------- */
 // Quote a YAML scalar only when needed: strings that YAML would read as booleans, null or numbers,
@@ -366,13 +366,13 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
     if(r.ssids.length)o.ssids=r.ssids;if(r.pools.length)o.pools=r.pools.map(p=>({name:p.name,layout:p.layout,used_pct:p.pct!=null&&p.pct!==''?+p.pct:undefined,used:p.used,note:p.note,vdevs:p.groups&&p.groups.length?p.groups.map(q=>({kind:q.kind,count:q.count!=null&&q.count!==''?+q.count:undefined,label:q.label,note:q.sub})):undefined,disks:p.disks&&p.disks.length?p.disks.map(q=>({name:q.name,role:q.role,used:q.used,size:q.size,free:q.free,used_pct:q.pct!=null&&q.pct!==''?+q.pct:undefined})):undefined}));
     const ifs=r.interfaces.filter(i=>i.name&&!i.parent);if(ifs.length)o.interfaces=ifs.map(i=>({name:i.name,mode:i.mode,vlan:i.vlan,vlans:i.vlans,ip:i.ip,mac:i.mac,note:i.note}));
     if(r.ports){const map=r.ports.list.filter(q=>q.label||q.untagged||q.tagged||q.speed).map(q=>({port:q.num,label:q.label,untagged:q.untagged,tagged:q.tagged,speed:q.speed}));o.ports={count:r.ports.count,sfp:r.ports.sfp||undefined,map:map.length?map:undefined};}
-    if(r.rack)o.rack={name:r.rack.name,u:r.rack.u,height:r.rack.height>1?r.rack.height:undefined};
+    if(r.rack)o.rack={name:r.rack.name,u:r.rack.u,height:r.rack.height||undefined};   // always: a UPS or NAS without one would come back 2U high
     /* canonical order (ungrouped first, then groups A–Z, then by ID): exporting the same homelab twice gives the same text */
     if(!guest&&r.guests.length)o.guests=r.guests.slice().sort((a,b)=>((a.group?1:0)-(b.group?1:0))||a.group.localeCompare(b.group)||((parseInt(a.gid,10)||1e9)-(parseInt(b.gid,10)||1e9))||a.name.localeCompare(b.name)).map(g=>dev(g,true));
     return o;};
   const devices=m.devices.map(r=>dev(r,false));
   const portOut=(r,pid,name)=>{if(r.ports&&/^p\d+$/.test(pid))return+pid.slice(1);return name||undefined;};
-  const links=m.links.filter(l=>!l.guest).map(l=>({from:keyFor(l.from),from_port:portOut(l.from,l.fromPid,l.fromPort),to:keyFor(l.to),to_port:portOut(l.to,l.toPid,l.toPort),speed:l.speed,medium:l.medium,vlans:l.vlans.length?l.vlans.join(','):undefined,untagged:l.native,label:l.label,bond:l.bond,flow:l.flow,color:l.flow?l.color:undefined}));
+  const links=m.links.filter(l=>!l.guest).map(l=>({from:keyFor(l.from),from_port:portOut(l.from,l.fromPid,l.fromPort),to:keyFor(l.to),to_port:portOut(l.to,l.toPid,l.toPort),speed:l.speed,medium:l.medium,vlans:l.vlans.length?compactVlans(new Set(l.vlans)):undefined,untagged:l.native,label:l.label,bond:l.bond,flow:l.flow,color:l.flow?l.color:undefined}));
   const gl=(m.meta.flows||[]).map(f=>({from:f.from,to:f.to,label:f.label,flow:f.flow,color:f.color,dashed:f.dashed==='true'||undefined}));
   for(const l of m.links)if(l.guest&&l.from.hostKey&&l.to.hostKey)gl.push({from:l.from.name,to:l.to.name,label:l.label,flow:l.flow,color:l.color||undefined,dashed:l.dashed||undefined});links.push(...gl);
   return{visionchart:'homelab/1',title:m.meta.title,subtitle:m.meta.subtitle,author:m.meta.author,date:m.meta.date,domain:m.meta.domain,internet:{down:m.meta.down,up:m.meta.up,note:m.meta.inet},
@@ -381,13 +381,14 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
 function hlyExportText(scope){const m=hlExtract({scope});const y=hlyToYamlModel(m);
   return`# VisionChart homelab YAML — written ${new Date().toISOString().slice(0,10)}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
 // Export dialog: whole document or this page and its sub-pages; copy or download.
-function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const t=hlyExportText(scope);const lines=t.split('\n').length;
-  const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>
+function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
+  const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>${shareField('hlyRed')}
     <textarea class="mono hly-out" readonly spellcheck="false" aria-label="Homelab YAML">${esc(t)}</textarea><p class="muted" style="margin:6px 0 0">${lines} lines. ${STANDALONE?'':'Saving .yaml files is not available inside claude.ai; copy it, or use the downloaded VisionChart file.'}</p>`,
     `<button class="btn" id="hlyCopy">Copy</button>${STANDALONE?`<button class="btn primary" id="hlySave">Save .yaml</button>`:''}<button class="btn" data-x>Close</button>`,'lg');
   d.querySelectorAll('[data-ys]').forEach(b=>b.onclick=()=>{LS.set('patchbay.yamlScope',b.dataset.ys);openYamlExport();});
+  d.querySelector('#hlyRed').onchange=e=>{LS.set('patchbay.share',e.target.value);openYamlExport();};
   d.querySelector('#hlyCopy').onclick=async()=>{try{await navigator.clipboard.writeText(t);toast('Homelab YAML copied');}catch(_){const ta=d.querySelector('textarea');ta.select();document.execCommand('copy');toast('Homelab YAML copied');}};
-  const sv=d.querySelector('#hlySave');if(sv)sv.onclick=()=>offer(((hlMeta().title||doc.title||'homelab').replace(/[^\w\-]+/g,'-').replace(/^-|-$/g,'')||'homelab').toLowerCase()+'.yaml',new Blob([t],{type:'text/yaml'}));}
+  const sv=d.querySelector('#hlySave');if(sv)sv.onclick=()=>offer(base+'.yaml',new Blob([t],{type:'text/yaml'}));}
 /* ---------- image route: trace it, or turn it into YAML with any AI yourself ---------- */
 // Prompt text the user can give to an AI assistant of their choice together with a picture of a
 // diagram. The app never sends anything anywhere; the user pastes the YAML answer back.
