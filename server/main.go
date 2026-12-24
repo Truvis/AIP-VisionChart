@@ -116,9 +116,9 @@ type server struct {
 	csp   string
 	log   *slog.Logger
 
-	healthMu sync.Mutex
-	healthAt time.Time
-	healthOK bool
+	healthMu  sync.Mutex
+	healthAt  time.Time
+	healthErr error
 
 	logMu    sync.Mutex
 	logFrom  time.Time
@@ -128,16 +128,16 @@ type server struct {
 }
 
 // healthy tests the volume at most every ten seconds, so asking for it cannot be used to wear the disk.
-func (s *server) healthy() bool {
+func (s *server) healthy() error {
 	s.healthMu.Lock()
 	defer s.healthMu.Unlock()
 	if time.Since(s.healthAt) > 10*time.Second {
-		err := s.store.writable()
-		if s.healthAt, s.healthOK = time.Now(), err == nil; err != nil {
-			s.log.Error("health", "err", err.Error())
+		s.healthAt, s.healthErr = time.Now(), s.store.writable()
+		if s.healthErr != nil {
+			s.log.Error("health", "err", s.healthErr.Error())
 		}
 	}
-	return s.healthOK
+	return s.healthErr
 }
 
 var (
@@ -185,6 +185,9 @@ func (s *server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 		s.fail(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, errTooMany):
 		s.fail(w, http.StatusInsufficientStorage, err.Error())
+	case diskFull(err):
+		s.log.Error("storage", "path", r.URL.Path, "err", err.Error())
+		s.fail(w, http.StatusInsufficientStorage, "the disk of the server is full; delete diagrams and empty the trash, or give it more space")
 	default:
 		// The cause goes to the log, not to the client.
 		s.log.Error("storage", "path", r.URL.Path, "err", err.Error())
@@ -252,11 +255,14 @@ func (s *server) routes() http.Handler {
 		_, _ = w.Write(s.page)
 	})
 	open.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if !s.healthy() {
+		switch err := s.healthy(); {
+		case err == nil:
+			s.json(w, 200, map[string]string{"status": "ok"})
+		case diskFull(err): // still 200: a proxy that takes the server away would also take away the way to make room
+			s.json(w, 200, map[string]string{"status": "disk full"})
+		default:
 			s.fail(w, http.StatusServiceUnavailable, "storage is not writable")
-			return
 		}
-		s.json(w, 200, map[string]string{"status": "ok"})
 	})
 	open.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 		s.json(w, 200, map[string]any{"signedIn": s.auth == nil || s.auth.valid(r), "password": s.auth != nil, "version": version, "maxBytes": s.cfg.maxBytes})

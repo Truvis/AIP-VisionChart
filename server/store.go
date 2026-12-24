@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -96,7 +97,16 @@ func openStore(dir string, merge time.Duration, keep int) (*Store, error) {
 		}
 	}
 	s := &Store{root: root, merge: merge, keep: keep, maxDiagrams: 5000, log: slog.New(slog.DiscardHandler), reported: map[string]bool{}, now: func() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }}
-	return s, s.writable()
+	// A server that does not start on a full disk would lock everyone out of the diagrams they could delete.
+	if err := s.writable(); err != nil && !diskFull(err) {
+		return s, err
+	}
+	return s, nil
+}
+
+// diskFull says that a write failed for lack of space, on the disk or in a quota.
+func diskFull(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
 // tidy removes what a crash can leave behind: diagrams that were being deleted for good, and the temporary
