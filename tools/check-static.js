@@ -30,6 +30,10 @@ else {
   const d = Object.fromEntries(csp.split(';').map(s => s.trim()).filter(Boolean).map(s => { const [k, ...v] = s.split(/\s+/); return [k, v.join(' ')]; }));
   if (d['default-src'] !== "'none'") fail(`CSP default-src is "${d['default-src']}", expected 'none'`);
   if (d['connect-src'] !== "'none'") fail(`CSP connect-src is "${d['connect-src']}", expected 'none'`);
+  // Only the application script may run: script-src must be exactly the hash of that script.
+  const app = (html.match(/<script>([\s\S]*?)<\/script>/) || [])[1] || '';
+  const want = "'sha256-" + require('crypto').createHash('sha256').update(app, 'utf8').digest('base64') + "'";
+  if (d['script-src'] !== want) fail(`CSP script-src is "${d['script-src']}", expected the hash of the application script ${want}`);
   for (const k of ['script-src', 'style-src', 'font-src', 'img-src'])
     if (d[k] && /https?:|\*|'self'/.test(d[k])) fail(`CSP ${k} allows network sources: ${d[k]}`);
   notes.push('CSP: ' + csp);

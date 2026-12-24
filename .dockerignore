@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies.
+*
+!build.py
+!src
+!server
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!licenses
+server/*_test.go

@@ -18,7 +18,7 @@
 //     speculative preconnects that the page never sees
 // Before each sweep the test hovers over the links a user could click (ATT&CK references and a
 // shape's URL) without clicking them, to catch speculative DNS lookups or preconnects.
-const { chromium } = require('playwright');
+const { launch } = require('./test/lib');
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -135,7 +135,7 @@ async function sweep(yaml) {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const netlog = path.join(work, 'netlog.json');
-  const browser = await chromium.launch({ args: ['--log-net-log=' + netlog, '--net-log-capture-mode=Everything'] });
+  const browser = await launch({ args: ['--log-net-log=' + netlog, '--net-log-capture-mode=Everything'] });
   console.log(`check-offline: ${path.relative(process.cwd(), distF) || distF} in Chromium ${browser.version()}`);
   const runs = [
     { id: 'A', what: 'served over HTTP, CSP on (as deployed)', url: `http://127.0.0.1:${port}/a/visionchart.html`, offline: false },

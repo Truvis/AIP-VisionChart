@@ -8,7 +8,7 @@
 // deviceScaleFactor 2. The app is driven through the same global functions its own menus call
 // (openTemplates, openCheck, showTrace, hlyBuild, openVisualReport…), so the pictures show real
 // behaviour, not mock-ups. The script fails if any page makes a network request.
-const { chromium } = require('playwright');
+const { launch } = require('./test/lib');
 const fs = require('fs'), path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -144,7 +144,7 @@ const shots = {
 };
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await launch();
   console.log(`screenshots: ${path.relative(process.cwd(), distF) || distF} in Chromium ${browser.version()} -> ${path.relative(process.cwd(), outDir) || outDir}`);
   for (const [name, take] of Object.entries(shots)) {
     try {

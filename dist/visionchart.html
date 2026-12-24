@@ -13,11 +13,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!--
   Content Security Policy: nothing may load from anywhere (default-src 'none', connect-src 'none'),
-  inline scripts and styles only, fonts only from data: URIs, images only from data: and blob:
-  URIs (exports and imported pictures), and no <base> or form submissions. 'unsafe-inline' is
-  needed because the whole app is inline; there is no external origin to protect.
+  fonts only from data: URIs, images only from data: and blob: URIs (exports and imported pictures),
+  and no <base> or form submissions. Exactly one script may run: build.py puts the SHA-256 of the
+  application script below into script-src, so a script or event handler that a crafted file managed
+  to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
+  uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UCe4dKZMG+HqGj/6EN/quXfOUmpZlE6AgML6+A/0Jqs='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -638,7 +640,8 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
 <!--
   The application: one classic script made of the modules in src/js, concatenated in this order.
   'use strict' applies to all of them. Each module may extend functions defined by earlier ones,
-  so the order matters; i_init.js runs last and starts the app.
+  so the order matters; i_init.js runs last and starts the app. Lines marked "server" are only part
+  of the Docker build (python3 build.py with target server); this file never contains them.
 -->
 <script>
 
