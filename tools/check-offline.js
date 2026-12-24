@@ -18,7 +18,7 @@
 //     speculative preconnects that the page never sees
 // Before each sweep the test hovers over the links a user could click (ATT&CK references and a
 // shape's URL) without clicking them, to catch speculative DNS lookups or preconnects.
-const { chromium } = require('playwright');
+const { launch } = require('./test/lib');
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 
 const root = path.join(__dirname, '..');
@@ -92,8 +92,10 @@ async function sweep(yaml) {
   await step('report Excel', async () => (await rptXLSX(window.__R)).size);
   await step('report HTML', () => rptHTML(window.__R, true).length);
   await step('report Markdown / JSON / CSV zip', async () => rptMD(window.__R).length + rptJSON(window.__R).length + (await makeZip(rptCSVfiles(window.__R))).size);
+  await step('report styles: board, catalogue, IP plan', () => ['board', 'catalogue', 'ipplan'].map(style => vrBuild(Object.assign({}, vrSettings(), { style, scope: 'all' })).svg.length).join(' / '));
+  await step('redacted exports', () => [exportCSV, exportDrawio, exportMarkdown].map(f => withRedaction('all', f).length).join(' / '));
   await step('poster SVG / PNG / PDF', async () => {
-    const v = vrBuild(Object.assign({}, vrSettings(), { scope: 'all' })); const c = await vrPNG(v.svg, v.w, v.h, 1);
+    const v = vrBuild(Object.assign({}, vrSettings(), { style: 'poster', scope: 'all' })); const c = await vrPNG(v.svg, v.w, v.h, 1);
     const jb = await new Promise(r => c.toBlob(r, 'image/jpeg', .9));
     return vrStandalone(v.svg).length + ' / ' + vrPDF(new Uint8Array(await jb.arrayBuffer()), v.w, v.h, 'p').size; });
   await step('download through the app (blob URL)', async () => { await offer('sweep.json', JSON.stringify(doc)); });
@@ -105,6 +107,7 @@ async function sweep(yaml) {
     let bin = ''; z.forEach(b => bin += String.fromCharCode(b));
     await importDrawio(`<mxfile><diagram name="compressed">${btoa(bin)}</diagram></mxfile>`, 'compressed'); return doc.pages.length; });
   await step('CSV import', () => { importCSV(exportCSV(), 'inventory'); return doc.pages.length; });
+  await step('homelab.json import', () => hlyBuild(hlyFromHomelabJson({ schemaVersion: 3, nodes: [{ kind: 'device', id: 'a', name: 'a', role: 'switch', url: 'https://example.com' }, { kind: 'device', id: 'b', name: 'b', icons: ['x'] }], links: [{ kind: 'cable', a: { node: 'a' }, b: { node: 'b' } }], icons: { x: '<svg/>' } }), 'add').pages);
   await step('Mermaid import', () => { buildFromMermaid(exportMermaid(), true); return doc.pages.length; });
   await step('text import', () => { buildFromText('fw01 [firewall] 10.0.0.1\nfw01 -> sw : trunk\nsw -- nas', true); return doc.pages.length; });
   await step('icon set from a .zip (IndexedDB)', async () => {
@@ -135,7 +138,7 @@ async function sweep(yaml) {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const netlog = path.join(work, 'netlog.json');
-  const browser = await chromium.launch({ args: ['--log-net-log=' + netlog, '--net-log-capture-mode=Everything'] });
+  const browser = await launch({ args: ['--log-net-log=' + netlog, '--net-log-capture-mode=Everything'] });
   console.log(`check-offline: ${path.relative(process.cwd(), distF) || distF} in Chromium ${browser.version()}`);
   const runs = [
     { id: 'A', what: 'served over HTTP, CSP on (as deployed)', url: `http://127.0.0.1:${port}/a/visionchart.html`, offline: false },

@@ -154,23 +154,25 @@ function inNet(ip,net){const mask=net.p===0?0:(0xFFFFFFFF<<(32-net.p))>>>0;retur
 // and blocks with no connectors, and high or critical assets without an owner.
 // Each finding carries the page index and the ids involved, so the dialog can select them.
 function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const ipSeen={},hostSeen={};
-  doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);
+  doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);const wired=new Set();for(const e of p.edges){wired.add(e.s.id);wired.add(e.t.id);}
     for(const n of p.nodes){const d=n.data||{};
       if(d.ip&&String(d.ip).trim()){if(looksIPv4(d.ip)){const ip=ipv4(d.ip);if(!ip)add('error',`${nm(n)}: “${d.ip}” is not a valid IPv4 address`,pi,[n.id]);
           else{if(ip.p==null||ip.p===32){(ipSeen[ip.str]=ipSeen[ip.str]||[]).push({pi,id:n.id,name:nm(n)});}
-            const c=center(n);const zs=zones.filter(z=>z!==n&&zoneNet(z)&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h);
+            const c=center(n);const zs=zones.filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h);
             if(zs[0]&&ip.p==null&&!inNet(ip,zoneNet(zs[0])))add('warn',`${nm(n)} (${ip.str}) sits in “${zs[0].label}” but is outside ${zoneNet(zs[0]).cidr}`,pi,[n.id,zs[0].id]);}}}
       if(d.host){const k=d.host.trim().toLowerCase();(hostSeen[k]=hostSeen[k]||[]).push({pi,id:n.id,name:nm(n)});}
       if((d.crit==='high'||d.crit==='critical')&&!d.owner)add('info',`${nm(n)} is ${d.crit} but has no owner`,pi,[n.id]);
       if(d.link&&!doc.pages.some(q=>q.id===d.link))add('warn',`${nm(n)} links to a page that no longer exists`,pi,[n.id]);
-      if(['icon','iso'].includes(n.kind)&&!p.edges.some(e=>e.s.id===n.id||e.t.id===n.id))add('info',`${nm(n)} isn’t connected to anything`,pi,[n.id]);}
+      if(['icon','iso'].includes(n.kind)&&!wired.has(n.id))add('info',`${nm(n)} isn’t connected to anything`,pi,[n.id]);}
     for(const e of p.edges){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);
       if((e.s.id&&!a)||(e.t.id&&!b))add('error','A connector points at a shape that no longer exists',pi,[e.id]);
       else if(!e.s.id||!e.t.id)add('warn',`Connector ${e.label?`“${e.label}” `:''}has a loose end`,pi,[e.id]);
       else for(const z of bounds){const zb=nodeBox(z),ca=center(a),cb=center(b);const ia=inside({...ca,w:0,h:0},zb),ib=inside({...cb,w:0,h:0},zb);
         if(ia!==ib&&!e.data?.proto)add('warn',`Flow ${nm(a)} → ${nm(b)} crosses “${z.label}” with no protocol/port recorded (check authentication and encryption)`,pi,[e.id]);}}});
-  for(const[ip,l]of Object.entries(ipSeen))if(l.length>1)l.forEach(x=>add('error',`Duplicate IP ${ip}: ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
-  for(const[h,l]of Object.entries(hostSeen))if(l.length>1)add('warn',`Hostname “${h}” is used ${l.length} times`,l[0].pi,l.filter(x=>x.pi===l[0].pi).map(x=>x.id));
+  // The same device drawn on an overview page and again on a detail page is not a duplicate.
+  const clash=l=>l.length>1&&(new Set(l.map(x=>x.name.trim().toLowerCase())).size>1||new Set(l.map(x=>x.pi)).size<l.length);
+  for(const[ip,l]of Object.entries(ipSeen))if(clash(l))l.forEach(x=>add('error',`Duplicate IP ${ip}: ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
+  for(const[h,l]of Object.entries(hostSeen))if(clash(l))add('warn',`Hostname “${h}” is used ${l.length} times`,l[0].pi,l.filter(x=>x.pi===l[0].pi).map(x=>x.id));
   const seen=new Set();return out.filter(i=>{const k=i.sev+i.msg+i.pi;if(seen.has(k))return false;seen.add(k);return true;});}
 // Check dialog: counts per severity, then the findings (errors first); clicking a row switches
 // to its page, selects the objects involved and zooms to them.
@@ -191,19 +193,12 @@ function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div c
   d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{openDoc(JSON.parse(it.doc));toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
     if(x){LS.set('patchbay.library',JSON.stringify(libDocs().filter(q=>q.id!==x.dataset.del)));openSaved();toast('Copy deleted');}});}
 
-/* ---------- import: files (JSON, draw.io, CSV) ---------- */
+/* ---------- import: files (jb_import.js decides what a file is) ---------- */
 // One hidden file input for File > Open: VisionChart JSON, draw.io / XML, CSV, Mermaid or text.
 const fileAny=document.createElement('input');fileAny.type='file';fileAny.id='fileAny';fileAny.hidden=true;fileAny.accept='.json,.drawio,.xml,.csv,.txt,.mmd,application/json,text/csv,text/xml';document.body.appendChild(fileAny);
 fileAny.addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let t;try{t=await f.text();}catch(_){return toast('Couldn’t read that file');}await importText(t,f.name);});
-// Detect the format of an opened or dropped file and import it: VisionChart JSON (or a copied
-// fragment), draw.io XML, Mermaid (starts with flowchart / graph), CSV (by extension or a comma
-// on the first line), otherwise the "a -> b" text format.
-async function importText(t,name=''){const nm=name.toLowerCase(),s=t.trim();
-  try{if(nm.endsWith('.json')||s.startsWith('{')){const o=JSON.parse(s);if(o.app==='patchbay'){openDoc(o);toast('Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}throw new Error('json');}
-    if(nm.endsWith('.drawio')||nm.endsWith('.xml')||s.startsWith('<')){await importDrawio(s,name.replace(/\.(drawio|xml)$/i,''));return;}
-    if(/^\s*(flowchart|graph)\b/m.test(s)){buildFromMermaid(s,true);return;}
-    if(nm.endsWith('.csv')||/^[^\n]*,[^\n]*\n/.test(s)){importCSV(s,name.replace(/\.csv$/i,''));return;}
-    buildFromText(s,true);}catch(err){toast('Couldn’t import '+(name||'that file')+': '+(err.message==='json'?'not a VisionChart or draw.io file':err.message||err));}}
+// Reads any supported file and hands it to the right importer; defined in jb_import.js.
+let importText,importCSV,parseCSV,openImportCSV,buildFromMermaid;
 /* raw DEFLATE (RFC 1951) decoder, used when the browser has no DecompressionStream('deflate-raw')
    (Safari before 16.4, Chrome before 103). Canonical-Huffman decoding after zlib's puff.c. */
 const INF={lb:[3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],le:[0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0],
@@ -249,18 +244,24 @@ function htmlText(v){if(!v)return'';if(!/[<&]/.test(v))return v;const d=new DOMP
 // draw.io shape names -> VisionChart shape types.
 const DIO_SHAPE={ellipse:'ellipse',doubleEllipse:'ellipse',rhombus:'diamond',triangle:'triangle',hexagon:'hexagon',cylinder:'cylinder',cylinder3:'cylinder',datastore:'cylinder',cloud:'cloud',document:'document',parallelogram:'parallelogram',trapezoid:'trapezoid',process:'predefined',note:'note',card:'card',step:'chevron',callout:'callout',singleArrow:'arrowR',flexArrow:'arrowR',actor:'actor',umlActor:'actor',cube:'cube',cross:'plus',manualInput:'manual',delay:'delay',offPageConnector:'offpage',
   'mxgraph.flowchart.terminator':'terminator','mxgraph.flowchart.decision':'diamond','mxgraph.flowchart.database':'cylinder','mxgraph.flowchart.document':'document','mxgraph.flowchart.process':'rect','mxgraph.flowchart.start_1':'ellipse','mxgraph.basic.star':'star'};
+// Stencil names whose words do not give the device away -> a library icon name.
+const DIO_NET={ec2:'server',virtual_machine:'server',instance2:'server',lambda:'serverless',lambda_function:'serverless',elastic_load_balancing:'load balancer',application_load_balancer:'load balancer',rds:'database',dynamodb:'database',aurora:'database',s3:'bucket',simple_storage_service:'bucket',internet_gateway:'router',vpc:'cloud',route_53:'dns',wlc:'access point',layer_3_switch:'switch',workgroup_switch:'switch'};
 // draw.io arrow names -> VisionChart arrow ends.
 const DIO_ARROW={none:'none',classic:'arrow',classicThin:'arrow',block:'arrow',blockThin:'arrow',open:'open',openThin:'open',diamond:'diamond',diamondThin:'diamond',oval:'circle',dash:'bar',ERmany:'crow',ERmandOne:'one',ERone:'bar',ERzeroToMany:'crow',ERoneToMany:'crow'};
-// draw.io colour -> VisionChart colour ('default' becomes auto, #rgb is expanded).
-const dioCol=(v,dflt)=>!v||v==='default'?dflt:v==='none'?'none':/^#[0-9a-f]{3,8}$/i.test(v)?(v.length===4?'#'+v[1]+v[1]+v[2]+v[2]+v[3]+v[3]:v.slice(0,7).toLowerCase()):dflt;
+// draw.io colour -> VisionChart colour ('default' becomes auto, #rgb is expanded, light-dark(a,b) as
+// written by draw.io 26 and later uses the light colour, rgb() becomes hex).
+const dioCol=(v,dflt)=>{if(v&&/^light-dark\(/i.test(v))v=(v.match(/^light-dark\(\s*((?:rgba?\([^)]*\)|[^,)]+))/i)||[])[1]||'';const c=v&&v.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i);if(c)v='#'+c.slice(1,4).map(x=>Math.min(255,+x).toString(16).padStart(2,'0')).join('');return!v||v==='default'?dflt:v==='none'?'none':/^#[0-9a-f]{3,8}$/i.test(v)?(v.length===4?'#'+v[1]+v[1]+v[2]+v[2]+v[3]+v[3]:v.slice(0,7).toLowerCase()):dflt;};
 // Import a .drawio / .xml file: every <diagram> becomes a page; pages may be plain XML or
 // compressed. The pages are added after the existing ones.
-async function importDrawio(text,name){const xml=new DOMParser().parseFromString(text,'text/xml');if(xml.querySelector('parsererror'))throw new Error('the XML is malformed');
+async function importDrawio(text,name){let xml=new DOMParser().parseFromString(text,'text/xml');if(xml.querySelector('parsererror'))throw new Error('the XML is malformed');
+  // An SVG exported from draw.io with "include a copy of my diagram" carries the file in its content attribute.
+  if(xml.documentElement.nodeName.toLowerCase()==='svg'){const inner=xml.documentElement.getAttribute('content');if(!inner||!/^\s*<mxfile/.test(inner))throw new Error('this SVG has no draw.io diagram inside. Use File › Import image to place it as a picture');xml=new DOMParser().parseFromString(inner,'text/xml');}
   const models=[];const mf=xml.querySelector('mxfile');
   if(mf){for(const d of mf.querySelectorAll('diagram')){let gm=d.querySelector('mxGraphModel');if(!gm){const t=d.textContent.trim();if(t){const x=await inflateRaw(t);gm=new DOMParser().parseFromString(x,'text/xml').querySelector('mxGraphModel');}}if(gm)models.push([d.getAttribute('name')||'Page',gm]);}}
   else{const gm=xml.querySelector('mxGraphModel');if(gm)models.push([name||'Imported',gm]);}
   if(!models.length)throw new Error('no draw.io diagrams found');
-  const pages=models.map(([nm,gm])=>dioPage(nm,gm));pages.forEach(p=>doc.pages.push(p));switchPage(doc.pages.length-pages.length);commit();requestAnimationFrame(()=>fit());
+  // The file is untrusted, so its pages are cleaned like an opened VisionChart file before they are drawn.
+  const pages=models.map(([nm,gm])=>dioPage(nm,gm));for(const p of pages){const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;p.name=uniquePageName(p.name);}pages.forEach(p=>doc.pages.push(p));switchPage(doc.pages.length-pages.length);commit();requestAnimationFrame(()=>fit());
   toast(`Imported ${pages.length} page${pages.length>1?'s':''} from draw.io`);}
 // Convert one mxGraphModel into a page. draw.io layers become layers; vertices become shapes,
 // containers (swimlanes and container cells), images or icons (network, cloud and rack stencils
@@ -268,10 +269,13 @@ async function importDrawio(text,name){const xml=new DOMParser().parseFromString
 // connectors with their ports, waypoints and routing. Images are kept only when embedded as data
 // URIs; a linked image becomes a dashed placeholder, so importing never fetches anything.
 // Containers are moved to the back.
-function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.querySelector('root');const cells={},order=[];
+function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.querySelector('root');if(!root)throw new Error('the diagram “'+name+'” is empty');const cells=Object.create(null),order=[];
   for(const el of root.children){let c=el,wrap=null;if(el.tagName!=='mxCell'){wrap=el;c=el.querySelector('mxCell');if(!c)continue;}const id=(wrap||c).getAttribute('id');
     const geo=c.querySelector(':scope > mxGeometry');const g=geo?{x:+geo.getAttribute('x')||0,y:+geo.getAttribute('y')||0,w:+geo.getAttribute('width')||0,h:+geo.getAttribute('height')||0,rel:geo.getAttribute('relative')==='1',el:geo}:null;
-    cells[id]={id,value:wrap?(wrap.getAttribute('label')||''):(c.getAttribute('value')||''),style:parseStyle(c.getAttribute('style')),vertex:c.getAttribute('vertex')==='1',edge:c.getAttribute('edge')==='1',parent:c.getAttribute('parent'),source:c.getAttribute('source'),target:c.getAttribute('target'),g,tip:wrap?(wrap.getAttribute('tooltip')||''):''};order.push(id);}
+    cells[id]={id,props:wrap?Object.fromEntries([...wrap.attributes].filter(a=>DIO_DATA.has(a.name)&&a.value.trim()).map(a=>[a.name,a.value.slice(0,2000)])):null,value:wrap?(wrap.getAttribute('label_only')||wrap.getAttribute('label')||''):(c.getAttribute('value')||''),style:parseStyle(c.getAttribute('style')),vertex:c.getAttribute('vertex')==='1',edge:c.getAttribute('edge')==='1',parent:c.getAttribute('parent'),source:c.getAttribute('source'),target:c.getAttribute('target'),g,tip:wrap?(wrap.getAttribute('tooltip')||''):''};order.push(id);}
+  // Children by parent: edge labels and the contents of containers are looked up from here.
+  const kidsOf=new Map();for(const id of order){const k=cells[id];if(!kidsOf.has(k.parent))kidsOf.set(k.parent,[]);kidsOf.get(k.parent).push(k);}
+  const holds=c=>(kidsOf.get(c.id)||[]).some(k=>k.vertex&&k.g&&!k.g.rel&&k.g.w>0&&k.g.h>0);
   const layerOfCell={};const isLayer=c=>c&&c.parent==='0'&&!c.vertex&&!c.edge;
   for(const id of order){const c=cells[id];if(isLayer(c)){const L={id:'L'+uid(),name:htmlText(c.value)||(p.layers.length?'Layer '+(p.layers.length+1):'Base'),visible:c.style.visible!=='0',locked:false};p.layers.push(L);layerOfCell[id]=L.id;}}
   if(!p.layers.length)p.layers.push({id:'L1',name:'Base',visible:true,locked:false});p.activeLayer=p.layers[0].id;
@@ -281,13 +285,16 @@ function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.queryS
   for(const id of order){const c=cells[id];if(!c.vertex||!c.g)continue;if(cells[c.parent]?.edge)continue;const st=c.style;const a=abs(id);const label=htmlText(c.value);
     if((st._group||st.group)&&!label){groups.add(id);continue;}
     const shp=st.shape||st._first||'';let n;const base={id:uid(),x:Math.round(a.x),y:Math.round(a.y),w:Math.round(c.g.w)||80,h:Math.round(c.g.h)||40,rot:+st.rotation||0,label,data:{},layer:topLayer(id)};
-    if(c.tip)base.data.notes=htmlText(c.tip);
-    if(st._swimlane||st.swimlane||st.container==='1'||shp==='swimlane'){const nl=base.label.indexOf('\n');const ztag=nl>0?base.label.slice(nl+1).trim():'';if(nl>0)base.label=base.label.slice(0,nl).trim();n=Object.assign(base,{kind:'container',type:st.dashed==='1'?'group':'zone',style:Object.assign(defaultStyle('container'),{color:dioCol(st.strokeColor,'#64748b')==='none'?'#64748b':dioCol(st.strokeColor,'#64748b'),dash:st.dashed==='1'?'8 6':''},ztag?{tag:ztag}:{})});}
+    if(c.tip)base.data.notes=htmlText(c.tip);if(c.props){Object.assign(base.data,c.props);if(c.props.host||c.props.ip)base.data.show=true;}
+    if(st._swimlane||st.swimlane||st.container==='1'||shp==='swimlane'||/\.group(Center)?$/i.test(shp)||(holds(c)&&!/^(image|table)/.test(shp)&&!st._text)){const nl=base.label.indexOf('\n');const ztag=nl>0?base.label.slice(nl+1).trim():'';if(nl>0)base.label=base.label.slice(0,nl).trim();n=Object.assign(base,{kind:'container',type:st.dashed==='1'?'group':'zone',style:Object.assign(defaultStyle('container'),{color:dioCol(st.strokeColor,'#64748b')==='none'?'#64748b':dioCol(st.strokeColor,'#64748b'),dash:st.dashed==='1'?'8 6':''},ztag?{tag:ztag}:{})});}
+    // An icon this app exported (vcIcon) comes back as the icon, not as a picture of it.
+    else if(st.vcIcon&&Object.prototype.hasOwnProperty.call(G,st.vcIcon)){const li=LIB.find(i=>i.kind==='icon'&&i.type===st.vcIcon);n=Object.assign(base,{kind:'icon',type:st.vcIcon,style:Object.assign(defaultStyle('icon'),li?clone(li.style):{})});}
     else if(shp==='image'||st.image){const src=st.image||'';if(/^data:image\//.test(src)){n=Object.assign(base,{kind:'image',type:'image',src:src.includes(';base64')?src:src.replace(/^data:(image\/[\w.+-]+),(?!%3C|%3c|<)/,'data:$1;base64,'),style:defaultStyle('image')});}
       else n=Object.assign(base,{kind:'shape',type:'rect',label:label||'image',style:Object.assign(defaultStyle('shape'),{dash:'4 4'})});}
     else{const sname=DIO_SHAPE[shp]||DIO_SHAPE[st._first]||(st._ellipse?'ellipse':st._rhombus?'diamond':st._text||shp==='text'?'text':st._triangle?'triangle':null);
-      const netHint=!sname&&/mxgraph\.(cisco|network|aws|azure|gcp|veeam|citrix|kubernetes|rack|office|mscae)/i.test(shp)?shp.split('.').pop():null;
-      const gi=netHint?guessItem(netHint.replace(/_/g,' ')):null;
+      // Vendor icon sets keep the actual icon in resIcon / prIcon; the shape itself is a generic tile.
+      const sten=st.resIcon||st.prIcon||shp;const netHint=!sname&&/mxgraph\.(cisco|network|aws|azure|gcp|veeam|citrix|kubernetes|rack|office|mscae|ibm|alibaba)/i.test(sten)?sten.split('.').pop():null;
+      const gi=netHint?guessItem(netHint.replace(/_/g,' '),DIO_NET[netHint]):null;
       if(gi&&gi.id!=='i_compute_server'||netHint&&/server/i.test(netHint)){const sz=Math.max(40,Math.min(base.w,base.h,96));n=Object.assign(base,{kind:'icon',type:gi.type,w:sz,h:sz,x:Math.round(a.x+(base.w-sz)/2),y:Math.round(a.y+(base.h-sz)/2),style:Object.assign(defaultStyle('icon'),clone(gi.style))});}
       else{const t=sname||(st.rounded==='1'?'rounded':'rect');n=Object.assign(base,{kind:'shape',type:t,style:Object.assign(defaultStyle('shape'),{
         fill:t==='text'?'none':dioCol(st.fillColor,'auto'),stroke:t==='text'?'none':dioCol(st.strokeColor,'auto'),text:dioCol(st.fontColor,'auto'),fs:+st.fontSize||13,sw:st.strokeWidth?+st.strokeWidth:1.5,dash:st.dashed==='1'?'8 6':'',
@@ -300,7 +307,7 @@ function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.queryS
     const s=map[c.source]?{id:map[c.source].id,port:side(st.exitX,st.exitY)}:pt('sourcePoint'),t=map[c.target]?{id:map[c.target].id,port:side(st.entryX,st.entryY)}:pt('targetPoint');
     const pts=g?[...g.el.querySelectorAll(':scope > Array[as="points"] > mxPoint')].map(m=>({x:Math.round(+m.getAttribute('x')+off.x),y:Math.round(+m.getAttribute('y')+off.y)})):[];
     const route=/orthogonal|elbow|entityRelation|isometric/.test(st.edgeStyle||'')?'ortho':st.curved==='1'?'curved':'straight';
-    const kids=order.map(k=>cells[k]).filter(k=>k.parent===id&&k.vertex).map(k=>htmlText(k.value)).filter(Boolean);
+    const kids=(kidsOf.get(id)||[]).filter(k=>k.vertex).map(k=>htmlText(k.value)).filter(Boolean);
     p.edges.push({id:uid(),s,t,route,pts,label:[htmlText(c.value),...kids].filter(Boolean).join('\n'),style:{stroke:dioCol(st.strokeColor,'auto'),sw:st.strokeWidth?+st.strokeWidth:1.75,dash:st.dashed==='1'?(st.dashPattern?st.dashPattern.replace(/\s+/g,' '):'8 6'):'',start:DIO_ARROW[st.startArrow]??'none',end:st.endArrow?(DIO_ARROW[st.endArrow]??'arrow'):'arrow',flow:st.flowAnimation==='1',fs:+st.fontSize||11,text:dioCol(st.fontColor,'auto')},data:{},layer:topLayer(id)});
     const e=p.edges[p.edges.length-1];if(st.endFill==='0'&&e.style.end==='diamond')e.style.end='odiamond';if(st.endFill==='0'&&e.style.end==='arrow')e.style.end='triangle';}
   return p;}
@@ -310,6 +317,8 @@ const xa=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/
 // shapes. The ";base64" marker is left out because draw.io styles use ";" as their separator;
 // draw.io reads this form.
 function nodeAsSvgData(n,p){const m=resolveVars(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n.w} ${n.h}" width="${n.w}" height="${n.h}">`+nodeMarkup(Object.assign(clone(n),{x:0,y:0,rot:0,label:'',data:{}}),p,true)+`</svg>`);return'data:image/svg+xml,'+btoa(unescape(encodeURIComponent(m)));}
+// Data fields written to and read from draw.io shape properties.
+const DIO_DATA=new Set(['host','ip','vlan','os','model','owner','crit','mac','gateway','dns','nat','notes','cidr','dhcp','attack','iface','ports','devtype']);
 // VisionChart shape types -> draw.io style fragments (the reverse of DIO_SHAPE).
 const SHAPE_DIO={rect:'rounded=0',interactor:'rounded=0',external:'rounded=0',rounded:'rounded=1',terminator:'rounded=1;arcSize=50',ellipse:'ellipse',circle:'ellipse',process:'ellipse',step:'ellipse',diamond:'rhombus',triangle:'triangle',hexagon:'shape=hexagon;perimeter=hexagonPerimeter2',preparation:'shape=hexagon;perimeter=hexagonPerimeter2',
   octagon:'shape=mxgraph.basic.octagon2',parallelogram:'shape=parallelogram',trapezoid:'shape=trapezoid',cylinder:'shape=cylinder3',cloud:'ellipse;shape=cloud',document:'shape=document',multidoc:'shape=document',note:'shape=note',callout:'shape=callout',arrowR:'shape=singleArrow',chevron:'shape=step',star:'shape=mxgraph.basic.star',plus:'shape=cross',cube:'shape=cube',
@@ -324,90 +333,20 @@ function exportDrawio(){const cs=getComputedStyle(document.documentElement);cons
     for(const n of p.nodes){const s=n.style;let st;const font=`fontColor=${rv(s.text,'text')};fontSize=${s.fs||12};`;
       if(n.kind==='shape'&&!CUSTOM_SHAPES.has(n.type)){st=(SHAPE_DIO[n.type]||'rounded=0')+`;whiteSpace=wrap;html=1;fillColor=${s.fill==='none'?'none':rv(s.fill,'fill')};strokeColor=${s.stroke==='none'?'none':rv(s.stroke,'stroke')};strokeWidth=${s.sw??1.5};`+(s.dash?'dashed=1;':'')+font+`fontStyle=${(s.bold?1:0)|(s.italic?2:0)|(s.underline?4:0)};align=${s.align||'center'};verticalAlign=${s.valign||'middle'};`+(s.rx&&n.type==='rect'?`rounded=1;arcSize=${Math.round(s.rx/Math.min(n.w,n.h)*100)};absoluteArcSize=0;`:'')+(s.flipH?'flipH=1;':'')+(s.flipV?'flipV=1;':'')+(s.shadow?'shadow=1;':'');}
       else if(n.kind==='container')st=`rounded=1;arcSize=3;container=1;collapsible=0;whiteSpace=wrap;html=1;fillColor=${s.color};opacity=${Math.round((s.fillOp??.05)*100+10)};strokeColor=${s.color};`+(s.dash?'dashed=1;':'')+`verticalAlign=top;align=left;spacingLeft=10;fontStyle=1;`+font;
-      else st=`shape=image;html=1;imageAspect=0;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;image=${nodeAsSvgData(n,p)};`+font+'fontStyle=1;';
+      else st=(n.kind==='icon'&&G[n.type]?`vcIcon=${n.type};`:'')+`shape=image;html=1;imageAspect=0;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;image=${nodeAsSvgData(n,p)};`+font+'fontStyle=1;';
       if(n.rot)st+=`rotation=${n.rot};`;const val=n.kind==='table'?'':n.kind==='container'&&s.tag?`${esc(n.label)}<br>${esc(s.tag)}`:n.label;
-      x+=`<mxCell id="${xa(n.id)}" value="${xa(val)}" style="${xa(st)}" vertex="1" parent="${lid(n.layer)}"><mxGeometry x="${Math.round(n.x)}" y="${Math.round(n.y)}" width="${Math.round(n.w)}" height="${Math.round(n.h)}" as="geometry"/></mxCell>`;}
+      // Host, IP, VLAN and the other plain data fields travel as draw.io shape properties (Edit > Edit Data),
+      // and the details shown on the canvas are added to the visible label. label_only is the label
+      // without them, for the way back.
+      const props=Object.entries(n.data||{}).filter(([k,v])=>DIO_DATA.has(k)&&typeof v==='string'&&v.trim());const geo=`<mxGeometry x="${Math.round(n.x)}" y="${Math.round(n.y)}" width="${Math.round(n.w)}" height="${Math.round(n.h)}" as="geometry"/></mxCell>`;
+      if(!props.length)x+=`<mxCell id="${xa(n.id)}" value="${xa(val)}" style="${xa(st)}" vertex="1" parent="${lid(n.layer)}">${geo}`;
+      else{const more=n.kind==='icon'||n.kind==='iso'?metaLines(n):[];x+=`<object id="${xa(n.id)}" label="${xa([val,...more.map(esc)].join(more.length?'<br>':''))}"${more.length?` label_only="${xa(val)}"`:''}${props.map(([k,v])=>` ${k}="${xa(v)}"`).join('')}><mxCell style="${xa(st)}" vertex="1" parent="${lid(n.layer)}">${geo}</object>`;}}
     for(const e of p.edges){const s=e.style;let st=(e.route==='ortho'?'edgeStyle=orthogonalEdgeStyle;rounded=1;':e.route==='curved'?'curved=1;':'')+`html=1;strokeColor=${rv(s.stroke,'edge')};strokeWidth=${s.sw||1.75};endArrow=${ARROW_DIO[s.end]||'classic'};startArrow=${ARROW_DIO[s.start]||'none'};`+(s.dash?`dashed=1;dashPattern=${s.dash};`:'')+(s.flow?'flowAnimation=1;':'')+`fontColor=${rv(s.text,'text')};fontSize=${s.fs||11};`;
       const P={n:[.5,0],e:[1,.5],s:[.5,1],w:[0,.5]};if(e.s.port&&P[e.s.port])st+=`exitX=${P[e.s.port][0]};exitY=${P[e.s.port][1]};exitDx=0;exitDy=0;`;if(e.t.port&&P[e.t.port])st+=`entryX=${P[e.t.port][0]};entryY=${P[e.t.port][1]};entryDx=0;entryDy=0;`;
       const lbl=[e.label,e.data?.proto].filter(Boolean).join('\n');
       x+=`<mxCell id="${xa(e.id)}" value="${xa(lbl)}" style="${xa(st)}" edge="1" parent="${lid(e.layer)}"${e.s.id?` source="${xa(e.s.id)}"`:''}${e.t.id?` target="${xa(e.t.id)}"`:''}><mxGeometry relative="1" as="geometry">${!e.s.id?`<mxPoint x="${e.s.x}" y="${e.s.y}" as="sourcePoint"/>`:''}${!e.t.id?`<mxPoint x="${e.t.x}" y="${e.t.y}" as="targetPoint"/>`:''}${e.pts.length?`<Array as="points">${e.pts.map(q=>`<mxPoint x="${Math.round(q.x)}" y="${Math.round(q.y)}"/>`).join('')}</Array>`:''}</mxGeometry></mxCell>`;}
     return x+`</root></mxGraphModel></diagram>`;});
   return`<mxfile host="VisionChart" type="device">${pages.join('')}</mxfile>`;}
-
-/* CSV inventory import */
-// RFC 4180 CSV parser: quoted fields, doubled quotes and newlines inside quotes.
-function parseCSV(t){const rows=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}else if(c==='"')q=true;else if(c===','){row.push(f);f='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f='';}else f+=c;}if(f||row.length){row.push(f);rows.push(row);}return rows.filter(r=>r.some(x=>x.trim()));}
-// Asset inventory CSV -> new page. Columns are matched by name with common synonyms (Name /
-// Device, Hostname / FQDN, OS / Model…). Rows are grouped into one zone per Zone value (or per
-// VLAN), zones are laid out in rows of three, and "Connects to" (names or hostnames separated by
-// ; or |) becomes plain links. A zone name that contains a CIDR also sets the zone's tag.
-function importCSV(text,name){const rows=parseCSV(text);if(rows.length<2)throw new Error('the CSV needs a header row and at least one data row');const H=rows[0].map(h=>h.trim().toLowerCase());
-  const col=(...ks)=>{for(const k of ks){const i=H.indexOf(k);if(i>=0)return i;}for(const k of ks){const i=H.findIndex(h=>h.includes(k));if(i>=0)return i;}return -1;};
-  const C={label:col('label','name','device','asset'),type:col('type','kind','role','category'),host:col('hostname','host','fqdn'),ip:col('ip','ip address','address'),vlan:col('vlan'),os:col('os','os / model','model','platform'),owner:col('owner','team'),crit:col('criticality','crit','priority'),zone:col('zone','segment','subnet','network','site'),links:col('connects to','connections','links','uplink','peers'),notes:col('notes','description','comment'),attack:col('att&ck','attack','technique')};
-  if(C.label<0&&C.host<0)throw new Error('no Label/Name or Hostname column');
-  const p=newPage(name||'Imported inventory');doc.pages.push(p);doc.active=doc.pages.length-1;sel.clear();
-  const v=(r,k)=>C[k]>=0?(r[C[k]]||'').trim():'';const groups={};const nodes=[];
-  rows.slice(1).forEach(r=>{const label=v(r,'label')||v(r,'host');if(!label)return;const it=guessItem(label+' '+v(r,'type'),v(r,'type'));const n=makeNode(it,0,0);n.layer=p.activeLayer;n.label=label;
-    const cr=v(r,'crit').toLowerCase();n.data={host:v(r,'host'),ip:v(r,'ip'),vlan:v(r,'vlan'),os:v(r,'os'),owner:v(r,'owner'),crit:['low','medium','high','critical'].includes(cr)?cr:'',notes:v(r,'notes'),attack:v(r,'attack'),show:!!(v(r,'host')||v(r,'ip'))};
-    n._links=v(r,'links');const z=v(r,'zone')||(v(r,'vlan')?'VLAN '+v(r,'vlan'):'Unzoned');(groups[z]=groups[z]||[]).push(n);nodes.push(n);});
-  if(!nodes.length)throw new Error('no rows with a name');
-  const zk=Object.keys(groups);let gx=40,gy=40,rowH=0,col_=0;const perRow=Math.min(3,zk.length);
-  zk.forEach((z,zi)=>{const ns=groups[z];const cols=Math.min(4,ns.length),rws=Math.ceil(ns.length/cols);const W=cols*130+40,Hh=rws*130+60;
-    const zn=makeNode(LIB.find(i=>i.id==='z_zone'),0,0);Object.assign(zn,{x:gx,y:gy,w:W,h:Hh,label:z,layer:p.activeLayer});zn.style.color=CB_PAL[zi%CB_PAL.length];const c=cidrOf(z);if(c){zn.style.tag=z.match(/\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}/)[0];zn.data={cidr:zn.style.tag};}
-    p.nodes.unshift(zn);ns.forEach((n,i)=>{n.x=gx+20+(i%cols)*130+33;n.y=gy+50+Math.floor(i/cols)*130;});
-    rowH=Math.max(rowH,Hh);col_++;gx+=W+60;if(col_>=perRow){col_=0;gx=40;gy+=rowH+60;rowH=0;}});
-  const byName={};nodes.forEach(n=>{byName[n.label.toLowerCase()]=n;if(n.data.host)byName[n.data.host.toLowerCase()]=n;});
-  nodes.forEach(n=>{String(n._links||'').split(/[;|]/).map(s=>s.trim().toLowerCase()).filter(Boolean).forEach(k=>{const t=byName[k];if(t&&t!==n&&!p.edges.some(e=>(e.s.id===n.id&&e.t.id===t.id)||(e.s.id===t.id&&e.t.id===n.id))){const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}});delete n._links;p.nodes.push(n);});
-  commit();refreshAll();requestAnimationFrame(()=>fit());toast(`Imported ${nodes.length} assets into ${zk.length} zone${zk.length>1?'s':''}`);}
-function openImportCSV(){openDialog('Import asset inventory (CSV)',`<p class="muted" style="margin:0">One row per asset. Recognised columns: <span class="mono">Name, Type, Hostname, IP, VLAN, OS, Owner, Criticality, Zone, Connects to, Notes</span>. Rows are grouped into zones and “Connects to” (separate names with <span class="mono">;</span>) becomes links. VisionChart’s own inventory export imports as-is.</p>
-  <textarea id="csvIn" class="mono" rows="10" aria-label="CSV text">Name,Type,Hostname,IP,VLAN,Zone,Criticality,Owner,Connects to
-Edge firewall,firewall,fw01,10.0.0.1,,Perimeter 10.0.0.0/24,critical,NetOps,core-sw
-core-sw,switch,core-sw,10.0.10.2,10,Core 10.0.10.0/24,high,NetOps,pve01;nas01
-pve01,hypervisor,pve01,10.0.10.11,10,Core 10.0.10.0/24,high,Lab,
-nas01,nas,nas01,10.0.10.20,10,Core 10.0.10.0/24,high,Lab,
-SIEM,siem,siem01,10.0.20.5,20,Security 10.0.20.0/24,critical,SecOps,pve01</textarea>`,`<button class="btn" id="csvFile">Choose file…</button><button class="btn" data-x>Cancel</button><button class="btn primary" id="csvGo">Import</button>`);
-  $('#csvIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});$('#csvFile').onclick=()=>{closeDialog();fileAny.click();};$('#csvGo').onclick=()=>{const t=$('#csvIn').value;closeDialog();try{importCSV(t,'Imported inventory');}catch(err){toast('Couldn’t import: '+err.message);}};}
-
-/* Mermaid flowchart import */
-// Mermaid flowchart -> shapes and connectors. Supports node shapes ([ ] ( ) (( )) {{ }} [( )] …),
-// the common link operators (--> --- -.-> ==> <--> --o --x) with |labels|, and subgraphs, which
-// become zones around their members after the layered auto layout. Styling lines (classDef,
-// style, click…) are ignored. Nodes written without a shape bracket whose names look like
-// infrastructure become icons (GUESS patterns).
-function buildFromMermaid(txt,newPg){if(newPg){doc.pages.push(newPage('Imported Mermaid'));doc.active=doc.pages.length-1;sel.clear();renderPages();}
-  const p=pg();const nodes={},made=[],subs=[];let cur=null;const c=viewCenter();
-  const shapeFor=o=>({'((':'circle','([':'terminator','[(':'cylinder','{{':'hexagon','{':'diamond','(':'rounded','[/':'parallelogram','[\\':'parallelogram','>':'callout','[':'rect'})[o]||'rect';
-  const node=(id,open,label)=>{let n=nodes[id];if(!n){const lab=(label??id).replace(/^"|"$/g,'').replace(/<br\s*\/?>/g,'\n');const gi=guessItem(lab,null);const iconish=GUESS.some(([re])=>re.test(lab.toLowerCase()));
-      n=iconish&&!open?makeNode(gi,c.x,c.y):makeNode(LIB.find(i=>i.id==='s_rect_basic'),c.x,c.y);if(open&&n.kind==='shape')n.type=shapeFor(open);n.label=lab;nodes[id]=n;made.push(n);p.nodes.push(n);}
-    else if(label!=null){n.label=label.replace(/^"|"$/g,'').replace(/<br\s*\/?>/g,'\n');if(open&&n.kind==='shape')n.type=shapeFor(open);}if(cur)cur.ids.add(n.id);return n;};
-  const NODE=String.raw`([A-Za-z0-9_\-.]+)\s*(?:(\(\(|\(\[|\[\(|\{\{|\[\/|\[\\|\{|\(|\[|>)\s*(.*?)\s*(?:\)\)|\]\)|\)\]|\}\}|\/\]|\\\]|\}|\)|\]))?`;
-  const EDGE=new RegExp('^'+NODE+String.raw`\s*(-->|---|-\.->|-\.-|==>|===|--o|--x|<-->)\s*(?:\|([^|]*)\|\s*)?`+NODE+'\\s*;?$');const NDEF=new RegExp('^'+NODE+'\\s*;?$');
-  for(let raw of txt.split('\n')){let l=raw.replace(/%%.*$/,'').trim();if(!l||/^(flowchart|graph)\b/.test(l)||/^(classDef|class|style|linkStyle|click)\b/.test(l))continue;
-    let m=l.match(/^subgraph\s+([^\[\s]+)(?:\s*\[\s*"?(.*?)"?\s*\])?/);if(m){cur={id:m[1],label:(m[2]||m[1]).replace(/^"|"$/g,''),ids:new Set()};subs.push(cur);continue;}if(l==='end'){cur=null;continue;}
-    m=l.match(EDGE);if(m){const a=node(m[1],m[2],m[3]||null),b=node(m[6],m[7],m[8]||null);const e=makeEdge({id:a.id,port:'auto'},{id:b.id,port:'auto'},{label:m[5]?m[5].replace(/^"|"$/g,''):''});const op_=m[4];
-      e.style.end=/>|o|x/.test(op_.slice(-1))?'arrow':'none';if(op_==='<-->')e.style.start='arrow';if(op_.includes('.'))e.style.dash='4 4';if(op_.startsWith('=='))e.style.sw=3;p.edges.push(e);continue;}
-    m=l.match(NDEF);if(m&&(m[2]||!/^(direction|end|subgraph)\b/.test(l)))node(m[1],m[2],m[3]||null);}
-  if(!made.length){toast('No Mermaid nodes found');return;}
-  sel=new Set(made.map(n=>n.id));autoLayout('layered','LR');
-  subs.forEach((s,i)=>{const ns=made.filter(n=>s.ids.has(n.id));if(!ns.length)return;const b=unionBox(ns.map(labelBox));const z=makeNode(LIB.find(x=>x.id==='z_zone'),0,0);Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:s.label});z.style.color=CB_PAL[i%CB_PAL.length];p.nodes.unshift(z);});
-  sel.clear();commit();refreshAll();requestAnimationFrame(()=>fit());toast(`Built ${made.length} shapes from Mermaid`);}
-// Text import also accepts Mermaid: anything that starts with flowchart / graph goes to
-// buildFromMermaid.
-const _bft0=buildFromText;buildFromText=function(txt,newPg){if(/^\s*(flowchart|graph)\b/m.test(txt))return buildFromMermaid(txt,newPg);return _bft0(txt,newPg);};
-
-/* ---------- find & replace ---------- */
-// Find & replace (replaces f_ui.js's find dialog). Replace works on labels only (shape, table cell
-// and connector labels), literally (the query is escaped, not a regular expression), on this page
-// or all pages, optionally case-sensitive, as one undo step.
-openFind=function(){const d=openDialog('Find & replace',`<div class="fld"><span>Find</span><input id="findD" type="text" placeholder="Hostname, IP, label, ATT&CK ID" aria-label="Find"></div><div class="fld"><span>Replace labels with</span><input id="replD" type="text" placeholder="Leave empty to only find" aria-label="Replace with"></div>
-  <label class="chk"><input type="checkbox" id="replAll"> All pages</label><label class="chk"><input type="checkbox" id="replCase"> Match case</label><p class="muted" style="margin:0" id="findMsg">Find searches labels, hostnames, IPs, VLANs, owners, notes and technique IDs. Replace changes shape, table cell and connector labels.</p>`,
-  `<button class="btn" data-x>Close</button><button class="btn" id="replGo">Replace all</button><button class="btn primary" id="findGo">Find next</button>`,'sm');
-  const i=$('#findD'),r=$('#replD');i.focus();[i,r].forEach(x=>x.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')$('#findGo').click();if(e.key==='Escape')closeDialog();}));
-  $('#findGo').onclick=()=>findNext(i.value);
-  $('#replGo').onclick=()=>{const q=i.value;if(!q)return;const cs=$('#replCase').checked;const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),cs?'g':'gi');let k=0;const pages=$('#replAll').checked?doc.pages:[pg()];
-    const rep=s=>{if(!s)return s;const t=String(s).replace(re,()=>{k++;return r.value;});return t;};
-    for(const p of pages){for(const n of p.nodes){n.label=rep(n.label);if(n.cells)n.cells=n.cells.map(row=>row.map(rep));}for(const e of p.edges)e.label=rep(e.label);}
-    if(k){commit();refreshAll();}$('#findMsg').textContent=k?`Replaced ${k} occurrence${k>1?'s':''}.`:'No matches in labels.';toast(k?`Replaced ${k}`:'No matches');};};
 
 /* ---------- export extensions ---------- */
 // A copy of page p holding only the selection and the connectors between selected shapes, for
@@ -431,19 +370,22 @@ openExport=function(){
     ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages')]]]:[])];
   openDialog('Export',`<div class="exgrid">${cards.map(([k,t,d,bs])=>`<div class="excard"><b>${t}</b><p>${d}</p><div class="acts">${bs.filter(Boolean).join('')}</div></div>`).join('')}</div>
     <div class="row3" style="max-width:640px"><label class="chk"><input type="checkbox" id="exTrans"> Transparent background</label><label class="chk"><input type="checkbox" id="exSel"${sel.size?'':' disabled'}> Selection only</label><label class="chk"><input type="checkbox" id="exFonts"> Embed fonts in SVG (+170 KB)</label><label class="chk"><input type="checkbox" id="exLight"> Light colours (ignore theme)</label></div>
+    <label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="exRed">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===(LS.get('patchbay.share')||'none')?' selected':''}>${esc(l)}</option>`).join('')}</select></label>
     <label class="chk" style="max-width:200px">PNG scale <select id="exScale" style="width:80px"><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option></select></label>
     <div id="exPrev" hidden><img id="pngPrev" alt="PNG preview of the current page"><p class="muted" style="margin:6px 0 0">${dl?'':'Right-click the image to save it. '}Exports the current page.</p></div>
     <textarea id="exText" class="mono" rows="6" hidden aria-label="Export text"></textarea>${dl?'':'<p class="muted" style="margin:0">File downloads aren’t available in this view, so use Copy or the preview image.</p>'}`,'');
   const name=slug(doc.title)+(doc.pages.length>1?'-'+slug(pg().name):'');
-  $('.dlg .body').addEventListener('click',async e=>{const b=e.target.closest('[data-ex]');if(!b)return;const a=b.dataset.ex;window._exportLight=$('#exLight').checked;const tr=$('#exTrans').checked,sc=+$('#exScale').value,sl=$('#exSel').checked,fo=$('#exFonts').checked;
-    try{if(a==='png-dl')offer(name+'.png',await exportPNG(sc,tr,sl));
-      else if(a==='png-view'){const bl=await exportPNG(sc,tr,sl);$('#pngPrev').src=URL.createObjectURL(bl);$('#exPrev').hidden=false;}
-      else if(a==='svg-dl')offer(name+'.svg',exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo}));else if(a==='svg-copy')copyText(exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo}),'SVG');
-      else if(a==='json-dl')offer(slug(doc.title)+'.visionchart.json',JSON.stringify(doc,null,1));else if(a==='json-copy')copyText(JSON.stringify(doc),'Diagram JSON');
-      else if(a==='dio-dl')offer(slug(doc.title)+(STANDALONE?'.drawio':'.drawio.txt'),exportDrawio());else if(a==='dio-copy')copyText(exportDrawio(),'draw.io XML');
-      else if(a==='csv-dl')offer(slug(doc.title)+'-inventory.csv',exportCSV());else if(a==='csv-copy')copyText(exportCSV(),'Inventory CSV');
-      else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+exportMermaid()+'\n```\n');else if(a==='mmd-copy')copyText(exportMermaid(),'Mermaid');
-      else if(a==='md-dl')offer(slug(doc.title)+'-report.md',exportMarkdown());else if(a==='md-copy')copyText(exportMarkdown(),'Markdown report');
+  $('.dlg .body').addEventListener('click',async e=>{const b=e.target.closest('[data-ex]');if(!b)return;const a=b.dataset.ex;window._exportLight=$('#exLight').checked;const tr=$('#exTrans').checked,sc=+$('#exScale').value,sl=$('#exSel').checked,fo=$('#exFonts').checked,red=$('#exRed').value;LS.set('patchbay.share',red);
+    // Every export below reads the diagram through X, which swaps in a redacted copy when asked to.
+    const X=f=>withRedaction(red,f);
+    try{if(a==='png-dl')offer(name+'.png',await X(()=>exportPNG(sc,tr,sl)));
+      else if(a==='png-view'){const bl=await X(()=>exportPNG(sc,tr,sl));$('#pngPrev').src=URL.createObjectURL(bl);$('#exPrev').hidden=false;}
+      else if(a==='svg-dl')offer(name+'.svg',X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})));else if(a==='svg-copy')copyText(X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})),'SVG');
+      else if(a==='json-dl')offer(slug(doc.title)+'.visionchart.json',X(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(X(()=>JSON.stringify(doc)),'Diagram JSON');
+      else if(a==='dio-dl')offer(slug(doc.title)+(STANDALONE?'.drawio':'.drawio.txt'),X(exportDrawio));else if(a==='dio-copy')copyText(X(exportDrawio),'draw.io XML');
+      else if(a==='csv-dl')offer(slug(doc.title)+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
+      else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+X(()=>exportMermaid())+'\n```\n');else if(a==='mmd-copy')copyText(X(()=>exportMermaid()),'Mermaid');
+      else if(a==='md-dl')offer(slug(doc.title)+'-report.md',X(exportMarkdown));else if(a==='md-copy')copyText(X(exportMarkdown),'Markdown report');
       else if(a==='print-cur'){closeDialog();printDiagram(false);}else if(a==='print-all'){closeDialog();printDiagram(true);}}
     catch(err){toast('Export failed: '+(err.message||err));}});
 };

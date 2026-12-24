@@ -2,9 +2,11 @@
 // Static self-containment check for the single-file app. Exits 1 on any finding.
 //
 //   node tools/check-static.js [path/to/visionchart.html]      (default: dist/visionchart.html)
+//   node tools/check-static.js --server path/to/server.html    (the page for the Docker image)
 //
 // What it enforces:
-//   1. the Content-Security-Policy meta tag is present and still forbids every network fetch
+//   1. the Content-Security-Policy meta tag is present, still forbids every network fetch, and lets
+//      only the application script run (script-src is exactly that script's SHA-256)
 //   2. no <script src>, and every URL-bearing attribute in the markup is data:, blob: or #fragment
 //   3. every CSS url() is data: or #fragment, and there is no @import
 //   4. the JavaScript (parsed with acorn, so comments and strings cannot fool it) uses none of the
@@ -15,10 +17,13 @@
 //      often as when they were reviewed; a change means a new one must be reviewed first
 //   6. every http(s):// string in the file belongs to a reviewed host (XML namespaces, comments,
 //      the JSON-LD context, the ATT&CK link template)
+// With --server two things differ: connect-src is 'self' instead of 'none', and there is exactly one
+// call to fetch(), whose address starts with the literal '/api', so it cannot leave the page's origin.
 const fs = require('fs'), path = require('path');
 const acorn = require('acorn'), walk = require('acorn-walk');
 
-const file = process.argv[2] || path.join(__dirname, '..', 'dist', 'visionchart.html');
+const SERVER = process.argv.includes('--server');
+const file = process.argv.slice(2).find(a => !a.startsWith('--')) || path.join(__dirname, '..', 'dist', 'visionchart.html');
 const html = fs.readFileSync(file, 'utf8');
 const problems = [], notes = [];
 const fail = m => problems.push(m);
@@ -29,7 +34,12 @@ if (!csp) fail('Content-Security-Policy meta tag is missing');
 else {
   const d = Object.fromEntries(csp.split(';').map(s => s.trim()).filter(Boolean).map(s => { const [k, ...v] = s.split(/\s+/); return [k, v.join(' ')]; }));
   if (d['default-src'] !== "'none'") fail(`CSP default-src is "${d['default-src']}", expected 'none'`);
-  if (d['connect-src'] !== "'none'") fail(`CSP connect-src is "${d['connect-src']}", expected 'none'`);
+  const conn = SERVER ? "'self'" : "'none'";
+  if (d['connect-src'] !== conn) fail(`CSP connect-src is "${d['connect-src']}", expected ${conn}`);
+  // Only the application script may run: script-src must be exactly the hash of that script.
+  const app = (html.match(/<script>([\s\S]*?)<\/script>/) || [])[1] || '';
+  const want = "'sha256-" + require('crypto').createHash('sha256').update(app, 'utf8').digest('base64') + "'";
+  if (d['script-src'] !== want) fail(`CSP script-src is "${d['script-src']}", expected the hash of the application script ${want}`);
   for (const k of ['script-src', 'style-src', 'font-src', 'img-src'])
     if (d[k] && /https?:|\*|'self'/.test(d[k])) fail(`CSP ${k} allows network sources: ${d[k]}`);
   notes.push('CSP: ' + csp);
@@ -72,12 +82,13 @@ notes.push(`CSS url() references: ${cssUrls}, all local`);
 const FORBIDDEN = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'importScripts',
   'RTCPeerConnection', 'WebTransport', 'Request', 'FontFace', 'eval', 'Function']);
 const REVIEWED = {                      // construct: count when last reviewed (all load data:/blob: or open a user-clicked link)
-  'window.open()': 2,                   // Ctrl/Cmd-click or "Open link" on a shape that has a URL: a navigation the user asks for
+  'window.open()': 1,                   // openUrl(): Ctrl/Cmd-click or "Open link" on a shape, http(s) and mailto only
   'new Image': 6,                       // images from FileReader data: URLs or blob: URLs of SVG the app generated
-  "createElement('a')": 2,              // blob: downloads
+  "createElement('a')": SERVER ? 3 : 2, // blob: downloads; on the server also the link to /api/backup
   "createElement('iframe')": 0, "createElement('script')": 0, "createElement('link')": 0, "createElement('img')": 0,
   "createElement('object')": 0, "createElement('embed')": 0,
 };
+let apiCalls = 0;
 const counts = Object.fromEntries(Object.keys(REVIEWED).map(k => [k, 0]));
 for (const s of scripts.filter(s => !/application\/ld\+json/i.test(s.attrs))) {
   const ast = acorn.parse(s.body, { ecmaVersion: 'latest', sourceType: 'script', locations: true });
@@ -88,6 +99,8 @@ for (const s of scripts.filter(s => !/application\/ld\+json/i.test(s.attrs))) {
     if (n.type === 'CallExpression' || n.type === 'NewExpression') {
       const name = nm(n.callee), last = name.split('.').pop();
       const global = name === last || /^(window|self|globalThis)\./.test(name);
+      const arg = n.arguments[0];
+      if (SERVER && name === 'fetch' && arg && arg.type === 'BinaryExpression' && arg.operator === '+' && arg.left.type === 'Literal' && arg.left.value === '/api') { apiCalls++; return; }
       if (global && FORBIDDEN.has(last)) fail(`${n.type === 'NewExpression' ? 'new ' : ''}${name} at ${where(n)}`);
       if (last === 'sendBeacon' || last === 'importScripts') fail(`${name}() at ${where(n)}`);
       if ((name === 'setTimeout' || name === 'setInterval') && n.arguments[0] && n.arguments[0].type === 'Literal') fail(`${name} with a string at ${where(n)}`);
@@ -103,6 +116,7 @@ for (const s of scripts.filter(s => !/application\/ld\+json/i.test(s.attrs))) {
 }
 for (const [k, want] of Object.entries(REVIEWED))
   if (counts[k] !== want) fail(`${k} occurs ${counts[k]} times, reviewed count is ${want}: review the new use, then update REVIEWED in this script`);
+if (SERVER && apiCalls !== 1) fail(`expected exactly one fetch('/api' + …), found ${apiCalls}`);
 notes.push('reviewed constructs: ' + Object.entries(counts).filter(([, v]) => v).map(([k, v]) => `${k} ×${v}`).join(', '));
 
 // ---------- 6. http(s) strings ----------
@@ -119,4 +133,4 @@ notes.push('http(s) hosts in text: ' + Object.entries(seen).map(([h, c]) => `${h
 console.log(`check-static: ${path.relative(process.cwd(), file) || file} (${Buffer.byteLength(html)} bytes)`);
 for (const n of notes) console.log('  ' + n);
 if (problems.length) { console.log(`FAIL: ${problems.length} finding(s)`); for (const p of problems) console.log('  ✗ ' + p); process.exit(1); }
-console.log('PASS: the file is self-contained and has no network code');
+console.log(SERVER ? 'PASS: the page is self-contained and talks only to /api on its own origin' : 'PASS: the file is self-contained and has no network code');

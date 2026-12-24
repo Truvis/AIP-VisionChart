@@ -1,0 +1,28 @@
+# docker compose up -d        then open http://localhost:8080
+# The first start prints a generated password: docker compose logs visionchart
+services:
+  visionchart:
+    build: .
+    image: visionchart
+    restart: unless-stopped
+    ports:
+      # Only this machine can connect. To reach it from elsewhere, put a TLS reverse proxy in front and
+      # set VC_SECURE_COOKIE and VC_ALLOWED_HOSTS (docs/DEPLOYMENT.md has examples).
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - visionchart-data:/data
+    environment:
+      # VC_PASSWORD_FILE: /run/secrets/visionchart_password   # your own password, from a secret
+      # VC_SECURE_COOKIE: "1"                                 # behind HTTPS
+      # VC_ALLOWED_HOSTS: charts.example.lan                  # host names it answers to
+      VC_AUTOSAVE_MERGE_MINUTES: "10"                         # one history entry per stretch of work
+      VC_KEEP_AUTOSAVES: "100"                                # versions saved by hand are always kept
+    # Hardening: nothing but /data is writable, no capabilities, no way to gain privileges.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+
+volumes:
+  visionchart-data:

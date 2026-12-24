@@ -54,8 +54,24 @@ let tool='select';
 // Transient editor state that is never saved (snap guides, marquee, drag previews, hover…).
 const ui={guides:[],marquee:null,preview:null,target:null,targetPort:null,hover:null,editing:null,flowAll:true};
 
-function nodeById(id,p=pg()){return p.nodes.find(n=>n.id===id);}
-function edgeById(id,p=pg()){return p.edges.find(e=>e.id===id);}
+// Look up an item by id. Rendering one connector does this several times, so a plain search made
+// large pages quadratic. Each array gets an index of positions; an entry is trusted only if that
+// position still holds the id, otherwise the array is searched and the index rebuilt, so callers can
+// keep changing the arrays freely.
+let docRev=0;   // raised by every commit and full redraw (e_app.js)
+const _idx=new WeakMap();
+function byId_(arr,id){if(id==null)return undefined;let m=_idx.get(arr);if(m){const i=m.get(id);if(i!==undefined&&arr[i]&&arr[i].id===id)return arr[i];
+    // Not in the index: believe that only while nothing can have changed (a selection mixes shape and
+    // connector ids, so misses are common and must be cheap too).
+    if(i===undefined&&m.rev===docRev&&m.n===arr.length&&m.first===arr[0]&&m.last===arr[arr.length-1])return undefined;}
+  const hit=arr.find(o=>o.id===id);{m=new Map();m.n=arr.length;m.rev=docRev;m.first=arr[0];m.last=arr[arr.length-1];for(let i=arr.length-1;i>=0;i--)m.set(arr[i].id,i);_idx.set(arr,m);}return hit;}
+function nodeById(id,p=pg()){return byId_(p.nodes,id);}
+function edgeById(id,p=pg()){return byId_(p.edges,id);}
+// The containers of a page. "Which zone is this shape in" is asked for every shape, and scanning all
+// shapes each time was quadratic. The list is kept until the document changes (docRev, raised by every
+// commit and full redraw) or the array visibly differs; positions are always read live.
+const _conts=new WeakMap();
+function containersOf(p){const a=p.nodes;let c=_conts.get(a);if(!c||c.rev!==docRev||c.n!==a.length||c.list.some((z,i)=>a[c.at[i]]!==z)){c={rev:docRev,n:a.length,list:[],at:[]};a.forEach((n,i)=>{if(n.kind==='container'){c.list.push(n);c.at.push(i);}});_conts.set(a,c);}return c.list;}
 // Layers: a node or edge belongs to one layer; hidden layers are not drawn and locked layers
 // cannot be edited.
 function layerOf(o,p=pg()){return p.layers.find(l=>l.id===o.layer)||p.layers[0];}
@@ -93,6 +109,10 @@ function makeEdge(s,t,o={}){
     style:Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:st.arrow,flow:false,fs:11,text:'auto'},o.style||{}),data:{},layer:pg().activeLayer};
 }
 
+/* line styles */
+// A stroke-dasharray value for a style attribute. Only digits, dots, commas and spaces get through:
+// the value can come from an imported file, and anything else could close the attribute.
+const dashOf=v=>{const s=String(v||'').trim();return/^[\d.,\s]{1,80}$/.test(s)?s:'';};
 /* colours */
 // Resolve a style colour: 'auto' (or empty) becomes the theme variable --d-<role>.
 function col(v,auto){if(!v||v==='auto')return`var(--d-${auto})`;return v;}
@@ -223,8 +243,14 @@ const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
 function measure(t,fs,bold,fam){mctx.font=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;return mctx.measureText(t).width;}
+// Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
+// labels rarely change between redraws. The memo is dropped when it grows large and when a font
+// finishes loading, because every width changes then.
+const _wrapMemo=new Map();
+try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
+function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
-function wrap(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
+function wrapText(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
   for(const w of para.split(/(\s+)/)){if(!w)continue;const t=line+w;if(measure(t.trimEnd(),fs,bold,fam)>maxW&&line.trim()){out.push(line.trimEnd());line=w.trimStart();
     while(measure(line,fs,bold,fam)>maxW&&line.length>1){let k=line.length;while(k>1&&measure(line.slice(0,k),fs,bold,fam)>maxW)k--;out.push(line.slice(0,k));line=line.slice(k);}}else line=t;}
   out.push(line.trimEnd());}return out;}
@@ -343,7 +369,7 @@ function isoMarkup(n){
 // left) and filled zones (header tab plus an optional tag pill such as "VLAN 10").
 function containerMarkup(n,interactive){
   const s=n.style,c=s.color||'#3b74e0',w=n.w,h=n.h,tc=col(s.text,'text');let m='';
-  const dash=s.dash?`stroke-dasharray:${s.dash};`:'';
+  const dash=dashOf(s.dash)?`stroke-dasharray:${dashOf(s.dash)};`:'';
   // Rack container: frame, U grid and numbering; rk scales the whole rack.
   if(n.type==='rack'){const u=s.units||12,k=Math.min(5,Math.max(.3,+s.rk||1)),top=28*k,ru=20*k,rl=20*k;
     m+=`<rect width="${w}" height="${h}" rx="${4*k}" style="fill:${c};fill-opacity:.07;stroke:${c};stroke-width:1.5"/>`;
@@ -394,7 +420,7 @@ function nodeMarkup(n,p=pg(),forExport=false){
   let inner='';const op=s.opacity??1;
   // Per-kind body: shapes, icons, containers, rack devices, isometric blocks, images, tables, charts.
   if(n.kind==='shape'){
-    const sm=shapeMarkup(n.type,w,h,s);const fam=s.font;const flip=(s.flipH||s.flipV)?` transform="translate(${s.flipH?w:0} ${s.flipV?h:0}) scale(${s.flipH?-1:1} ${s.flipV?-1:1})"`:'';const sw=s.sw??1.5;const dash=s.dash?`stroke-dasharray:${s.dash};`:'';
+    const sm=shapeMarkup(n.type,w,h,s);const fam=s.font;const flip=(s.flipH||s.flipV)?` transform="translate(${s.flipH?w:0} ${s.flipV?h:0}) scale(${s.flipH?-1:1} ${s.flipV?-1:1})"`:'';const sw=s.sw??1.5;const dash=dashOf(s.dash)?`stroke-dasharray:${dashOf(s.dash)};`:'';
     const fill=s.fill==='none'?'none':col(s.fill,'fill'),strk=s.stroke==='none'?'none':col(s.stroke,'stroke');
     const shadow=s.shadow?`filter:drop-shadow(0 3px 4px rgba(0,0,0,.22));`:'';
     if(sm.body)inner+=`<g${flip} style="fill:${fill};stroke:${strk};stroke-width:${sw};${dash}stroke-linejoin:round;${shadow}">${sm.body}</g>`;
@@ -456,12 +482,13 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
     segs[L][3]={x:segs[L][3].x-dEnd.x*tE,y:segs[L][3].y-dEnd.y*tE};segs[0][0]={x:segs[0][0].x-dStart.x*tS,y:segs[0][0].y-dStart.y*tS};
     d=`M${r1(segs[0][0].x)} ${r1(segs[0][0].y)}`+segs.map(sg=>`C${r1(sg[1].x)} ${r1(sg[1].y)} ${r1(sg[2].x)} ${r1(sg[2].y)} ${r1(sg[3].x)} ${r1(sg[3].y)}`).join('');}
   else{pts[n-1]={x:pts[n-1].x-dEnd.x*tE,y:pts[n-1].y-dEnd.y*tE};pts[0]={x:pts[0].x-dStart.x*tS,y:pts[0].y-dStart.y*tS};d=hops&&hops.length?hopPath(pts,hops,5):e.route==='ortho'?roundedPath(pts,7):roundedPath(pts,0);}
-  let dash=s.dash||'';
+  let dash=dashOf(s.dash);
   // Animated "flow" dashes are an editor effect; exports keep a static dash.
   const flow=(s.flow)&&!forExport;if(flow&&!dash)dash='10 8';
   let m='';
-  // Invisible 16-screen-pixel hit path so thin lines are easy to click at any zoom.
-  if(!forExport)m+=`<path d="${d}" style="fill:none;stroke:transparent;stroke-width:${r1(16/z)}" pointer-events="stroke"/>`;
+  // Invisible hit path, 16 screen pixels wide at any zoom (non-scaling stroke), so thin lines are easy
+  // to click and zooming does not change the markup.
+  if(!forExport)m+=`<path d="${d}" style="fill:none;stroke:transparent;stroke-width:16" vector-effect="non-scaling-stroke" pointer-events="stroke"/>`;
   if(s.halo)m+=`<path d="${d}" style="fill:none;stroke:${color};stroke-opacity:.18;stroke-width:${sw+7};stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
   m+=`<path d="${d}"${flow?' class="flow"':''} style="fill:none;stroke:${color};stroke-width:${sw};${dash?`stroke-dasharray:${dash};`:''}stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
   m+=arrowHead(s.end,tipE,dEnd,sz,color,Math.max(1,sw*.8))+arrowHead(s.start,tipS,dStart,sz,color,Math.max(1,sw*.8));
@@ -483,10 +510,12 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
 /* full scene markup for a page (used for canvas, export, thumbnails) */
 // Render a page as three markup layers the canvas stacks: containers, edges, other nodes (hidden
 // layers skipped). With line hops on, each edge hops over the edges rendered before it.
-function sceneParts(p,forExport,z=1){_cbCache.k='';
+function sceneParts(p,forExport,z=1){const s=sceneItems(p,forExport,z),j=a=>a.map(x=>x[1]).join('');return{cont:j(s.cont),edges:j(s.edges),nodes:j(s.nodes)};}
+// The same three layers as lists of [id, markup], which lets the editor replace only what changed.
+function sceneItems(p,forExport,z=1){_cbCache.k='';
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
-  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=edgeMarkup(e,p,forExport,z,prev);if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return m;}).join('');
-  return{cont:cont.map(n=>nodeMarkup(n,p,forExport)).join(''),edges:em,nodes:other.map(n=>nodeMarkup(n,p,forExport)).join('')};
+  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=edgeMarkup(e,p,forExport,z,prev);if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return[e.id,m];});
+  return{cont:cont.map(n=>[n.id,nodeMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,nodeMarkup(n,p,forExport)])};
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
 // export bounds.

@@ -23,9 +23,9 @@ function zoneNet(z){if(!z||z.kind!=='container')return null;const src=(z.data&&z
 // A zone's VLAN id: data.vlan, else "VLAN n" in its tag or label.
 function zoneVlan(z){if(!z)return'';if(z.data?.vlan)return String(z.data.vlan);const m=String(z.style.tag||'').match(/VLAN\s*(\d+)/i)||String(z.label||'').match(/VLAN\s*(\d+)/i);return m?m[1]:'';}
 // The smallest zone (any container except racks) that contains a shape's centre.
-function zoneOf(n,p){const c=center(n);return p.nodes.filter(z=>z!==n&&z.kind==='container'&&z.type!=='rack'&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
+function zoneOf(n,p){const c=center(n);return containersOf(p).filter(z=>z!==n&&z.type!=='rack'&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
 // The smallest zone with a subnet that contains a shape's centre.
-function netZoneOf(n,p){const c=center(n);return p.nodes.filter(z=>z!==n&&z.kind==='container'&&zoneNet(z)&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
+function netZoneOf(n,p){const c=center(n);return containersOf(p).filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h)[0]||null;}
 // Shapes that count as network assets: not containers, tables, charts, drawing-only shapes, or
 // images without an IP.
 const isAsset=n=>n.kind!=='container'&&n.kind!=='table'&&n.kind!=='chart'&&!(n.kind==='shape'&&NON_ASSET_TYPES.has(n.type))&&!(n.kind==='image'&&!n.data?.ip);
@@ -60,7 +60,10 @@ function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,
       if(d.nat&&!ipv4(d.nat))add('warn',`${nm(n)}: public/NAT address “${d.nat}” is not a valid IPv4 address`,pi,[n.id]);
       if(d.dns)String(d.dns).split(/[\s,;]+/).filter(Boolean).forEach(x=>{if(!ipv4(x))add('warn',`${nm(n)}: DNS server “${x}” is not a valid IPv4 address`,pi,[n.id]);});}});
   for(const l of Object.values(macs))if(l.length>1)l.forEach(x=>add('error',`Duplicate MAC on ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
-  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){const a=nets[i],b=nets[j];const p=Math.min(a.zn.p,b.zn.p);if(((a.zn.network&maskOf(p))>>>0)===((b.zn.network&maskOf(p))>>>0)&&a.z.id!==b.z.id)add('warn',`Zones “${a.z.label}” (${a.zn.cidr}) and “${b.z.label}” (${b.zn.cidr}) overlap`,a.pi,[a.z.id]);}
+  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){const a=nets[i],b=nets[j];const p=Math.min(a.zn.p,b.zn.p);
+    // A subnet drawn inside the zone of its own supernet is the normal way to show a site or VPC.
+    if(a.pi===b.pi&&a.zn.p!==b.zn.p){const[big,small]=a.zn.p<b.zn.p?[a.z,b.z]:[b.z,a.z];if(inside(nodeBox(small),nodeBox(big)))continue;}
+    if(((a.zn.network&maskOf(p))>>>0)===((b.zn.network&maskOf(p))>>>0)&&a.z.id!==b.z.id)add('warn',`Zones “${a.z.label}” (${a.zn.cidr}) and “${b.z.label}” (${b.zn.cidr}) overlap`,a.pi,[a.z.id]);}
   return out;}
 // Check diagram now includes the network checks; findings with the same severity, message and
 // page are reported once.

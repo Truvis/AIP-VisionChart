@@ -1,9 +1,15 @@
-# Runs on every push and pull request. It proves three things:
+# Runs on every push and pull request.
+#
+# job "app" proves that
 #   1. dist/visionchart.html is exactly what build.py makes from src/
 #   2. the built file is self-contained and contains no network code (static check)
 #   3. driven through its features in Chromium, the app makes no network request (live check)
-# The checks are described in README.md under "Checks". Only CI uses the network (npm, apt and
-# Playwright's browser download); the app itself never does.
+#   4. importing, editing, reports, hostile files and speed work as the tests in tools/test describe
+# job "docker" builds the image, runs the server's own tests, and drives two browsers against a
+# container started with the hardening that docs/DEPLOYMENT.md recommends.
+#
+# The checks are described in README.md under "Checks and tests". Only CI uses the network (npm, apt,
+# Playwright's browser, base images); the offline file never does.
 name: verify
 
 on:
@@ -11,17 +17,17 @@ on:
   pull_request:
   workflow_dispatch:
 
-# The job only reads the repository. Pull requests from forks get a read-only token and no
-# secrets, and this workflow needs neither.
+# The jobs only read the repository. Pull requests from forks get a read-only token and no secrets, and
+# this workflow needs neither.
 permissions:
   contents: read
 
 jobs:
-  verify:
+  app:
     # Pinned rather than ubuntu-latest, so a runner image migration cannot change the job
     # unannounced. The pinned Playwright lists system dependencies for this release.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       # Actions are pinned to full commit SHAs because tags can be moved; the comment names the tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -54,3 +60,52 @@ jobs:
 
       - name: Live offline check
         run: node tools/check-offline.js
+
+      - name: Functional tests
+        working-directory: tools
+        run: npm test
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The server's tests run in the same pinned Go image the Dockerfile builds with.
+      - name: Server tests
+        run: |
+          image=$(sed -n 's/^FROM \(golang:[^ ]*\) AS server$/\1/p' Dockerfile)
+          docker run --rm -v "$PWD/server:/src:ro" -w /src -e GOFLAGS=-mod=readonly -e GOTOOLCHAIN=local "$image" sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./...'
+
+      - name: Build the image
+        run: docker build -t visionchart .
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Install check dependencies
+        working-directory: tools
+        run: npm ci --ignore-scripts --no-audit --no-fund && npx playwright install --with-deps chromium
+
+      - name: Static check of the server page
+        run: |
+          python3 build.py --target server --out "$RUNNER_TEMP/server.html"
+          node tools/check-static.js --server "$RUNNER_TEMP/server.html"
+
+      - name: Two browsers against a hardened container
+        run: |
+          docker run -d --name visionchart --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -m 256m --pids-limit 128 -e VC_PASSWORD="$VC_TEST_PASSWORD" -p 127.0.0.1:8080:8080 -v vc-data:/data visionchart
+          for i in $(seq 20); do curl -fs http://127.0.0.1:8080/healthz && break; sleep 0.5; done
+          node tools/test/server.e2e.js
+        env:
+          VC_TEST_PASSWORD: ci-only-password   # exists only inside this job
+          VC_CONTAINER: visionchart
+
+      - name: Server log
+        if: failure()
+        run: docker logs visionchart

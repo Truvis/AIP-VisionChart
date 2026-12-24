@@ -1,0 +1,32 @@
+---
+title: Hybrid platform
+---
+%%{init: {'theme':'neutral'}}%%
+flowchart TB
+  user([Remote user]) -->|HTTPS 443| cf[Cloudflare]
+  cf -. tunnel .-> waf
+  subgraph onprem ["On-prem · 10.10.0.0/16"]
+    subgraph dmz ["DMZ · 10.10.1.0/24"]
+      waf[WAF<br/>10.10.1.5] --> web1[web-01<br/>10.10.1.11] & web2[web-02<br/>10.10.1.12]
+    end
+    subgraph app ["Apps · 10.10.2.0/24"]
+      api1[api-01] & api2[api-02] --> q[(Redis)]
+      q --> worker[worker node]
+    end
+    subgraph data ["Data · 10.10.3.0/24"]
+      pg[(PostgreSQL)] -- replication --> pg2[(Replica)]
+      nas[TrueNAS]
+    end
+    fw[OPNsense firewall]
+  end
+  subgraph aws ["AWS eu-west-1"]
+    s3[(S3 bucket)]
+    eks{{EKS cluster}}
+  end
+  web1 & web2 --> api1 & api2
+  api1 & api2 ==>|5432| pg
+  pg2 --> nas -->|nightly| s3
+  fw <-->|IPsec| eks
+  worker --x s3
+  classDef hot fill:#ffe3e3,stroke:#c92a2a
+  class pg,pg2 hot

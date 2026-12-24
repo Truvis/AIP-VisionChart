@@ -122,7 +122,7 @@ function openCtx(x,y,hit){
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(selNodes()[0])},{l:'Inspector',a:()=>openPanel('props')},'-',{l:'Cut',k:'Ctrl+X',a:cutSel},{l:'Copy',k:'Ctrl+C',a:copySel},{l:'Duplicate',k:'Ctrl+D',a:()=>duplicate()},{l:'Delete',k:'Del',a:deleteSel},'-',
       {l:'Bring to front',a:()=>zOrder('front')},{l:'Send to back',a:()=>zOrder('back')},'-',{l:multi()?'Group':'Ungroup',a:()=>multi()&&!selNodes().every(n=>n.group&&n.group===selNodes()[0].group)?groupSel():ungroupSel(),dis:()=>!multi()&&!selNodes().some(n=>n.group)},
       {l:selNodes().every(n=>n.locked)?'Unlock':'Lock',a:()=>lockSel(!selNodes().every(n=>n.locked))},{l:'Copy style',a:copyStyle},{l:'Paste style',a:pasteStyle,dis:()=>!styleClip},'-',{l:'Save to My shapes',a:saveToMy},
-      ...(selNodes().length===1&&selNodes()[0].data?.url?[{l:'Open link',a:()=>window.open(selNodes()[0].data.url,'_blank','noopener')}]:[])];}
+      ...(selNodes().length===1&&selNodes()[0].data?.url?[{l:'Open link',a:()=>openUrl(selNodes()[0].data.url)}]:[])];}
   else{const w=toWorld(x,y);items=[{l:'Paste here',a:()=>pasteClip(w),dis:()=>!clip},{l:'Insert shape here…',a:()=>openQuick(x,y,{at:w})},{l:'Select all',a:selectAll},'-',{l:'Fit diagram',a:()=>fit()},{l:pg().settings.grid==='none'?'Show grid':'Hide grid',a:toggleGrid}];}
   showMenu(items,x,y);
 }
@@ -318,7 +318,7 @@ function renderProps(){
       if(one)h+=`<div class="sec"><h4>Asset</h4><div class="row2"><div class="fld"><span>Hostname</span>${inp('n','data.host',ns,'text','class="mono" placeholder="fw01"')}</div><div class="fld"><span>IP / CIDR</span>${inp('n','data.ip',ns,'text','class="mono" placeholder="10.0.0.1"')}</div></div>
         <div class="row2"><div class="fld"><span>VLAN</span>${inp('n','data.vlan',ns,'text','class="mono" placeholder="20"')}</div><div class="fld"><span>OS / model</span>${inp('n','data.os',ns,'text','placeholder="Ubuntu 24.04"')}</div></div>
         <div class="fld"><span>Owner</span>${inp('n','data.owner',ns,'text','placeholder="Platform team"')}</div><div class="fld"><span>Link</span>${inp('n','data.url',ns,'url','placeholder="https://…"')}</div>
-        ${one.data?.url&&/^https?:\/\//.test(one.data.url)?`<a class="btn" href="${esc(one.data.url)}" target="_blank" rel="noopener">Open link</a>`:''}</div>`;
+        ${one.data?.url&&/^https?:\/\//.test(one.data.url)?`<a class="btn" href="${esc(one.data.url)}" target="_blank" rel="noopener noreferrer">Open link</a>`:''}</div>`;
       h+=`<div class="sec"><h4>Risk</h4><div class="row"><span class="lbl">Criticality</span>${sel_('n','data.crit',ns,[['','Not set'],['low','Low'],['medium','Medium'],['high','High'],['critical','Critical']])}</div>${chk('n','data.show',ns,'Show hostname, IP and VLAN on canvas')}
         <div class="fld"><span>ATT&CK techniques</span>${inp('n','data.attack',ns,'text','class="mono" placeholder="T1059.001, T1003.001"')}</div>
         <div class="fld"><span>STRIDE threats</span><div class="stride">${'STRIDE'.split('').map(c=>`<label title="${{S:'Spoofing',T:'Tampering',R:'Repudiation',I:'Information disclosure',D:'Denial of service',E:'Elevation of privilege'}[c]}"><input type="checkbox" data-s="n" data-k="data.stride.${c}" data-t="bool" ${common(ns,'data.stride.'+c)?'checked':''}><span>${c}</span></label>`).join('')}</div></div></div>`;

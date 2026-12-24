@@ -12,12 +12,15 @@
    plus document-level facts (title, author, domain, internet speed, port forwards, non-VLAN networks).
    Where they live:
      node.data   devtype, model, role, gkind (VM|CT|Docker), gid, expose (public|local|internal),
-                 hw[] {label,value,sub}, services[] {name,note}, apps[] {name,host,note}, ssids[] {name,vlan},
-                 pools[] {name,layout,pct,used,note,groups[] {kind,count,label,sub}}
-     edge.data   speed (100M…100G), medium (wan|wifi|vpn|console|logical), native (untagged VLAN), vlan (carried)
+                 status (up|warn|down|stopped|ondemand), uptime, res ("4C / 8 GB"), count ("28/28" for a group of devices),
+                 hw[] {label,value,sub}, services[] and apps[] {name,port,cat,note,host,state}, ssids[] {name,vlan},
+                 pools[] {name,layout,pct,used,note,groups[] {kind,count,label,sub},disks[] {name,role,used,size,pct}}
+     edge.data   speed (100M…100G), medium (wan|wifi|vpn|console|power|logical), native (untagged VLAN), vlan (carried),
+                 bond (2–8 cables in one LACP link), flow (name of a traffic flow such as "Backups", for the board report)
      portInfo    p<n>: {label, untagged, tagged, speed}
-     doc.homelab {title, author, date, domain, down, up, inet, forwards[] {port,proto,to,note},
-                  networks[] {name,tag,subnet,color,note}}
+     doc.homelab {title, subtitle, author, date, domain, down, up, inet, forwards[] {port,proto,to,note},
+                  networks[] {name,tag,subnet,color,note}, callouts[] {title,text,color,host},
+                  flows[] {from,to,label,flow,color,dashed}: links by name between guests that sit on different pages}
      VLAN tags   {id, name, color, subnet, gateway, note}
    hlExtract() turns a diagram into one normalized model; the visual report renders it, YAML export writes it and
    YAML import builds diagrams from the same shape, so the three always agree. */
@@ -25,11 +28,16 @@
 const HL_SPEEDS=['100M','1G','2.5G','5G','10G','25G','40G','100G'];
 const HL_SPEED_CANVAS={'100M':1.2,'1G':1.9,'2.5G':2.8,'5G':3.4,'10G':4.4,'25G':5.2,'40G':6,'100G':7};
 // Link media (cable is the default).
-const HL_MEDIA=[['','Cable'],['wan','WAN / uplink'],['wifi','Wi-Fi'],['vpn','VPN / over the internet'],['console','Console (KVM, serial)'],['logical','Logical (not a cable)']];
+const HL_MEDIA=[['','Cable'],['wan','WAN / uplink'],['wifi','Wi-Fi'],['vpn','VPN / over the internet'],['console','Console (KVM, serial)'],['power','Power (UPS, PDU)'],['logical','Logical (not a cable)']];
 // Guest kinds: VM, LXC container, Docker container.
 const HL_GKIND=[['','Not a guest'],['VM','VM'],['CT','Container (LXC)'],['Docker','Docker container']];
 // How a service is exposed: public through a reverse proxy, LAN / VPN only, or internal.
 const HL_EXPOSE=[['','Not set'],['public','Public, via reverse proxy'],['local','LAN / VPN only'],['internal','Internal (no web UI)']];
+// Running state of a device, guest or app, for the board report.
+const HL_STATUS=[['','Not set'],['up','Running'],['warn','Needs attention'],['down','Down'],['stopped','Stopped'],['ondemand','On demand']];
+const HL_STATUS_SET=new Set(HL_STATUS.map(s=>s[0]).filter(Boolean));
+// Any wording ("running", "online", "disabled"…) -> one of the states above, or ''.
+function hlStatus(v){v=String(v??'').trim().toLowerCase().replace(/[\s_-]+/g,'');if(!v)return'';if(HL_STATUS_SET.has(v))return v;if(/^(running|online|ok|healthy|active|started|true|yes)$/.test(v))return'up';if(/^(stopped|disabled|off|exited|paused|inactive|false|no)$/.test(v))return'stopped';if(/^(offline|failed|error|unreachable|critical)$/.test(v))return'down';if(/^(degraded|warning|unhealthy|watch)$/.test(v))return'warn';if(/^(manual|idle|sometimes)$/.test(v))return'ondemand';return'';}
 // Device roles used by the report's layout and icons; "Auto" derives the role from the icon.
 const HL_ROLES=[['','Auto (from the icon)'],['internet','Internet'],['cloud','Cloud service'],['isp','ISP router / modem'],['router','Router'],['firewall','Firewall'],['switch','Switch'],['ap','Access point'],
   ['hypervisor','Hypervisor host'],['server','Server'],['nas','NAS / storage'],['workstation','Workstation'],['laptop','Laptop'],['mobile','Phone / tablet'],['kvm','IP-KVM'],['power','UPS / power'],
@@ -38,11 +46,12 @@ const HL_ROLE_SET=new Set(HL_ROLES.map(r=>r[0]).filter(Boolean));
 // Repeating lists on a device (hardware, services, apps, Wi-Fi networks, storage pools):
 // title, item noun, and columns [key, heading, placeholder].
 const HL_LISTS={hw:{t:'Hardware',one:'part',cols:[['label','Part','CPU'],['value','Model','Ryzen 9 9900X'],['sub','Note','12 cores · 24 threads']]},
-  services:{t:'Services',one:'service',cols:[['name','Service','AdGuard Home'],['note','Note','DNS for all VLANs']]},
-  apps:{t:'Apps inside',one:'app',cols:[['name','App','Sonarr'],['host','Hostname','sonarr.example.com'],['note','Note','']]},
+  services:{t:'Services',one:'service',cols:[['name','Service','AdGuard Home'],['port','Port','53'],['cat','Category','network'],['note','Note','DNS for all VLANs'],['host','Hostname',''],['state','State','running']]},
+  apps:{t:'Apps inside',one:'app',cols:[['name','App','Sonarr'],['port','Port','8989'],['cat','Category','media'],['note','Note',''],['host','Hostname','sonarr.example.com'],['state','State','running']]},
   ssids:{t:'Wi-Fi networks',one:'SSID',cols:[['name','SSID','Home'],['vlan','VLAN','10']]},
   pools:{t:'Storage pools',one:'pool',cols:[['name','Pool','Vault'],['layout','Layout','7 HDD · RAIDZ1'],['pct','Used %','48'],['used','Usage','44 TiB free of 86']]}};
-const HL_POOL_GROUP=['kind','count','label','sub'];
+const HL_POOL_GROUP=['kind','count','label','sub'],HL_POOL_DISK=['name','role','used','size','pct','free'];
+const hlPct=v=>{const p=parseFloat(String(v).replace(',','.'));return Number.isFinite(p)?String(Math.max(0,Math.min(100,Math.round(p*10)/10))):'';};
 // Cleaned text: control characters removed, length capped.
 const hlStr=(v,n=300)=>v==null?'':String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').slice(0,n);
 function hlCleanList(a,k){const L=HL_LISTS[k];if(!L)return[];return(Array.isArray(a)?a:[]).filter(x=>x&&typeof x==='object'&&!Array.isArray(x)).slice(0,200).map(x=>{const o={};
@@ -50,27 +59,30 @@ function hlCleanList(a,k){const L=HL_LISTS[k];if(!L)return[];return(Array.isArra
     if(k==='pools'&&o.pct!=null){const p=parseFloat(o.pct);if(Number.isFinite(p))o.pct=String(Math.max(0,Math.min(100,Math.round(p*10)/10)));else delete o.pct;}
     if(k==='pools'&&Array.isArray(x.groups)){const g=x.groups.filter(q=>q&&typeof q==='object').slice(0,20).map(q=>{const r={};for(const f of HL_POOL_GROUP)if(q[f]!=null&&q[f]!=='')r[f]=hlStr(q[f],160);
         if(r.count!=null){const c=parseInt(r.count,10);if(Number.isFinite(c))r.count=String(Math.max(0,Math.min(64,c)));else delete r.count;}if(r.kind&&!/^(hdd|ssd|nvme|disk)$/i.test(r.kind))r.kind='disk';return r;}).filter(r=>Object.keys(r).length);if(g.length)o.groups=g;}
+    if(k==='pools'&&Array.isArray(x.disks)){const g=x.disks.filter(q=>q&&typeof q==='object').slice(0,60).map(q=>{const r={};for(const f of HL_POOL_DISK)if(q[f]!=null&&q[f]!=='')r[f]=hlStr(q[f],80);if(r.pct!=null){r.pct=hlPct(r.pct);if(!r.pct)delete r.pct;}return r;}).filter(r=>Object.keys(r).length);if(g.length)o.disks=g;}
+    if((k==='apps'||k==='services')&&o.state!=null){o.state=hlStatus(o.state);if(!o.state)delete o.state;}
     return o;}).filter(o=>Object.keys(o).length);}
 /* cleaning: runs inside the import / paste sanitiser so a file can never put odd types or markup into these fields */
 /* an empty value (what the inspector writes when a field is cleared) is kept as it is and never counts as a repair */
 function hlCleanNodeData(n){let fixed=0;const d=n.data;if(!d||typeof d!=='object')return 0;
   for(const k of Object.keys(HL_LISTS))if(d[k]!=null){const a=d[k];if(!Array.isArray(a)||a.some(x=>!x||typeof x!=='object'||Array.isArray(x)))fixed++;d[k]=hlCleanList(a,k);if(!d[k].length)delete d[k];}
-  for(const k of['devtype','model'])if(d[k]!=null){d[k]=hlStr(d[k],160);if(!d[k])delete d[k];}
+  for(const k of['devtype','model','uptime','res','count'])if(d[k]!=null){d[k]=hlStr(d[k],k==='count'?24:160);if(!d[k])delete d[k];}
   const en=(k,ok)=>{if(d[k]==null||d[k]==='')return;if(!ok(d[k])){delete d[k];fixed++;}};
   en('gid',v=>{const s=hlStr(v,24).replace(/[\u0000-\u001f\u007f]/g,'').trim();if(s){d.gid=s;return true;}return false;});
-  en('gkind',v=>['VM','CT','Docker'].includes(v));en('expose',v=>['public','local','internal'].includes(v));en('role',v=>HL_ROLE_SET.has(v));
+  en('gkind',v=>['VM','CT','Docker'].includes(v));en('expose',v=>['public','local','internal'].includes(v));en('role',v=>HL_ROLE_SET.has(v));en('status',v=>HL_STATUS_SET.has(v));en('crit',v=>['low','medium','high','critical'].includes(v));
   return fixed;}
 function hlCleanEdgeData(e){let fixed=0;const d=e.data;if(!d||typeof d!=='object')return 0;
   const en=(k,ok)=>{if(d[k]==null||d[k]==='')return;if(!ok(d[k])){delete d[k];fixed++;}};
   en('speed',v=>HL_SPEEDS.includes(String(v)));en('medium',v=>HL_MEDIA.some(m=>m[0]&&m[0]===v));
-  en('native',v=>{const s=String(v).trim();if(/^\d{1,4}$/.test(s)){d.native=s;return true;}return false;});
+  en('native',v=>{const s=String(v).trim();if(/^\d{1,4}$/.test(s)){d.native=s;return true;}return false;});en('bond',v=>{const s=String(v).trim();if(/^[2-8]$/.test(s)){d.bond=s;return true;}return false;});if(d.flow!=null){d.flow=hlStr(d.flow,40);if(!d.flow)delete d.flow;}
   return fixed;}
 function hlCleanDocMeta(h){let fixed=0;if(!h||typeof h!=='object'||Array.isArray(h))return{v:undefined,fixed:1};const o={};
-  for(const k of['title','author','date','down','up','inet'])if(h[k]!=null&&h[k]!=='')o[k]=hlStr(h[k],200);
+  for(const k of['title','subtitle','author','date','down','up','inet'])if(h[k]!=null&&h[k]!=='')o[k]=hlStr(h[k],200);
   if(h.domain!=null&&h.domain!==''){const s=hlStr(h.domain,253).trim().toLowerCase();if(/^[a-z0-9.\-]{1,253}$/.test(s))o.domain=s;else fixed++;}
   const rows=(a,cols,n=300)=>(Array.isArray(a)?a:[]).filter(x=>x&&typeof x==='object'&&!Array.isArray(x)).slice(0,n).map(x=>{const r={};for(const c of cols)if(x[c]!=null&&x[c]!=='')r[c]=hlStr(x[c],200);return r;}).filter(r=>Object.keys(r).length);
   if(h.forwards!=null){o.forwards=rows(h.forwards,['port','proto','to','note']);if(!o.forwards.length)delete o.forwards;}
   if(h.networks!=null){o.networks=rows(h.networks,['name','tag','subnet','color','note']);o.networks.forEach(r=>{if(r.color&&!SAFE_COLOR.test(r.color)){delete r.color;fixed++;}});if(!o.networks.length)delete o.networks;}
+  for(const[k,cols]of[['callouts',['title','text','color','host']],['flows',['from','to','label','flow','color','dashed']]])if(h[k]!=null){o[k]=rows(h[k],cols);o[k].forEach(r=>{if(r.color&&!SAFE_COLOR.test(r.color)){delete r.color;fixed++;}if(r.dashed!=null)r.dashed=/^(true|yes|1)$/i.test(r.dashed)?'true':'';});if(!o[k].length)delete o[k];}
   return{v:Object.keys(o).length?o:undefined,fixed};}
 // Clean the homelab fields too whenever the sanitiser cleans items.
 const _ciH0=cleanItems;cleanItems=function(nodes){const keep=new Map();
@@ -137,8 +149,9 @@ const _enH0=edgeNet;edgeNet=function(e,p){const r=_enH0.apply(this,arguments);if
 let hlOpenLists=new Set(['hw','services','apps','ssids','pools']);
 // Collapsible editor for one repeating list (add, edit and remove rows).
 function hlListEditor(n,k){const L=HL_LISTS[k],rows=Array.isArray(n.data&&n.data[k])?n.data[k]:[];
+  const per=L.cols.length>4?3:L.cols.length;
   return`<details class="hlList" data-hlk="${k}"${rows.length||hlOpenLists.has(k)&&rows.length?' open':''}><summary>${L.t} <span class="hlCount">${rows.length||''}</span></summary>
-    <div class="hlRows" style="--hlc:${L.cols.length}">${rows.map((r,i)=>`<div class="hlRow">${L.cols.map(([c,lab,ph])=>`<input type="text" data-hl="${k}" data-i="${i}" data-c="${c}" value="${esc(r[c]??'')}" placeholder="${esc(ph||lab)}" aria-label="${esc(L.t+' '+(i+1)+' '+lab)}"${c==='pct'||c==='vlan'?' inputmode="numeric"':''}>`).join('')}<button class="ibtn" data-hldel="${k}" data-i="${i}" title="Remove" aria-label="Remove ${esc(L.one)} ${i+1}">×</button></div>`).join('')}</div>
+    <div class="hlRows${per<L.cols.length?' two':''}" style="--hlc:${per}">${rows.map((r,i)=>`<div class="hlRow">${L.cols.map(([c,lab,ph])=>`<input type="text" data-hl="${k}" data-i="${i}" data-c="${c}" value="${esc(r[c]??'')}" placeholder="${esc(ph||lab)}" aria-label="${esc(L.t+' '+(i+1)+' '+lab)}"${c==='pct'||c==='vlan'?' inputmode="numeric"':''}>`).join('')}<button class="ibtn" data-hldel="${k}" data-i="${i}" title="Remove" aria-label="Remove ${esc(L.one)} ${i+1}">×</button></div>`).join('')}</div>
     <button class="btn sm" data-hladd="${k}">Add ${L.one}</button></details>`;}
 // Inspector "Homelab" section for a device: role, type shown on report cards, model, guest kind
 // and VM / CT id, exposure, then the repeating lists that make sense for its role (others can be
@@ -150,7 +163,9 @@ function hlNodeSection(ns){const n=ns[0];const role=hlRole(n);const host=HL_HOST
     <div class="row2"><div class="fld"><span>Role</span>${sel_('n','data.role',ns,HL_ROLES.map(([v,l])=>[v,v?l:`Auto: ${(HL_ROLES.find(r=>r[0]===hlRole(Object.assign({},n,{data:Object.assign({},n.data,{role:''})})))||['','Other'])[1]}`]))}</div><div class="fld"><span>Type on cards</span>${inp('n','data.devtype',ns,'text',`placeholder="${esc(kindName(n))}"`)}</div></div>
     <div class="row"><span class="lbl">Model</span>${inp('n','data.model',ns,'text','placeholder="MikroTik CRS310-8G+2S+"')}</div>
     <div class="row2"><div class="fld"><span>Guest</span>${sel_('n','data.gkind',ns,HL_GKIND)}</div><div class="fld"><span>VM / CT ID</span>${inp('n','data.gid',ns,'text','class="mono" placeholder="149"')}</div></div>
-    <div class="row"><span class="lbl">Exposure</span>${sel_('n','data.expose',ns,HL_EXPOSE)}</div>
+    <div class="row2"><div class="fld"><span>Exposure</span>${sel_('n','data.expose',ns,HL_EXPOSE)}</div><div class="fld"><span>Status</span>${sel_('n','data.status',ns,HL_STATUS)}</div></div>
+    <div class="row2"><div class="fld"><span>CPU / RAM</span>${inp('n','data.res',ns,'text','placeholder="4C / 8 GB"')}</div><div class="fld"><span>Uptime / note</span>${inp('n','data.uptime',ns,'text','placeholder="up 19 weeks"')}</div></div>
+    <div class="row"><span class="lbl">Count</span>${inp('n','data.count',ns,'text','placeholder="28/28 online, for a group of devices"')}</div>
     ${lists.map(k=>hlListEditor(n,k)).join('')}
     ${more.length?`<div class="hlMore"><span class="muted">Add:</span>${more.map(k=>`<button class="btn sm" data-hladd="${k}">${HL_LISTS[k].t}</button>`).join('')}</div>`:''}</div>`;}
 // Adds the Homelab section to the device Data tab, and speed / medium / native VLAN / carried VLANs
@@ -160,7 +175,8 @@ const _rpH0=renderProps;renderProps=function(){_rpH0.apply(this,arguments);const
     if(ns.length===1&&propTab.node==='data'&&isAsset(ns[0])&&!body.querySelector('#hlSec')){const secs=[...body.querySelectorAll('.sec')];const at=secs.find(s=>s.querySelector('h4')?.textContent==='Asset')||secs.find(s=>s.querySelector('h4')?.textContent==='Network');
       at?at.insertAdjacentHTML('afterend',hlNodeSection(ns)):body.insertAdjacentHTML('beforeend',hlNodeSection(ns));}
     if(!ns.length&&es.length&&propTab.edge==='data'&&!body.querySelector('#hlLink')){const h=`<div class="sec" id="hlLink"><h4>Link</h4><div class="row2"><div class="fld"><span>Speed</span>${sel_('e','data.speed',es,[['','Not set'],...HL_SPEEDS.map(s=>[s,s])])}</div><div class="fld"><span>Medium</span>${sel_('e','data.medium',es,HL_MEDIA)}</div></div>
-        <div class="row2"><div class="fld"><span>VLANs carried</span>${inp('e','data.vlan',es,'text','class="mono" placeholder="from the ports"')}</div><div class="fld"><span>Untagged VLAN</span>${inp('e','data.native',es,'text','class="mono" placeholder="99" inputmode="numeric"')}</div></div></div>`;
+        <div class="row2"><div class="fld"><span>VLANs carried</span>${inp('e','data.vlan',es,'text','class="mono" placeholder="from the ports"')}</div><div class="fld"><span>Untagged VLAN</span>${inp('e','data.native',es,'text','class="mono" placeholder="99" inputmode="numeric"')}</div></div>
+        <div class="row2"><div class="fld"><span>Bonded cables (LACP)</span>${sel_('e','data.bond',es,[['','Single cable'],...[2,3,4,5,6,7,8].map(k=>[String(k),k+' cables'])])}</div><div class="fld"><span>Traffic flow</span>${inp('e','data.flow',es,'text','placeholder="Backups"')}</div></div></div>`;
       const first=body.querySelector('.sec');first?first.insertAdjacentHTML('afterend',h):body.insertAdjacentHTML('afterbegin',h);}
     if(!ns.length&&!es.length&&propTab.page==='page'){const d=[...body.querySelectorAll('.sec')].find(s=>s.querySelector('h4')?.textContent==='Display');if(d&&!d.querySelector('[data-k="settings.speedWidth"]'))d.querySelector('label.chk')?.insertAdjacentHTML('afterend',chk('p','settings.speedWidth',[pg()],'Line width shows link speed')+chk('p','settings.flow',[pg()],'Explains a flow (not a list of devices)'));}
     if(ns.length===1&&propTab.node==='data'&&portLayout(ns[0])&&!body.querySelector('#hlPortBtn')){const ps=body.querySelector('#portSec')||[...body.querySelectorAll('.sec')].find(s=>/^Ports|Interface ports/.test(s.querySelector('h4')?.textContent||''));
@@ -215,6 +231,7 @@ function openHomelabDetails(onDone){const m=hlMeta();const F=(k,l,ph,cls='')=>`<
   const FW=[['port','Port','80, 443'],['proto','Protocol','TCP'],['to','Goes to','Traefik'],['note','What for','every public site']],NW=[['name','Name','VPN'],['tag','Tag','WireGuard'],['subnet','Subnet','10.0.50.0/24'],['color','Colour','#39c5cf'],['note','Note','split tunnel']];
   const d=openDialog('Homelab details',`<p class="muted" style="margin:0 0 10px">Shown on the visual report and written to homelab YAML. Everything else comes from the shapes on your pages.</p>
     <div class="row2">${F('title','Title',doc.title||'My Homelab')}${F('author','Author / watermark','u/yourname')}</div>
+    <div class="row">${F('subtitle','Subtitle','Dual-node Proxmox · 56 TB storage · local AI')}</div>
     <div class="row2">${F('date','Date',new Date().toLocaleDateString(undefined,{month:'long',year:'numeric'}))}${F('domain','Your domain (for redaction)','example.com','mono')}</div>
     <h4 class="hmh">Internet</h4><div class="row2">${F('down','Download','600 Mbit/s')}${F('up','Upload','50 Mbit/s')}</div><div class="row">${F('inet','Note','semi-static public IPv4')}</div>
     <h4 class="hmh">Open to the internet (port forwards)</h4>${tbl('forwards',FW)}
@@ -242,13 +259,13 @@ function hlIsDevice(n){if(n.kind==='container'||n.kind==='table'||n.kind==='char
   if(n.kind==='image'&&!n.data?.ip&&!n.data?.role)return false;if(n.kind==='rackdev'&&/^(blank|cable|shelf)/.test(n.type))return false;return true;}
 // VLAN records from the VLAN tag group, with subnet and gateway filled from zones when the tag has
 // none.
-function hlVlanInfo(){const g=vlanGroup();const out=[];const zoneCidr={};for(const p of doc.pages)for(const z of p.nodes){if(z.kind!=='container')continue;const v=zoneVlan(z);const zn=v&&zoneNet(z);if(v&&zn&&!zoneCidr[v])zoneCidr[v]={cidr:zn.cidr||'',gateway:z.data?.gateway||''};}
+function hlVlanInfo(){try{syncVlans();}catch(_){}const g=vlanGroup();const out=[];const zoneCidr={};for(const p of doc.pages)for(const z of p.nodes){if(z.kind!=='container')continue;const v=zoneVlan(z);const zn=v&&zoneNet(z);if(v&&zn&&!zoneCidr[v])zoneCidr[v]={cidr:zn.cidr||'',gateway:z.data?.gateway||''};}
   for(const t of(g?g.tags:[])){if(!/^\d{1,4}$/.test(String(t.id)))continue;const zc=zoneCidr[t.id]||{};out.push({id:String(t.id),name:t.name||'',subnet:t.subnet||zc.cidr||'',gateway:t.gateway||zc.gateway||'',color:t.color||vlanColor(t.id),note:t.note||''});}
   return out.sort((a,b)=>+a.id-+b.id);}
 // One normalised device record: identity, role, network fields, the homelab lists, interfaces, ports
 // and zone.
 function hlNodeRecord(n,p){const d=n.data||{};const role=hlRole(n);const rec={key:n.id,name:hlTrim(n.label).split('\n')[0]||kindName(n),role,type:hlTrim(d.devtype)||'',model:hlTrim(d.model),os:hlTrim(d.os),ip:hlTrim(d.ip),host:hlTrim(d.host),vlan:hlTrim(d.vlan),mac:hlTrim(d.mac),
-    owner:hlTrim(d.owner),url:hlTrim(d.url),notes:hlTrim(d.notes),crit:hlTrim(d.crit),expose:d.expose||'',gkind:d.gkind||'',gid:hlTrim(d.gid),
+    owner:hlTrim(d.owner),url:hlTrim(d.url),notes:hlTrim(d.notes),crit:hlTrim(d.crit),expose:d.expose||'',gkind:d.gkind||'',gid:hlTrim(d.gid),status:d.status||'',uptime:hlTrim(d.uptime),res:hlTrim(d.res),count:hlTrim(d.count),
     hardware:clone(Array.isArray(d.hw)?d.hw:[]),services:clone(Array.isArray(d.services)?d.services:[]),apps:clone(Array.isArray(d.apps)?d.apps:[]),ssids:clone(Array.isArray(d.ssids)?d.ssids:[]),pools:clone(Array.isArray(d.pools)?d.pools:[]),
     interfaces:(Array.isArray(n.ifaces)?n.ifaces:[]).map(i=>({name:i.name||'',mode:i.mode||'',vlan:i.vlan||'',vlans:i.vlans||'',ip:i.ip||'',mac:i.mac||'',note:i.note||'',parent:i.parent?((n.ifaces.find(x=>x.id===i.parent)||{}).name||''):''})),
     ports:null,guests:[],rack:null,page:p.name,pageId:p.id,nodeId:n.id,icon:{kind:n.kind,type:n.type,src:n.src||'',color:n.style?.color||''},group:'',groupVlan:''};
@@ -261,7 +278,7 @@ function hlNodeRecord(n,p){const d=n.data||{};const role=hlRole(n);const rec={ke
 // sub-pages. Devices on a drill-down page opened from a host become that host's guests; the same
 // device drawn on several pages is one record; pages marked as flows are kept as small pictures.
 function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=pg();const out=[root];for(const q of doc.pages)if(q!==root&&isDescendant(q,root))out.push(q);return out;})():doc.pages.slice();
-  const meta=Object.assign({title:doc.title||'',author:'',date:'',domain:'',down:'',up:'',inet:''},hlMeta());if(!meta.title||meta.title==='Untitled diagram')meta.title=meta.title&&meta.title!=='Untitled diagram'?meta.title:'My Homelab';
+  const meta=Object.assign({title:doc.title||'',subtitle:'',author:'',date:'',domain:'',down:'',up:'',inet:''},hlMeta());if(!meta.title||meta.title==='Untitled diagram')meta.title=pg()&&!/^Page \d+$/.test(pg().name)?pg().name:'My Homelab';
   /* which pages hold a host's guests: a drill-down page opened from a hypervisor / server / NAS */
   const hostOfPage=new Map();for(const p of scopePages)for(const n of p.nodes){const lk=n.data&&n.data.link;if(!lk||!hlIsDevice(n))continue;const q=doc.pages.find(x=>x.id===lk);if(q&&scopePages.includes(q)&&HL_HOSTISH.has(hlRole(n)))hostOfPage.set(q.id,{n,p});}
   const recs=[],byNode=new Map(),seen=new Map();
@@ -281,7 +298,7 @@ function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=
   const links=[];const seenL=new Set();
   for(const p of scopePages)if(!isFlow(p))for(const e of p.edges){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);if(!a||!b)continue;const A=byNode.get(a.id),B=byNode.get(b.id);if(!A||!B||A===B)continue;
     const k=edgeNet(e,p);const L={from:A,to:B,fromPort:hlPortName(a,e.s.port,e,'s'),toPort:hlPortName(b,e.t.port,e,'t'),fromPid:e.s.port||'',toPid:e.t.port||'',speed:e.data?.speed||'',medium:e.data?.medium||(e.style?.dash&&!A.hostKey&&!B.hostKey?'logical':''),
-      vlans:k.vlans?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
+      vlans:k.vlans?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
     const sig=[A.key,L.fromPort,B.key,L.toPort,p.id,e.id].join('|');if(seenL.has(sig))continue;seenL.add(sig);links.push(L);
     for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=L.vlans.filter(v=>v!==L.native).join(',');if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
   const vlans=hlVlanInfo();const used=new Map();const bump=v=>{if(v)used.set(String(v),(used.get(String(v))||0)+1);};
@@ -300,7 +317,7 @@ function hlySlugSafe(name,used){const b=String(name||'node').toLowerCase().norma
 try{KCMDS.push({id:'homelabDetails',g:'Reports',l:'Homelab details',d:[],a:()=>openHomelabDetails()});KCMD.homelabDetails=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}
 const hlmCSS=document.createElement('style');hlmCSS.textContent=`#hlSec details.hlList{border:1px solid var(--line);border-radius:8px;padding:4px 8px;margin:6px 0}#hlSec details.hlList summary{cursor:pointer;font-weight:600;font-size:12.5px;padding:3px 0}
 #hlSec .hlCount{color:var(--ink-3);font-weight:500;margin-left:4px}#hlSec .hlRows{display:grid;gap:4px;margin:4px 0 6px}#hlSec .hlRow{display:grid;grid-template-columns:repeat(var(--hlc),minmax(0,1fr)) 26px;gap:4px;align-items:center}
-#hlSec .hlRow input{min-width:0;width:100%;height:28px;font-size:12px}#hlSec .hlMore{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}#hlSec .hlMore .btn,#hlSec .btn.sm{height:26px;font-size:12px;padding:0 8px}
+#hlSec .two .hlRow{border-bottom:1px solid var(--line);padding-bottom:6px}#hlSec .two .hlRow button{grid-column:-2/-1;grid-row:1}#hlSec .hlRow input{min-width:0;width:100%;height:28px;font-size:12px}#hlSec .hlMore{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}#hlSec .hlMore .btn,#hlSec .btn.sm{height:26px;font-size:12px;padding:0 8px}
 .pvwrap{max-height:min(60vh,520px);overflow:auto;border:1px solid var(--line);border-radius:8px}.pvt{border-collapse:collapse;width:100%;font-size:12.5px}.pvt th{position:sticky;top:0;background:var(--panel-2);text-align:left;font-weight:600;padding:6px;border-bottom:1px solid var(--line);z-index:1}
 .pvt td{padding:3px 6px;border-bottom:1px solid var(--line)}.pvt input,.pvt select{width:100%;min-width:56px;height:28px;font-size:12px}.hmh{margin:14px 0 6px;font-size:12.5px}.hmt{margin-bottom:6px}.hmt td:last-child{width:32px}
 @media (max-width:600px){.pvt th:nth-child(6),.pvt td:nth-child(6){display:none}}`;document.head.appendChild(hlmCSS);
