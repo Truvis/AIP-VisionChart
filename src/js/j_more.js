@@ -126,7 +126,7 @@ function niceStep(z){const target=70/z;const p=Math.pow(10,Math.floor(Math.log10
 // Draw both rulers at device-pixel resolution in the theme's colours, and highlight the extent of
 // the selected shapes on each ruler.
 function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!presenting);if(!showRulers||presenting){rulT.hidden=rulL.hidden=true;return;}rulT.hidden=rulL.hidden=false;
-  const dpr=window.devicePixelRatio||1,W=stage.clientWidth,H=stage.clientHeight,R=18,v=pg().view,z=v.z;const cs=getComputedStyle(document.documentElement);const bg=cs.getPropertyValue('--panel').trim(),fg=cs.getPropertyValue('--ink-3').trim(),ln=cs.getPropertyValue('--line').trim(),ac=cs.getPropertyValue('--accent').trim();
+  const dpr=window.devicePixelRatio||1,{width:W,height:H}=canvasRect(),R=18,v=pg().view,z=v.z;const cs=getComputedStyle(document.documentElement);const bg=cs.getPropertyValue('--panel').trim(),fg=cs.getPropertyValue('--ink-3').trim(),ln=cs.getPropertyValue('--line').trim(),ac=cs.getPropertyValue('--accent').trim();
   const step=niceStep(z),minor=step/5;const sb=unionBox(selNodes().map(nodeBox));
   for(const[cv,horiz]of[[rulT,true],[rulL,false]]){const len=horiz?W:H;cv.width=Math.round((horiz?len:R)*dpr);cv.height=Math.round((horiz?R:len)*dpr);cv.style.width=(horiz?len:R)+'px';cv.style.height=(horiz?R:len)+'px';
     const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=bg;c.fillRect(0,0,horiz?len:R,horiz?R:len);

@@ -188,21 +188,21 @@ function orthoRoute(A,wps,B){
 function bez(p0,p1,p2,p3,t){const u=1-t;return{x:u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t*p2.x+t*t*t*p3.x,y:u*u*u*p0.y+3*u*u*t*p1.y+3*u*t*t*p2.y+t*t*t*p3.y};}
 // Full geometry of an edge: resolved ends A and B, the polyline pts (for hit-testing, labels and
 // arrow directions) and, for curved edges, the Bézier segments.
-function edgeGeom(e,p=pg()){
-  const sRef=e.pts.length?e.pts[0]:endRef(e.t,p),tRef=e.pts.length?e.pts[e.pts.length-1]:endRef(e.s,p);
+function edgeGeom(e,p=pg()){const bends=bendsOf(e,p);
+  const sRef=bends.length?bends[0]:endRef(e.t,p),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p);
   const A=endPoint(e.s,sRef,e.route,p),B=endPoint(e.t,tRef,e.route,p);
   let pts,segs=null;
   // Curved edges: with no waypoints, one cubic whose control points sit along each port's normal;
   // with waypoints, a Catmull-Rom spline converted to cubic segments. The polyline is sampled at 16
   // points per segment so labels and hit areas follow the curve.
-  if(e.route==='ortho')pts=orthoRoute(A,e.pts,B);
+  if(e.route==='ortho')pts=orthoRoute(A,bends,B);
   else if(e.route==='curved'){
-    const all=[A,...e.pts,B];segs=[];
+    const all=[A,...bends,B];segs=[];
     if(all.length===2){const k=Math.max(40,Math.hypot(B.x-A.x,B.y-A.y)*.4);segs.push([A,{x:A.x+A.dx*k,y:A.y+A.dy*k},{x:B.x+B.dx*k,y:B.y+B.dy*k},B]);}
     else for(let i=0;i<all.length-1;i++){const p0=all[i-1]||all[i],p1=all[i],p2=all[i+1],p3=all[i+2]||p2;
       segs.push([p1,{x:p1.x+(p2.x-p0.x)/6,y:p1.y+(p2.y-p0.y)/6},{x:p2.x-(p3.x-p1.x)/6,y:p2.y-(p3.y-p1.y)/6},p2]);}
     pts=[];segs.forEach((s,i)=>{for(let k=i?1:0;k<=16;k++)pts.push(bez(...s,k/16));});
-  }else pts=[{x:A.x,y:A.y},...e.pts.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
+  }else pts=[{x:A.x,y:A.y},...bends.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
   return{A,B,pts,segs};
 }
 function polyLen(pts){let L=0;for(let i=1;i<pts.length;i++)L+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);return L;}
@@ -243,7 +243,7 @@ const TRIM={arrow:.8,triangle:1,diamond:1.2,odiamond:1.2,circle:.8,ocircle:.8};
 const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
-function measure(t,fs,bold,fam){mctx.font=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;return mctx.measureText(t).width;}
+let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;if(f!==mfont)mctx.font=mfont=f;return mctx.measureText(t).width;}
 // Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
@@ -251,10 +251,20 @@ const _wrapMemo=new Map();
 try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
-function wrapText(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
-  for(const w of para.split(/(\s+)/)){if(!w)continue;const t=line+w;if(measure(t.trimEnd(),fs,bold,fam)>maxW&&line.trim()){out.push(line.trimEnd());line=w.trimStart();
-    while(measure(line,fs,bold,fam)>maxW&&line.length>1){let k=line.length;while(k>1&&measure(line.slice(0,k),fs,bold,fam)>maxW)k--;out.push(line.slice(0,k));line=line.slice(k);}}else line=t;}
-  out.push(line.trimEnd());}return out;}
+// A word may stick out a little: "dc01.example.org" is easier to read whole.
+function wrapText(text,maxW,fs,bold,fam){return wrapWith(text,maxW,fs,s=>measure(s,fs,bold,fam),1.15);}
+// The same for any way to measure; slack is how far a single word may stick out. Only as many characters are
+// measured as could possibly fit, so a very long word costs no more than its number of lines.
+function wrapWith(text,maxW,fs,width,slack=1){const out=[],cap=Math.ceil(maxW/fs*8)+8,wide=s=>width(s.length>cap?s.slice(0,cap):s);
+  for(const para of String(text??'').split('\n')){let line='';
+    for(const w of para.split(/(\s+)/)){if(!w)continue;if(line.trim()&&wide((line+w).trimEnd())>maxW){out.push(line.trimEnd());line=w.trimStart();}else line+=w;
+      while(line.length>1&&wide(line)>maxW*slack){const k=breakAt(line,x=>wide(x)<=maxW);out.push(line.slice(0,k));line=line.slice(k);}}
+    out.push(line.trimEnd());}
+  return out;}
+// Where to break a word that is too wide: after the last separator that fits (host names, paths, addresses),
+// else after the last character that fits. Never inside a surrogate pair.
+function breakAt(s,fits){let a=1,b=8;while(b<s.length&&fits(s.slice(0,b))){a=b;b*=2;}b=Math.min(b,s.length);while(b-a>1){const m=(a+b)>>1;if(fits(s.slice(0,m)))a=m;else b=m;}
+  const q=s.slice(0,a).search(/[._\-\/:@\\][^._\-\/:@\\]*$/);const k=q>=2?q+1:a;return k<s.length&&/[\ud800-\udbff]/.test(s[k-1])?(k>1?k-1:2):k;}
 // SVG <text> with one <tspan> per line, vertically centred on y unless opt says otherwise.
 function textBlock(lines,x,y,fs,color,opt={}){
   const lh=fs*1.25,anchor=opt.anchor||'middle',w=opt.bold?600:400,it=opt.italic?'italic ':'';const fam=opt.mono?'var(--f-mono)':FONTS[opt.fam]||'var(--f-ui)';const ud=opt.u?';text-decoration:underline':'';

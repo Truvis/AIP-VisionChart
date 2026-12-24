@@ -162,6 +162,7 @@
 <script>
 
 'use strict';
+{{include js/a_compat.js}}
 {{include js/c_lib.js}}
 {{include js/c2_lib.js}}
 {{include js/d_core.js}}
@@ -171,6 +172,7 @@
 {{include js/h_ctx.js}}
 {{include js/j_more.js}}
 {{include js/ja_layout.js}}
+{{include js/ja_route.js}}
 {{include js/jb_import.js}}
 {{include js/k_themes.js}}
 {{include js/kk_themes2.js}}
@@ -203,6 +205,7 @@
 {{include js/hl_board.js}}
 {{server js/server/srv_store.js}}
 {{include js/i_init.js}}
+document.getElementById('tooOld').remove();   // see body.html
 </script>
 
 </body>

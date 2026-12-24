@@ -54,7 +54,7 @@ function finishImport(p,made,zones,parentOf,dir,msg){
   if(isNew){p.nodes=[...zones,...made];}else{p.nodes=[...p.nodes.filter(n=>n.kind==='container'&&!old.has(n.id)),...zones,...p.nodes.filter(n=>n.kind!=='container'&&!old.has(n.id)),...made];}
   const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;
   const others=isNew?[]:p.nodes.filter(n=>!old.has(n.id));const b=others.length?unionBox(others.map(labelBox)):null;
-  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);
+  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);routeAround(p);
   if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
   sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
 
@@ -248,7 +248,7 @@ importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0)
         if(!t){missing.add(l.name);continue;}if(t===n)continue;const k=[n.id,t.id].sort().join();if(pair.has(k))continue;pair.add(k);const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}
     total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
   // Clean and lay out every page first, then add them together so one undo removes the import.
-  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);}
+  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);routeAround(p);}
   const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());
   const miss=[...missing];toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:''),miss.length?7000:2600);
   return done.map(d=>d[0]);};

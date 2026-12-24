@@ -122,7 +122,7 @@ aside{background:var(--panel);min-height:0;display:flex;flex-direction:column;ov
 
 /* stage */
 #stage{position:relative;overflow:hidden;background:var(--stage-bg,var(--canvas));min-width:0;touch-action:none}
-#svg{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:none}
+#svg{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:none}
 #svg.panning{cursor:grabbing}
 #svg.tool-pan{cursor:grab}
 #svg.tool-draw,#svg.tool-text,#svg.tool-note{cursor:crosshair}
@@ -205,7 +205,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .stride label span{display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;padding:4px 0;font-family:var(--f-mono);font-size:12px;color:var(--ink-2)}
 .stride input:checked+span{background:var(--accent-2);border-color:var(--accent);color:var(--accent-text,var(--accent));font-weight:500}
 .stride input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}
-.stride input{position:absolute;inset:0;opacity:0;pointer-events:none;margin:0}
+.stride input{position:absolute;top:0;right:0;bottom:0;left:0;opacity:0;pointer-events:none;margin:0}
 .kv{display:grid;grid-template-columns:1fr 1.3fr auto;gap:4px}
 .muted{color:var(--ink-3);font-size:12px;line-height:1.45}
 .mono{font-family:var(--f-mono)}
@@ -232,9 +232,9 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .menu{position:fixed;z-index:70;min-width:220px;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 80px);overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:5px}
 .menu button{width:100%;display:flex;align-items:center;gap:10px;border:0;background:transparent;padding:0 10px;height:30px;border-radius:6px;text-align:left;color:var(--ink)}
 @media (pointer:coarse){.menu button{height:42px}}
-.menu button:hover:not(:disabled),.menu button:focus-visible{background:var(--accent-2)}
+.menu button:hover:not(:disabled){background:var(--accent-2)}.menu button:focus-visible{background:var(--accent-2)}
 .menu button:disabled{color:var(--ink-3);cursor:default}
-.menu button .k{margin-left:auto;font-family:var(--f-mono);font-size:10.5px;color:var(--ink-3)}.menu button:is(:hover,:focus-visible,:focus) .k{color:var(--ink-2)}
+.menu button .k{margin-left:auto;font-family:var(--f-mono);font-size:10.5px;color:var(--ink-3)}.menu button:hover .k,.menu button:focus .k{color:var(--ink-2)}
 .menu button .ck{width:14px;text-align:center;color:var(--accent);font-weight:600}
 .menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
 .menu .mh{font-family:var(--f-cond);font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);padding:6px 10px 2px}
@@ -245,7 +245,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
    Modal dialog: a dimmed backdrop (.scrim) and the dialog box (.dlg, up to 860 px wide; .sm is
    narrower, and hl_report.js adds a wider .xl).
 */
-.scrim{position:fixed;inset:0;z-index:80;background:rgba(10,16,26,.42);display:grid;place-items:center;padding:16px}
+.scrim{position:fixed;top:0;right:0;bottom:0;left:0;z-index:80;background:rgba(10,16,26,.42);display:grid;place-items:center;padding:16px}
 .dlg{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);width:min(860px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;overflow:hidden}
 .dlg.sm{width:min(440px,100%)}
 .dlg header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
@@ -365,7 +365,7 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #lib,#props{position:absolute;top:0;bottom:0;z-index:30;width:min(320px,88vw);box-shadow:var(--shadow);display:flex}
   #lib{left:0}#props{right:0}
   #main:not(.libopen) #lib{display:none}#main:not(.propopen) #props{display:none}
-  #main.libopen #drawerScrim,#main.propopen #drawerScrim{display:block;position:absolute;inset:0;z-index:25;background:rgba(10,16,26,.25)}
+  #main.libopen #drawerScrim,#main.propopen #drawerScrim{display:block;position:absolute;top:0;right:0;bottom:0;left:0;z-index:25;background:rgba(10,16,26,.25)}
   .drawer-close{display:inline-grid}
   #findBox,.wide-only{display:none}
   #docTitle{width:120px}
@@ -380,3 +380,15 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #tools{left:8px;right:8px;transform:none;max-width:none;justify-content:flex-start}
   #hint{display:none}
 }
+
+/* a large page on the move (whileMoving in e_app.js) */
+#svg.moving #gNodes text,#svg.moving #gEdges text{stroke:none!important}#svg.far #gNodes text,#svg.far #gEdges text{visibility:hidden}
+
+/* ---------- older browsers (see a_compat.js and docs/BROWSERS.md) ---------- */
+#tooOld{position:fixed;top:0;right:0;bottom:0;left:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--chrome,#e9edf2);color:var(--ink,#1b2430);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;visibility:hidden;animation:tooOld 1ms 6s forwards}
+#tooOld>div{max-width:34em}#tooOld b{font-size:22px}@keyframes tooOld{to{visibility:visible}}
+/* square swatches before aspect-ratio (Chrome 88, Firefox 89, Safari 15) */
+@supports not (aspect-ratio:1){.csw::before,.mswatch button::before{content:"";display:block;padding-top:100%}.igrid.big .pchip{min-height:44px}}
+/* rows before "gap" in flexible boxes (Chrome 84, Safari 14.1) */
+.nogap .brand>*+*,.nogap .cat>button>*+*,.nogap .chk>*+*,.nogap .sec>h4>*+*,.nogap .menu button>*+*,.nogap .dlg footer>*+*,.nogap .excard .acts>*+*{margin-left:7px}
+.nogap #status>*+*{margin-left:14px}.nogap .sec>*+*,.nogap .dlg .body>*+*,.nogap .fld>*+*{margin-top:8px}

@@ -185,4 +185,4 @@ autoLayout=function(kind,dir='LR'){
   if(whole){const now=unionBox(all.map(labelBox)),rest=p.nodes.filter(n=>!all.includes(n)&&!inRack.has(n.id)&&visible(n,p)).map(labelBox).filter(b=>!inside(before,b));
     if(rest.some(b=>overlap(b,now))){const u=unionBox(rest),dy=Math.round(u.y+u.h+LAY.block-now.y);for(const n of all)n.y+=dy;}}
   for(const n of p.nodes){const r=inRack.get(n.id);if(!r)continue;const now=byId.get(r),o=from.get(r);n.x+=now.x-o.x;n.y+=now.y-o.y;}
-  commit();requestRender();fit();toast('Layout applied');};
+  routeAround(p,whole?p.edges:p.edges.filter(e=>picked.some(n=>n.id===e.s.id||n.id===e.t.id)));commit();requestRender();fit();toast('Layout applied');};

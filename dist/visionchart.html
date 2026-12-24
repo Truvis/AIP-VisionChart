@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RTLTk2XlQFL3BmcLC6FrhrgUq1mLFvRmPcB4odODjWw='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oPFyA3MxUsUS+EJkg2Rd2UZFjJIkkQIAVFIxdsXVhkE='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -284,7 +284,7 @@ aside{background:var(--panel);min-height:0;display:flex;flex-direction:column;ov
 
 /* stage */
 #stage{position:relative;overflow:hidden;background:var(--stage-bg,var(--canvas));min-width:0;touch-action:none}
-#svg{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:none}
+#svg{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-select:none;touch-action:none}
 #svg.panning{cursor:grabbing}
 #svg.tool-pan{cursor:grab}
 #svg.tool-draw,#svg.tool-text,#svg.tool-note{cursor:crosshair}
@@ -367,7 +367,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .stride label span{display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;padding:4px 0;font-family:var(--f-mono);font-size:12px;color:var(--ink-2)}
 .stride input:checked+span{background:var(--accent-2);border-color:var(--accent);color:var(--accent-text,var(--accent));font-weight:500}
 .stride input:focus-visible+span{outline:2px solid var(--accent);outline-offset:1px}
-.stride input{position:absolute;inset:0;opacity:0;pointer-events:none;margin:0}
+.stride input{position:absolute;top:0;right:0;bottom:0;left:0;opacity:0;pointer-events:none;margin:0}
 .kv{display:grid;grid-template-columns:1fr 1.3fr auto;gap:4px}
 .muted{color:var(--ink-3);font-size:12px;line-height:1.45}
 .mono{font-family:var(--f-mono)}
@@ -394,9 +394,9 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .menu{position:fixed;z-index:70;min-width:220px;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 80px);overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:5px}
 .menu button{width:100%;display:flex;align-items:center;gap:10px;border:0;background:transparent;padding:0 10px;height:30px;border-radius:6px;text-align:left;color:var(--ink)}
 @media (pointer:coarse){.menu button{height:42px}}
-.menu button:hover:not(:disabled),.menu button:focus-visible{background:var(--accent-2)}
+.menu button:hover:not(:disabled){background:var(--accent-2)}.menu button:focus-visible{background:var(--accent-2)}
 .menu button:disabled{color:var(--ink-3);cursor:default}
-.menu button .k{margin-left:auto;font-family:var(--f-mono);font-size:10.5px;color:var(--ink-3)}.menu button:is(:hover,:focus-visible,:focus) .k{color:var(--ink-2)}
+.menu button .k{margin-left:auto;font-family:var(--f-mono);font-size:10.5px;color:var(--ink-3)}.menu button:hover .k,.menu button:focus .k{color:var(--ink-2)}
 .menu button .ck{width:14px;text-align:center;color:var(--accent);font-weight:600}
 .menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
 .menu .mh{font-family:var(--f-cond);font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);padding:6px 10px 2px}
@@ -407,7 +407,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
    Modal dialog: a dimmed backdrop (.scrim) and the dialog box (.dlg, up to 860 px wide; .sm is
    narrower, and hl_report.js adds a wider .xl).
 */
-.scrim{position:fixed;inset:0;z-index:80;background:rgba(10,16,26,.42);display:grid;place-items:center;padding:16px}
+.scrim{position:fixed;top:0;right:0;bottom:0;left:0;z-index:80;background:rgba(10,16,26,.42);display:grid;place-items:center;padding:16px}
 .dlg{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);width:min(860px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;overflow:hidden}
 .dlg.sm{width:min(440px,100%)}
 .dlg header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
@@ -527,7 +527,7 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #lib,#props{position:absolute;top:0;bottom:0;z-index:30;width:min(320px,88vw);box-shadow:var(--shadow);display:flex}
   #lib{left:0}#props{right:0}
   #main:not(.libopen) #lib{display:none}#main:not(.propopen) #props{display:none}
-  #main.libopen #drawerScrim,#main.propopen #drawerScrim{display:block;position:absolute;inset:0;z-index:25;background:rgba(10,16,26,.25)}
+  #main.libopen #drawerScrim,#main.propopen #drawerScrim{display:block;position:absolute;top:0;right:0;bottom:0;left:0;z-index:25;background:rgba(10,16,26,.25)}
   .drawer-close{display:inline-grid}
   #findBox,.wide-only{display:none}
   #docTitle{width:120px}
@@ -542,6 +542,18 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #tools{left:8px;right:8px;transform:none;max-width:none;justify-content:flex-start}
   #hint{display:none}
 }
+
+/* a large page on the move (whileMoving in e_app.js) */
+#svg.moving #gNodes text,#svg.moving #gEdges text{stroke:none!important}#svg.far #gNodes text,#svg.far #gEdges text{visibility:hidden}
+
+/* ---------- older browsers (see a_compat.js and docs/BROWSERS.md) ---------- */
+#tooOld{position:fixed;top:0;right:0;bottom:0;left:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--chrome,#e9edf2);color:var(--ink,#1b2430);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;visibility:hidden;animation:tooOld 1ms 6s forwards}
+#tooOld>div{max-width:34em}#tooOld b{font-size:22px}@keyframes tooOld{to{visibility:visible}}
+/* square swatches before aspect-ratio (Chrome 88, Firefox 89, Safari 15) */
+@supports not (aspect-ratio:1){.csw::before,.mswatch button::before{content:"";display:block;padding-top:100%}.igrid.big .pchip{min-height:44px}}
+/* rows before "gap" in flexible boxes (Chrome 84, Safari 14.1) */
+.nogap .brand>*+*,.nogap .cat>button>*+*,.nogap .chk>*+*,.nogap .sec>h4>*+*,.nogap .menu button>*+*,.nogap .dlg footer>*+*,.nogap .excard .acts>*+*{margin-left:7px}
+.nogap #status>*+*{margin-left:14px}.nogap .sec>*+*,.nogap .dlg .body>*+*,.nogap .fld>*+*{margin-top:8px}
 </style>
 <!--
   Shown only when JavaScript is off: hides the app and explains what VisionChart is, so the file is
@@ -551,6 +563,12 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
 <main class="nojs"><h1>VisionChart</h1><p><b>VisionChart needs JavaScript turned on.</b> It is a free diagram editor that runs entirely in this one file: nothing is uploaded and it works offline.</p>
 <h2>What you can draw</h2><ul><li>Network and homelab diagrams with VLANs, interfaces, trunks and zones, plus addressing and subnet reports.</li><li>Rack elevations with 1U to 12U devices, patch panels and switches with port-level connections, cable tracing and a cable &amp; port map.</li><li>Circuits, logic gates, UML, ERD, BPMN, charts and cloud architecture.</li><li>Threat models with STRIDE and MITRE ATT&amp;CK annotations, attack paths and SOC pipelines.</li></ul>
 <h2>Works with your files</h2><p>Opens draw.io, CSV and Mermaid files. Exports PNG, SVG, draw.io, CSV inventories, Mermaid and Markdown reports. Pages can be grouped, themes and keyboard shortcuts can be customised, and everything is saved in your browser.</p></main></noscript>
+
+<!--
+  Appears after a few seconds unless the script, which removes it in its last line, has run: a browser that is
+  too old stops at the first piece of syntax it does not know and would otherwise show an empty frame.
+-->
+<div id="tooOld" role="alert"><div><b>VisionChart could not start</b><p>This browser is probably too old. VisionChart needs Chrome or Edge 80, Firefox 78, Safari 13.1 (iOS 13.4) or anything newer.</p><p>Diagrams saved in this browser are still there: open this file again after an update.</p></div></div>
 
 <!-- The editor. All panels are filled in by the scripts; this markup is only the fixed frame. -->
 <div id="app">
@@ -646,6 +664,17 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
 <script>
 
 'use strict';
+/*
+ * a_compat.js: small gaps in older browsers (docs/BROWSERS.md has the tested minimum versions)
+ *
+ * The floor is set by syntax the whole app uses: optional chaining and ?? (Chrome and Edge 80, Safari 13.1),
+ * and regular expressions with the s flag and \p{…} (Firefox 78). A browser older than that cannot read this script at all; then the message in body.html stays
+ * and says so. Between the floor and today only what is filled in here, and spacing, was missing.
+ */
+// Safari 13.1 has no Blob.text() and Blob.arrayBuffer(), which open and write every file.
+for(const f of['text','arrayBuffer'])if(!Blob.prototype[f])Blob.prototype[f]=function(){return new Response(this)[f]();};
+// Chrome before 84 and Safari before 14.1 ignore "gap" in flexible boxes. app.css then sets margins instead.
+{const d=document.createElement('div');d.style.cssText='display:flex;gap:1px;position:absolute;visibility:hidden';d.innerHTML='<i></i><i></i>';document.body.appendChild(d);if(!(d.scrollWidth>=1&&d.offsetWidth>=1))document.documentElement.classList.add('nogap');d.remove();}
 /*
  * c_lib.js — icon glyphs and the shape library (loads first)
  *
@@ -1407,21 +1436,21 @@ function orthoRoute(A,wps,B){
 function bez(p0,p1,p2,p3,t){const u=1-t;return{x:u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t*p2.x+t*t*t*p3.x,y:u*u*u*p0.y+3*u*u*t*p1.y+3*u*t*t*p2.y+t*t*t*p3.y};}
 // Full geometry of an edge: resolved ends A and B, the polyline pts (for hit-testing, labels and
 // arrow directions) and, for curved edges, the Bézier segments.
-function edgeGeom(e,p=pg()){
-  const sRef=e.pts.length?e.pts[0]:endRef(e.t,p),tRef=e.pts.length?e.pts[e.pts.length-1]:endRef(e.s,p);
+function edgeGeom(e,p=pg()){const bends=bendsOf(e,p);
+  const sRef=bends.length?bends[0]:endRef(e.t,p),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p);
   const A=endPoint(e.s,sRef,e.route,p),B=endPoint(e.t,tRef,e.route,p);
   let pts,segs=null;
   // Curved edges: with no waypoints, one cubic whose control points sit along each port's normal;
   // with waypoints, a Catmull-Rom spline converted to cubic segments. The polyline is sampled at 16
   // points per segment so labels and hit areas follow the curve.
-  if(e.route==='ortho')pts=orthoRoute(A,e.pts,B);
+  if(e.route==='ortho')pts=orthoRoute(A,bends,B);
   else if(e.route==='curved'){
-    const all=[A,...e.pts,B];segs=[];
+    const all=[A,...bends,B];segs=[];
     if(all.length===2){const k=Math.max(40,Math.hypot(B.x-A.x,B.y-A.y)*.4);segs.push([A,{x:A.x+A.dx*k,y:A.y+A.dy*k},{x:B.x+B.dx*k,y:B.y+B.dy*k},B]);}
     else for(let i=0;i<all.length-1;i++){const p0=all[i-1]||all[i],p1=all[i],p2=all[i+1],p3=all[i+2]||p2;
       segs.push([p1,{x:p1.x+(p2.x-p0.x)/6,y:p1.y+(p2.y-p0.y)/6},{x:p2.x-(p3.x-p1.x)/6,y:p2.y-(p3.y-p1.y)/6},p2]);}
     pts=[];segs.forEach((s,i)=>{for(let k=i?1:0;k<=16;k++)pts.push(bez(...s,k/16));});
-  }else pts=[{x:A.x,y:A.y},...e.pts.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
+  }else pts=[{x:A.x,y:A.y},...bends.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
   return{A,B,pts,segs};
 }
 function polyLen(pts){let L=0;for(let i=1;i<pts.length;i++)L+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);return L;}
@@ -1462,7 +1491,7 @@ const TRIM={arrow:.8,triangle:1,diamond:1.2,odiamond:1.2,circle:.8,ocircle:.8};
 const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
-function measure(t,fs,bold,fam){mctx.font=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;return mctx.measureText(t).width;}
+let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;if(f!==mfont)mctx.font=mfont=f;return mctx.measureText(t).width;}
 // Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
@@ -1470,10 +1499,20 @@ const _wrapMemo=new Map();
 try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
-function wrapText(text,maxW,fs,bold,fam){const out=[];for(const para of String(text??'').split('\n')){if(!para){out.push('');continue;}let line='';
-  for(const w of para.split(/(\s+)/)){if(!w)continue;const t=line+w;if(measure(t.trimEnd(),fs,bold,fam)>maxW&&line.trim()){out.push(line.trimEnd());line=w.trimStart();
-    while(measure(line,fs,bold,fam)>maxW&&line.length>1){let k=line.length;while(k>1&&measure(line.slice(0,k),fs,bold,fam)>maxW)k--;out.push(line.slice(0,k));line=line.slice(k);}}else line=t;}
-  out.push(line.trimEnd());}return out;}
+// A word may stick out a little: "dc01.example.org" is easier to read whole.
+function wrapText(text,maxW,fs,bold,fam){return wrapWith(text,maxW,fs,s=>measure(s,fs,bold,fam),1.15);}
+// The same for any way to measure; slack is how far a single word may stick out. Only as many characters are
+// measured as could possibly fit, so a very long word costs no more than its number of lines.
+function wrapWith(text,maxW,fs,width,slack=1){const out=[],cap=Math.ceil(maxW/fs*8)+8,wide=s=>width(s.length>cap?s.slice(0,cap):s);
+  for(const para of String(text??'').split('\n')){let line='';
+    for(const w of para.split(/(\s+)/)){if(!w)continue;if(line.trim()&&wide((line+w).trimEnd())>maxW){out.push(line.trimEnd());line=w.trimStart();}else line+=w;
+      while(line.length>1&&wide(line)>maxW*slack){const k=breakAt(line,x=>wide(x)<=maxW);out.push(line.slice(0,k));line=line.slice(k);}}
+    out.push(line.trimEnd());}
+  return out;}
+// Where to break a word that is too wide: after the last separator that fits (host names, paths, addresses),
+// else after the last character that fits. Never inside a surrogate pair.
+function breakAt(s,fits){let a=1,b=8;while(b<s.length&&fits(s.slice(0,b))){a=b;b*=2;}b=Math.min(b,s.length);while(b-a>1){const m=(a+b)>>1;if(fits(s.slice(0,m)))a=m;else b=m;}
+  const q=s.slice(0,a).search(/[._\-\/:@\\][^._\-\/:@\\]*$/);const k=q>=2?q+1:a;return k<s.length&&/[\ud800-\udbff]/.test(s[k-1])?(k>1?k-1:2):k;}
 // SVG <text> with one <tspan> per line, vertically centred on y unless opt says otherwise.
 function textBlock(lines,x,y,fs,color,opt={}){
   const lh=fs*1.25,anchor=opt.anchor||'middle',w=opt.bold?600:400,it=opt.italic?'italic ':'';const fam=opt.mono?'var(--f-mono)':FONTS[opt.fam]||'var(--f-ui)';const ud=opt.u?';text-decoration:underline':'';
@@ -1858,7 +1897,7 @@ function patchLayer(g,map,items){const next=new Map(),fresh=[];
   map.clear();for(const[k,o]of next)map.set(k,o);}
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
-function render(){
+function render(){_canvas=null;canvasRect();
   docRev++;const p=pg();applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
   _mmDirty=true;for(const f of[renderOverlay,renderMinimap,updateStatus,typeof renderExtras==='function'?renderExtras:null])try{if(f)f();}catch(err){console.warn(err);}   // the drawing itself stays usable
 }
@@ -1871,9 +1910,17 @@ function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.leng
   for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p))edges.push([e.id,itemMarkup(e,p,false,p.view.z)]);
   for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
   renderOverlay();}
+// Where the canvas is and whether the overview map is on screen. Asking the browser right after the content has
+// moved makes it lay out the whole page first (40 ms per frame with 1000 shapes in WebKit), so the answer is
+// kept until something can have changed it.
+let _canvas=null;const canvasRect=()=>{if(!_canvas){const r=svg.getBoundingClientRect();_canvas={left:r.left,top:r.top,width:r.width,height:r.height,map:$('#minimap').offsetParent!==null};}return _canvas;};
+{const o=new ResizeObserver(()=>{_canvas=null;});o.observe(stage);o.observe($('#minimap'));}
+// While a large page moves, labels are drawn without their outline, and not at all when they are too small to
+// read anyway: text is most of the work. Back to normal a moment after the last move.
+let _calmT=0;function whileMoving(){const p=pg();if(p.nodes.length<300)return;svg.classList.add('moving');svg.classList.toggle('far',p.view.z<.35);clearTimeout(_calmT);_calmT=setTimeout(()=>svg.classList.remove('moving','far'),160);}
 // The viewport moved: transform, grid, selection chrome (constant screen size), the overview map's
 // frame and the rulers.
-function renderView(){applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
+function renderView(){canvasRect();whileMoving();applyView();renderOverlay();renderMinimap();if(typeof drawRulers==='function')drawRulers();}
 
 /* ---------- history & persistence ---------- */
 const hist={undo:[],redo:[],cur:null};
@@ -1919,7 +1966,7 @@ function hprune(){if(!HREF.size)return;const live=new Set();const scan=e=>{if(!e
 let hpruneN=0;
 // Record an undo step if the document changed. History keeps the 200 most recent steps; a new
 // change clears the redo stack.
-function commit(){docRev++;const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
+function commit(){docRev++;freshRoutes();const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
 // Make a history entry the live document, keeping each page's current view (undo should not jump
 // the camera around) and the open page. from: the entry being left; if what changed is on another page,
 // that page is shown, so undo never changes something out of sight.
@@ -2014,11 +2061,11 @@ function renderOverlay(){
   // segment midpoint that adds a waypoint when dragged.
   for(const e of se){const g=edgeGeom(e,p);m+=`<path d="M${g.pts.map(q=>r1(q.x)+' '+r1(q.y)).join('L')}" style="fill:none;stroke:${acc};stroke-width:${r1(5/z)};stroke-opacity:.25;stroke-linecap:round;stroke-linejoin:round"/>`;
     if(se.length===1&&sn.length===0&&editable(e)){
-      const ctrl=[g.A,...e.pts,g.B];
-      for(let i=0;i<ctrl.length-1;i++){const a=ctrl[i],b=ctrl[i+1];const mid=e.route==='ortho'&&!e.pts.length?pointAt(g.pts,.5):{x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+      const bends=bendsOf(e,p),ctrl=[g.A,...bends,g.B];
+      for(let i=0;i<ctrl.length-1;i++){const a=ctrl[i],b=ctrl[i+1];const mid=e.route==='ortho'&&!bends.length?pointAt(g.pts,.5):{x:(a.x+b.x)/2,y:(a.y+b.y)/2};
         m+=`<circle data-h="wm" data-id="${e.id}" data-idx="${i}" pointer-events="all" class="hdl" cx="${r1(mid.x)}" cy="${r1(mid.y)}" r="${r1(hs*.8)}" style="fill:var(--panel);stroke:${acc};stroke-width:${sw};stroke-dasharray:${r1(2/z)} ${r1(2/z)}"/>`;
-        if(e.route==='ortho'&&!e.pts.length)break;}
-      e.pts.forEach((q,i)=>m+=`<rect data-h="wp" data-id="${e.id}" data-idx="${i}" pointer-events="all" class="hdl" x="${r1(q.x-hs)}" y="${r1(q.y-hs)}" width="${r1(hs*2)}" height="${r1(hs*2)}" style="fill:${acc};stroke:var(--panel);stroke-width:${sw}" transform="rotate(45 ${r1(q.x)} ${r1(q.y)})"/>`);
+        if(e.route==='ortho'&&!bends.length)break;}
+      bends.forEach((q,i)=>m+=`<rect data-h="wp" data-id="${e.id}" data-idx="${i}" pointer-events="all" class="hdl" x="${r1(q.x-hs)}" y="${r1(q.y-hs)}" width="${r1(hs*2)}" height="${r1(hs*2)}" style="fill:${acc};stroke:var(--panel);stroke-width:${sw}" transform="rotate(45 ${r1(q.x)} ${r1(q.y)})"/>`);
       for(const[k,q]of[['es',g.A],['et',g.B]]){const att=(k==='es'?e.s:e.t).id;m+=`<circle data-h="${k}" data-id="${e.id}" pointer-events="all" class="hdl" cx="${r1(q.x)}" cy="${r1(q.y)}" r="${r1(hs*1.1)}" style="fill:${att?acc:'var(--panel)'};stroke:${att?'var(--panel)':acc};stroke-width:${sw*1.4}"/>`;}
     }}
   // One unlocked shape selected: eight resize handles and a rotate handle (handles follow rotation).
@@ -2052,11 +2099,11 @@ let mmBox=null,_mmDirty=true,_mmBounds=null,_mmNodes='';
 // Minimap: every node as a small coloured box plus the current viewport rectangle. The boxes and the
 // page bounds are rebuilt only after the page changed (_mmDirty); panning moves the frame. Skipped
 // while the minimap is hidden.
-function renderMinimap(){const mm=$('#mm');if(!mm||$('#minimap').offsetParent===null)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
+function renderMinimap(){const mm=$('#mm');if(!mm||!canvasRect().map)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
   if(_mmDirty){_mmDirty=false;_mmBounds=pageBounds(p);let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
       m+=`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`);}
     if(m!==_mmNodes){_mmNodes=m;mm.firstChild.innerHTML=m;}}
-  const b=_mmBounds;const r=svg.getBoundingClientRect();const v=p.view;
+  const b=_mmBounds;const r=canvasRect();const v=p.view;
   const vb={x:-v.x/v.z,y:-v.y/v.z,w:r.width/v.z,h:r.height/v.z};const all=unionBox([b||vb,vb]);const pad=40;mmBox={x:all.x-pad,y:all.y-pad,w:all.w+pad*2,h:all.h+pad*2};
   mm.setAttribute('viewBox',`${r1(mmBox.x)} ${r1(mmBox.y)} ${r1(mmBox.w)} ${r1(mmBox.h)}`);mm.setAttribute('preserveAspectRatio','xMidYMid meet');
   mm.lastChild.innerHTML=`<rect x="${r1(vb.x)}" y="${r1(vb.y)}" width="${r1(vb.w)}" height="${r1(vb.h)}" vector-effect="non-scaling-stroke" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5"/>`;}
@@ -2222,7 +2269,8 @@ function dragTo(e,w){
       if(op.type==='edgeend'){const ed=edgeById(op.eid);ed[op.which]={x:Math.round(w.x),y:Math.round(w.y)};if(ui.target)ed[op.which]={id:ui.target,port:ui.targetPort||'auto'};requestRender([ed.id]);}
       else{ui.preview={a,b:ui.targetPort?portPos(t,ui.targetPort):w};requestOverlay();}
       autoScroll(e);break;}
-    case'wp':{const ed=edgeById(op.eid);const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender([ed.id]);break;}
+    case'wp':{const ed=edgeById(op.eid);delete ed.auto;   // from now on the user's own bends
+      const s=snapP(w.x,w.y);ed.pts[op.idx]={x:s.x,y:s.y};requestRender([ed.id]);break;}
   }
 }
 let asT=0;
@@ -2288,7 +2336,7 @@ function openUrl(u){u=String(u||'').trim();if(!/^(https?:\/\/|mailto:)/i.test(u)
 // label. u_drill.js wraps this to open or create drill-down pages.
 function onDouble(hit,w,e){
   if(!hit){openQuick(e.clientX,e.clientY,{at:{x:Math.round(w.x),y:Math.round(w.y)}});return;}
-  if(hit.type==='handle'&&hit.h==='wp'){const ed=edgeById(hit.id);ed.pts.splice(hit.idx,1);commit();requestRender();return;}
+  if(hit.type==='handle'&&hit.h==='wp'){const ed=edgeById(hit.id);delete ed.auto;ed.pts.splice(hit.idx,1);commit();requestRender();return;}
   if(hit.type==='node'){const n=nodeById(hit.id);if(n.data?.url&&(e.ctrlKey||e.metaKey)){openUrl(n.data.url);return;}
     if(n.kind==='table'){const R=n.cells.length,Cn=n.cells[0].length;const r=clamp(Math.floor((w.y-n.y)/(n.h/R)),0,R-1),c=clamp(Math.floor((w.x-n.x)/(n.w/Cn)),0,Cn-1);selectOnly([n.id]);setTimeout(()=>editLabel(n,false,[r,c]),0);return;}selectOnly([n.id]);setTimeout(()=>editLabel(n),0);return;}
   if(hit.type==='edge'){const ed=edgeById(hit.id);selectOnly([ed.id]);setTimeout(()=>editLabel(ed,true),0);}
@@ -2591,7 +2639,7 @@ function openCtx(x,y,hit){
   let items;
   if(hit&&hit.type==='edge'||(selEdges().length&&!selNodes().length&&hit&&hit.type!=='node')){const es=selEdges();
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(es[0],true)},{l:'Inspector',a:()=>openPanel('props')},'-',...['straight','ortho','curved'].map(r=>({l:{straight:'Straight',ortho:'Orthogonal',curved:'Curved'}[r],ck:()=>es.every(e=>e.route===r),a:()=>{es.forEach(e=>e.route=r);commit();requestRender();renderProps();}})),
-      {l:'Reverse direction',a:()=>{es.forEach(e=>{[e.s,e.t]=[e.t,e.s];e.pts.reverse();});commit();requestRender();}},{l:'Clear bends',a:()=>{es.forEach(e=>e.pts=[]);commit();requestRender();}},'-',
+      {l:'Reverse direction',a:()=>{es.forEach(e=>{[e.s,e.t]=[e.t,e.s];e.pts.reverse();});commit();requestRender();}},{l:'Clear bends',a:()=>{es.forEach(e=>{e.pts=[];delete e.auto;});commit();requestRender();}},'-',
       {l:'Copy style',a:copyStyle},{l:'Paste style',a:pasteStyle,dis:()=>!styleClip},'-',{l:'Delete',k:'Del',a:deleteSel}];}
   else if(hit&&(hit.type==='node'||hit.type==='port')||selNodes().length){
     items=[{l:'Edit label',k:'Enter',a:()=>editLabel(selNodes()[0])},{l:'Inspector',a:()=>openPanel('props')},'-',{l:'Cut',k:'Ctrl+X',a:cutSel},{l:'Copy',k:'Ctrl+C',a:copySel},{l:'Duplicate',k:'Ctrl+D',a:()=>duplicate()},{l:'Delete',k:'Del',a:deleteSel},'-',
@@ -2891,7 +2939,7 @@ $('#propBody').addEventListener('click',e=>{
   if(b.dataset.ld){const p=pg();if(p.layers.length<2)return;const id=b.dataset.ld;const base=p.layers.find(l=>l.id!==id);[...p.nodes,...p.edges].forEach(o=>{if(o.layer===id)o.layer=base.id;});p.layers=p.layers.filter(l=>l.id!==id);if(p.activeLayer===id)p.activeLayer=base.id;commit();requestRender();renderProps();toast('Layer deleted. Its shapes moved to '+base.name+'.');return;}
   const a=b.dataset.act;if(!a)return;
   const acts={front:()=>zOrder('front'),fwd:()=>zOrder('fwd'),bwd:()=>zOrder('bwd'),back:()=>zOrder('back'),group:groupSel,ungroup:ungroupSel,dup:()=>duplicate(),del:deleteSel,match:matchSize,'dist-h':()=>distribute('h'),'dist-v':()=>distribute('v'),
-    reverse:()=>{selEdges().forEach(ed=>{[ed.s,ed.t]=[ed.t,ed.s];ed.pts.reverse();});commit();requestRender();},clearpts:()=>{selEdges().forEach(ed=>ed.pts=[]);commit();requestRender();},
+    reverse:()=>{selEdges().forEach(ed=>{[ed.s,ed.t]=[ed.t,ed.s];ed.pts.reverse();});commit();requestRender();},clearpts:()=>{selEdges().forEach(ed=>{ed.pts=[];delete ed.auto;});commit();requestRender();},
     cfadd:()=>{const n=selNodes()[0];n.data.custom=n.data.custom||[];n.data.custom.push(['','']);commit();renderProps();},
     addlayer:()=>{const p=pg();const l={id:'L'+uid(),name:'Layer '+(p.layers.length+1),visible:true,locked:false};p.layers.push(l);p.activeLayer=l.id;commit();renderProps();},
     tpl:openTemplates,inv:()=>openReports('inv'),layout:()=>autoLayout('layered','LR'),export:openExport};
@@ -3706,7 +3754,7 @@ function niceStep(z){const target=70/z;const p=Math.pow(10,Math.floor(Math.log10
 // Draw both rulers at device-pixel resolution in the theme's colours, and highlight the extent of
 // the selected shapes on each ruler.
 function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!presenting);if(!showRulers||presenting){rulT.hidden=rulL.hidden=true;return;}rulT.hidden=rulL.hidden=false;
-  const dpr=window.devicePixelRatio||1,W=stage.clientWidth,H=stage.clientHeight,R=18,v=pg().view,z=v.z;const cs=getComputedStyle(document.documentElement);const bg=cs.getPropertyValue('--panel').trim(),fg=cs.getPropertyValue('--ink-3').trim(),ln=cs.getPropertyValue('--line').trim(),ac=cs.getPropertyValue('--accent').trim();
+  const dpr=window.devicePixelRatio||1,{width:W,height:H}=canvasRect(),R=18,v=pg().view,z=v.z;const cs=getComputedStyle(document.documentElement);const bg=cs.getPropertyValue('--panel').trim(),fg=cs.getPropertyValue('--ink-3').trim(),ln=cs.getPropertyValue('--line').trim(),ac=cs.getPropertyValue('--accent').trim();
   const step=niceStep(z),minor=step/5;const sb=unionBox(selNodes().map(nodeBox));
   for(const[cv,horiz]of[[rulT,true],[rulL,false]]){const len=horiz?W:H;cv.width=Math.round((horiz?len:R)*dpr);cv.height=Math.round((horiz?R:len)*dpr);cv.style.width=(horiz?len:R)+'px';cv.style.height=(horiz?R:len)+'px';
     const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=bg;c.fillRect(0,0,horiz?len:R,horiz?R:len);
@@ -4209,7 +4257,85 @@ autoLayout=function(kind,dir='LR'){
   if(whole){const now=unionBox(all.map(labelBox)),rest=p.nodes.filter(n=>!all.includes(n)&&!inRack.has(n.id)&&visible(n,p)).map(labelBox).filter(b=>!inside(before,b));
     if(rest.some(b=>overlap(b,now))){const u=unionBox(rest),dy=Math.round(u.y+u.h+LAY.block-now.y);for(const n of all)n.y+=dy;}}
   for(const n of p.nodes){const r=inRack.get(n.id);if(!r)continue;const now=byId.get(r),o=from.get(r);n.x+=now.x-o.x;n.y+=now.y-o.y;}
-  commit();requestRender();fit();toast('Layout applied');};
+  routeAround(p,whole?p.edges:p.edges.filter(e=>picked.some(n=>n.id===e.s.id||n.id===e.t.id)));commit();requestRender();fit();toast('Layout applied');};
+/*
+ * Cables around shapes. After an import or Auto layout, routeAround() looks for elbow connectors that would run
+ * through a shape and gives them bends that lead around it. The bends are ordinary waypoints plus a mark
+ * (edge.auto): a fingerprint of where both ends were. When an end moves, the fingerprint no longer fits, the
+ * bends are ignored (bendsOf) and commit() finds new ones. Bends drawn by hand have no mark and are never
+ * changed.
+ *
+ * The search is A* on the lines beside the shapes, not on pixels. On a large page there are thousands of lines, so
+ * each cable uses those near its two ends and a sample of those between (pick). Running totals (sums) tell whether
+ * a shape stands in a stretch that is stepped over.
+ */
+const ROUTE={gap:18,near:8,lanes:[28,38],bend:45,share:.6,label:1.5,cells:4e6,all:150,reach:280,between:30};
+
+// Everything the bends depend on: where the ends are to each other, their size and ports, and the first bend.
+function routeMark(e,p){const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||!e.pts.length)return 0;let h=7;
+  for(const v of[b.x-a.x,b.y-a.y,a.w,a.h,b.w,b.h,a.rot||0,b.rot||0,e.pts[0].x-a.x,e.pts[0].y-a.y])h=(h*31+Math.round(v*4))|0;for(const c of e.route+e.s.port+e.t.port)h=(h*31+c.charCodeAt(0))|0;return h||1;}
+// The bends that count now.
+function bendsOf(e,p=pg()){return e.auto!=null&&e.auto!==routeMark(e,p)?[]:e.pts;}
+
+// Which shapes does this line run through? Its own two count as well: a cable must leave them, not cross them.
+function shapesHit(pts,boxes){let n=0;for(const b of boxes){const x1=b.x+1,y1=b.y+1,x2=b.x+b.w-1,y2=b.y+b.h-1;
+    for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];if(Math.max(a.x,c.x)>x1&&Math.min(a.x,c.x)<x2&&Math.max(a.y,c.y)>y1&&Math.min(a.y,c.y)<y2){n++;break;}}}return n;}
+
+// Give every elbow connector in edges that would hit a shape a way around. Returns how many got one.
+function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+ms;
+  let solid=p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).map(n=>({n,...nodeBox(n)}));
+  // Something with several shapes on it (a floor plan) is a background.
+  if(solid.length<4000)solid=solid.filter(b=>{let k=0;if(b.w*b.h>40000)for(const o of solid)if(o!==b&&inside(o,b)&&++k>1)return false;return true;});
+  const todo=[],calm=[];
+  for(const e of edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||a.rot||b.rot)continue;
+    e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=shapesHit(pts,solid);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
+  if(!todo.length)return 0;
+  // The lines: through the middle of every shape (ports) and beside it, with a few lanes for parallel cables.
+  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])if(q&&q!=='auto'){const k=portPos(n,q);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}
+  const axis=(o,s,lanes)=>{const must=new Set(fixed.map(k=>k[o])),more=[];for(const b of solid){must.add(b[o]+b[s]/2);must.add(b[o]-G);must.add(b[o]+b[s]+G);for(const l of lanes)more.push(b[o]-l,b[o]+b[s]+l);}
+    const v=[...must].sort((x,y)=>x-y),out=[...v];for(const m of more){let lo=0,hi=v.length;while(lo<hi){const k=(lo+hi)>>1;if(v[k]<m)lo=k+1;else hi=k;}if(!(lo<v.length&&v[lo]-m<6)&&!(lo>0&&m-v[lo-1]<6))out.push(m);}
+    out.sort((x,y)=>x-y);return out.filter((x,i)=>!i||x-out[i-1]>.01);};
+  let X=axis('x','w',ROUTE.lanes),Y=axis('y','h',ROUTE.lanes);if(X.length*Y.length>ROUTE.cells){X=axis('x','w',[]);Y=axis('y','h',[]);}const W=X.length,H=Y.length;if(W*H>ROUTE.cells)return 0;
+  const at=(V,v)=>{let lo=0,hi=V.length;while(lo<hi){const k=(lo+hi)>>1;if(V[k]<v-.005)lo=k+1;else hi=k;}return lo;};
+  // wall[0]: steps to the right, wall[1]: steps down. 1 = through a shape, 2 = through its label. used: cables there.
+  const wall=[new Uint8Array(W*H),new Uint8Array(W*H)],used=[new Uint8Array(W*H),new Uint8Array(W*H)];
+  const mark=(b,near,bit)=>{const x1=b.x-near,x2=b.x+b.w+near,y1=b.y-near,y2=b.y+b.h+near,i0=Math.max(0,at(X,x1)-1),j0=Math.max(0,at(Y,y1)-1);
+    for(let j=j0;j<H&&Y[j]<y2;j++)for(let i=i0;i<W&&X[i]<x2;i++){const c=j*W+i;if(Y[j]>y1&&i+1<W&&X[i+1]>x1)wall[0][c]|=bit;if(X[i]>x1&&j+1<H&&Y[j+1]>y1)wall[1][c]|=bit;}};
+  for(const b of solid){mark(b,ROUTE.near,1);mark(labelBox(b.n),-2,2);}
+  const use=pts=>{for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],v=Math.abs(a.x-b.x)<1,V=v?X:Y,L=v?Y:X,c=v?a.x:a.y,lo=v?Math.min(a.y,b.y):Math.min(a.x,b.x),hi=v?Math.max(a.y,b.y):Math.max(a.x,b.x);
+      for(let i=at(V,c-4);i<V.length&&V[i]<=c+4;i++)for(let j=at(L,lo);j<L.length&&L[j]<hi-.5;j++){const q=v?j*W+i:i*W+j;if(used[+v][q]<9)used[+v][q]++;}}};
+  calm.forEach(use);
+  // sums[dir][bit]: how many blocked steps (1 = shape, 0 = label) come before this one on the same line.
+  const sums=[0,1].map(d=>[2,1].map(bit=>{const o=new Uint16Array(W*H),w=wall[d],back=d?W:1;for(let c=0;c<o.length;c++)if(d?c>=W:c%W)o[c]=o[c-back]+(w[c-back]&bit?1:0);return o;}));
+  // The lines one cable may use, in order.
+  const pick=(V,a,b,reach)=>{if(V.length<=ROUTE.all)return[...V.keys()];const a1=Math.min(...a)-reach,a2=Math.max(...a)+reach,b1=Math.min(...b)-reach,b2=Math.max(...b)+reach,lo=Math.min(a2,b2),hi=Math.max(a1,b1);
+    const mid=hi>lo?at(V,hi)-at(V,lo):0,every=Math.ceil(mid/ROUTE.between)||1,out=[];for(let i=at(V,Math.min(a1,b1));i<V.length&&V[i]<=Math.max(a2,b2);i++){const v=V[i];if((v>=a1&&v<=a2)||(v>=b1&&v<=b2)||i%every===0)out.push(i);}return out;};
+  let cost=new Float32Array(0),from,seen;let run=0,done=0;
+  const ends=(n,port)=>(port&&port!=='auto'?[port]:['n','e','s','w']).map(k=>{const q=portPos(n,k);if(Math.abs(q.dx)+Math.abs(q.dy)!==1)return null;const x=q.x+q.dx*G,y=q.y+q.dy*G,i=at(X,x),j=at(Y,y);
+      return i<W&&j<H&&Math.abs(X[i]-x)<.02&&Math.abs(Y[j]-y)<.02?{q,c:j*W+i,dir:q.dx?0:1}:null;}).filter(Boolean);
+  const find=(A,B,b,reach)=>{const px=l=>l.map(k=>X[k.c%W]),py=l=>l.map(k=>Y[(k.c/W)|0]),I=pick(X,px(A),px(B),reach),J=pick(Y,py(A),py(B),reach),w=I.length,h=J.length;
+    if(cost.length<w*h*2){cost=new Float32Array(w*h*2);from=new Int32Array(w*h*2);seen=new Int32Array(w*h*2);run=0;}run++;const own=k=>J.indexOf((k.c/W)|0)*w+I.indexOf(k.c%W);
+    const goal=new Map(B.map(t=>[own(t),t])),x1=b.x-G,x2=b.x+b.w+G,y1=b.y-G,y2=b.y+b.h+G,rest=c=>{const x=X[I[c%w]],y=Y[J[(c/w)|0]];return Math.max(0,x1-x,x-x2)+Math.max(0,y1-y,y-y2);};
+    const K=[],S=[];const push=(k,s)=>{let i=K.length;K.push(k);S.push(s);while(i){const u=(i-1)>>1;if(K[u]<=k)break;K[i]=K[u];S[i]=S[u];i=u;}K[i]=k;S[i]=s;};
+    const pop=()=>{const s=S[0],k=K.pop(),l=S.pop(),n=K.length;if(n){let i=0;for(;;){let c=2*i+1;if(c>=n)break;if(c+1<n&&K[c+1]<K[c])c++;if(K[c]>=k)break;K[i]=K[c];S[i]=S[c];i=c;}K[i]=k;S[i]=l;}return s;};
+    const visit=(s,g,f)=>{if(seen[s]===run&&cost[s]<=g)return;seen[s]=run;cost[s]=g;from[s]=f;push(g+aim*rest(s>>1),s);};
+    for(const a of A)visit(own(a)*2+a.dir,0,-1);
+    while(K.length){const s=pop(),c=s>>1,d=s&1,g=cost[s];const t=goal.get(c);
+      if(t){if(t.dir===d){const path=[];for(let q=s;q>=0;q=from[q])path.push({x:X[I[(q>>1)%w]],y:Y[J[((q>>1)/w)|0]]});return{t,path:path.reverse()};}visit(c*2+t.dir,g+ROUTE.bend,s);}
+      const i=c%w,j=(c/w)|0,x=I[i],y=J[j],step=(to,dir,p,q,cells)=>{if(sums[dir][1][q]!==sums[dir][1][p])return;const label=(sums[dir][0][q]-sums[dir][0][p])/cells,len=dir?Y[(q/W)|0]-Y[(p/W)|0]:X[q%W]-X[p%W];
+        visit(to*2+dir,g+len*(1+ROUTE.label*label+ROUTE.share*Math.min(3,used[dir][p]))+(dir===d?0:ROUTE.bend),s);};
+      if(i+1<w)step(c+1,0,y*W+x,y*W+I[i+1],I[i+1]-x);if(i)step(c-1,0,y*W+I[i-1],y*W+x,x-I[i-1]);if(j+1<h)step(c+w,1,y*W+x,J[j+1]*W+x,J[j+1]-y);if(j)step(c-w,1,J[j-1]*W+x,y*W+x,y-J[j-1]);}
+    return null;};
+  todo.sort((a,b)=>a.far-b.far);const aim=todo.length>600?1.3:1;   // leaning towards the goal is faster, with more bends
+  for(const{e,a,b,hit}of todo){const plain=()=>{e.pts=[];delete e.auto;use(edgeGeom(e,p).pts);};if(performance.now()>end){plain();continue;}
+    const A=ends(a,e.s.port),B=ends(b,e.t.port),box=nodeBox(b),r=A.length&&B.length&&(find(A,B,box,ROUTE.reach)||find(A,B,box,ROUTE.reach*4));if(!r){plain();continue;}
+    const s=r.path[0],q=A.find(k=>Math.abs(X[k.c%W]-s.x)<.02&&Math.abs(Y[(k.c/W)|0]-s.y)<.02).q,all=simplify([q,...r.path,r.t.q]),R=v=>Math.round(v*100)/100;
+    e.pts=(all.length>2?all.slice(1,-1):[{x:(all[0].x+all[1].x)/2,y:(all[0].y+all[1].y)/2}]).map(k=>({x:R(k.x),y:R(k.y)}));
+    const pts=edgeGeom(e,p).pts;if(shapesHit(pts,solid)<hit){e.auto=routeMark(e,p);use(pts);done++;}else plain();}
+  return done;}
+
+// Before a change is recorded: connectors whose bends no longer fit get new ones.
+function freshRoutes(p=pg()){const old=[];for(const e of p.edges){if(e.auto==null)continue;if(!e.pts.length)delete e.auto;else if(e.auto!==routeMark(e,p)){e.pts=[];if(e.route==='ortho')old.push(e);else delete e.auto;}}if(old.length)routeAround(p,old,400);}
 /*
  * jb_import.js: importers for text, Mermaid, CSV and draw.io entry points, and the CSV inventory
  * export that reads back in
@@ -4266,7 +4392,7 @@ function finishImport(p,made,zones,parentOf,dir,msg){
   if(isNew){p.nodes=[...zones,...made];}else{p.nodes=[...p.nodes.filter(n=>n.kind==='container'&&!old.has(n.id)),...zones,...p.nodes.filter(n=>n.kind!=='container'&&!old.has(n.id)),...made];}
   const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;
   const others=isNew?[]:p.nodes.filter(n=>!old.has(n.id));const b=others.length?unionBox(others.map(labelBox)):null;
-  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);
+  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);routeAround(p);
   if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
   sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
 
@@ -4460,7 +4586,7 @@ importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0)
         if(!t){missing.add(l.name);continue;}if(t===n)continue;const k=[n.id,t.id].sort().join();if(pair.has(k))continue;pair.add(k);const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}
     total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
   // Clean and lay out every page first, then add them together so one undo removes the import.
-  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);}
+  for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);routeAround(p);}
   const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());
   const miss=[...missing];toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:''),miss.length?7000:2600);
   return done.map(d=>d[0]);};
@@ -4588,9 +4714,9 @@ const THEMES=[
    .tab[aria-selected="true"]{background:#9999ff;color:#000;border-radius:999px;border-bottom-color:transparent}.ptab{border-radius:999px}.ptab.active{background:#cc99cc;color:#000;border-color:#cc99cc}
    .btn,.chip,.pchip,.seg,.zoomrow,#tools,#ctxbar{border-radius:999px!important}.btn.primary{background:#ff9c00;color:#000;border-color:#ff9c00}.brand{color:#ff9c00}`},
  {id:'phosphor',name:'Phosphor terminal',dark:true,bg:'#010803',panel:'#021006',canvas:'#020c05',ink:'#43ff7a',accent:'#43ff7a',dstroke:'#43ff7a',dedge:'#2fbf5c',dfill:'#031a0b',font:'mono',o:{'ink-2':'#33cc61','ink-3':'#29a34f'},
-  x:`body{text-shadow:0 0 3px rgba(67,255,122,.45)}#stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}`},
+  x:`body{text-shadow:0 0 3px rgba(67,255,122,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px)}`},
  {id:'amber',name:'Amber terminal',dark:true,bg:'#0b0700',panel:'#130c00',canvas:'#0e0900',ink:'#ffb000',accent:'#ffb000',dstroke:'#ffb000',dedge:'#cc8d00',dfill:'#1a1100',font:'mono',o:{'ink-2':'#d99600','ink-3':'#b37b00'},
-  x:`body{text-shadow:0 0 3px rgba(255,176,0,.45)}#stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}`},
+  x:`body{text-shadow:0 0 3px rgba(255,176,0,.45)}#stage::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:4;background:repeating-linear-gradient(0deg,rgba(0,0,0,.2) 0 1px,transparent 1px 3px)}`},
  {id:'redteam',name:'Red team',dark:true,bg:'#120809',panel:'#1c0e10',canvas:'#160a0c',ink:'#f4e4e4',accent:'#ff4545',dedge:'#ff7a7a'},
  {id:'blueteam',name:'Blue team',dark:true,bg:'#06111d',panel:'#0b1a2c',canvas:'#081524',ink:'#e3f0ff',accent:'#3aa0ff'},
  {id:'socnight',name:'SOC night',dark:true,bg:'#0c0f14',panel:'#141920',canvas:'#0f131a',ink:'#d8dee9',accent:'#34d399',guide:'#f59e0b'},
@@ -7744,8 +7870,8 @@ function rptRTF(R){const[pw,ph]=PAPER[RPT.paper]||PAPER.letter;const land=RPT.or
   for(const s of R.sections){o+=`{\\pard\\keepn\\sb240\\sa120\\b\\fs28\\cf2 ${rtfText(s.title)}\\par}\n`;
     if(s.images){for(const im of s.images){if(!im.png)continue;const tw=Math.min(usable,im.w*15),th=Math.round(tw*im.h/im.w);o+=`{\\pard\\qc{\\pict\\pngblip\\picw${im.w}\\pich${im.h}\\picwgoal${Math.round(tw)}\\pichgoal${th}\n${hex(im.png)}}\\par}{\\pard\\qc\\sa200\\fs16\\cf4 ${rtfText(im.caption)}\\par}\n`;}continue;}
     if(!s.rows.length){o+=`{\\pard\\i\\cf4 Nothing to list.\\par}\n`;continue;}
-    const n=s.cols.length;const widths=colWidths(s,usable/20).map(w=>Math.round(w*20));let acc=0;const cx=widths.map(w=>acc+=w);
-    const row=(cells,head)=>`\\trowd\\trgaph80\\trleft0${head?'\\trhdr':''}\\trkeep`+cx.map(x=>`${head?'\\clcbpat3':''}\\clbrdrt\\brdrs\\brdrw5\\clbrdrl\\brdrs\\brdrw5\\clbrdrb\\brdrs\\brdrw5\\clbrdrr\\brdrs\\brdrw5\\cellx${x}`).join('')+'\n'+cells.map(v=>`\\pard\\intbl\\plain\\fs17${head?'\\b':''} ${rtfText(v)}\\cell`).join('')+'\\row\n';
+    const n=s.cols.length;const fit=colWidths(s,usable/20),widths=fit.w.map(w=>Math.round(w*20)),fs=Math.round(fit.fs*2);let acc=0;const cx=widths.map(w=>acc+=w);
+    const row=(cells,head)=>`\\trowd\\trgaph80\\trleft0${head?'\\trhdr':''}\\trkeep`+cx.map(x=>`${head?'\\clcbpat3':''}\\clbrdrt\\brdrs\\brdrw5\\clbrdrl\\brdrs\\brdrw5\\clbrdrb\\brdrs\\brdrw5\\clbrdrr\\brdrs\\brdrw5\\cellx${x}`).join('')+'\n'+cells.map(v=>`\\pard\\intbl\\plain\\fs${fs}${head?'\\b':''} ${rtfText(v)}\\cell`).join('')+'\\row\n';
     if(!s.kv)o+=row(s.cols,true);for(const r of s.rows)o+=row(r,false);o+='\\pard\\par\n';}
   return o+'}';}
 
@@ -7754,23 +7880,40 @@ function rptRTF(R){const[pw,ph]=PAPER[RPT.paper]||PAPER.letter;const land=RPT.or
 // without embedding it. tw() measures text with them.
 const HELV=(()=>{const w={};const set=(chars,v)=>{for(const c of chars)w[c]=v;};set(' !,./:;I[\\]fijlt',278);set('"',355);set('#$0123456789?L_abdeghnopqu',556);set('%',889);set('&ABEKPSVXY',667);set("'",191);set('()-`r',333);set('*',389);set('+<=>~',584);set('@',1015);
   set('CDHNRUw',722);set('FTZ',611);set('GOQ',778);set('J',500);set('M',833);set('W',944);set('^',469);set('ckvxyzs',500);set('m',833);set('{}',334);set('|',260);w.f=278;w.t=278;w.r=333;w.i=222;w.j=222;w.l=222;return w;})();
-function tw(s,size,bold){let t=0;for(const ch of String(s))t+=(HELV[ch]||556)*(bold?1.06:1);return t*size/1000;}
-// Column widths shared by PDF, RTF and Word: proportional to the widest content (headers and the
-// first 300 rows, each cell capped), with a minimum share per column when space is short.
-function colWidths(s,total){const n=s.cols.length;if(s.kv)return[total*.34,total*.66];const need=s.cols.map((c,i)=>{let m=tw(c,8.5,true);for(const r of s.rows.slice(0,300))m=Math.max(m,Math.min(tw(r[i],8.5),220));return m+10;});
-  const sum=need.reduce((a,b)=>a+b,0);if(sum<=total)return need.map(w=>w*total/sum);const min=total/n*.45;let w=need.map(x=>Math.max(min,x*total/sum));const k=total/w.reduce((a,b)=>a+b,0);return w.map(x=>x*k);}
+function tw(s,size,bold){s=String(s);if(!pdfHas(s)){mctx.font=`${bold?700:400} ${size}px Helvetica,Arial,sans-serif`;mfont='';return mctx.measureText(s).width;}let t=0;for(const ch of s)t+=(HELV[ch]||556)*(bold?1.06:1);return t*size/1000;}
+// Column widths and font size shared by PDF, RTF and Word. A column is at least as wide as its longest word, so
+// addresses stay on one line; when many columns do not leave room for that, the text gets smaller (down to 6 pt).
+// The space that is left goes to the columns with longer texts (first 300 rows, each cell capped).
+function colWidths(s,total){if(s.kv)return{w:[total*.34,total*.66],fs:8.5};const n=s.cols.length,pad=10,word=(v,b)=>Math.max(0,...String(v).slice(0,400).split(/\s+/).map(x=>tw(x.slice(0,60),8.5,b)));
+  const rows=s.rows.slice(0,300),min=s.cols.map((c,i)=>rows.reduce((m,r)=>Math.max(m,Math.min(word(r[i]),100)),word(c,true)+1)),need=s.cols.map((c,i)=>rows.reduce((m,r)=>Math.max(m,Math.min(tw(String(r[i]).slice(0,200),8.5),220)),Math.max(min[i],tw(c,8.5,true))));
+  const sum=a=>a.reduce((x,y)=>x+y,0),room=total-pad*n;if(sum(need)<=room)return{w:need.map(x=>x*room/sum(need)+pad),fs:8.5};
+  if(sum(min)>room){const k=room/sum(min);return{w:min.map(x=>x*k+pad),fs:Math.max(6,Math.floor(85*k)/10)};}
+  const k=(room-sum(min))/(sum(need)-sum(min));return{w:min.map((x,i)=>x+(need[i]-x)*k+pad),fs:8.5};}
 
-/* ---------- PDF (Helvetica, WinAnsi; tables with repeated headers; pictures as JPEG) ---------- */
+/* ---------- PDF (Helvetica, WinAnsi; other scripts as pictures of text; tables with repeated headers) ---------- */
 // Unicode -> Windows-1252 codes for the characters WinAnsiEncoding has above 127.
 const WIN={'€':128,'‚':130,'ƒ':131,'„':132,'…':133,'†':134,'‡':135,'ˆ':136,'‰':137,'Š':138,'‹':139,'Œ':140,'Ž':142,'‘':145,'’':146,'“':147,'”':148,'•':149,'–':150,'—':151,'˜':152,'™':153,'š':154,'›':155,'œ':156,'ž':158,'Ÿ':159};
 // ASCII stand-ins for symbols the standard PDF fonts lack (arrows, check marks…).
 const PDF_SUB={'→':'->','←':'<-','↔':'<->','↑':'^','●':'x','✓':'v','≥':'>=','≤':'<=','×':'x'};
 // Encode text for a PDF string: substitutions, WinAnsi codes, escaped ( ) \, octal escapes above
-// 126, and ? for anything else outside the encoding.
+// 126, and ? for anything else outside the encoding (such text is drawn by glyphs() instead).
 function pdfStr(s){let o='';for(let ch of String(s)){if(PDF_SUB[ch]){o+=PDF_SUB[ch];continue;}let c=ch.codePointAt(0);if(WIN[ch])c=WIN[ch];else if(c>255){o+='?';continue;}
     if(ch==='('||ch===')'||ch==='\\')o+='\\'+ch;else if(c<32)o+=' ';else if(c>126)o+='\\'+c.toString(8).padStart(3,'0');else o+=ch;}return o;}
+// Can the standard fonts show all of this text? Polish, Greek, Cyrillic, Chinese, Arabic, emoji… they cannot.
+function pdfHas(s){for(const ch of s)if(ch>'\xff'&&!PDF_SUB[ch]&&!WIN[ch])return false;return true;}
+// Text outside those fonts: UTF-16 in hexadecimal, for the title and for searching and copying.
+const pdfUni=s=>{let o='FEFF';for(let i=0;i<s.length;i++)o+=s.charCodeAt(i).toString(16).padStart(4,'0');return`<${o}>`;};
 // Word-wrap text to a width with the Helvetica metrics, splitting words longer than a line.
-function rptWrap(s,width,size,bold){const out=[];for(const para of String(s).split('\n')){let line='';for(const word of para.split(/(\s+)/)){if(!word)continue;const t=line+word;if(tw(t,size,bold)<=width||!line.trim()){if(tw(t,size,bold)>width&&!line.trim()){let chunk='';for(const ch of word){if(tw(chunk+ch,size,bold)>width&&chunk){out.push(chunk);chunk='';}chunk+=ch;}line=chunk;}else line=t;}else{out.push(line.trimEnd());line=word.trimStart();}}out.push(line.trimEnd());}return out.length?out:[''];}
+const rptWrap=(s,width,size,bold)=>wrapWith(s,width,size,x=>tw(x,size,bold));
+// One line of text as a picture, drawn with the fonts of this computer at 288 dpi: colour and transparency.
+// Plain text has one colour, so a single pixel is enough for it; emoji bring their own.
+let glyphCtx=null;
+function glyphs(s,size,bold,col){const K=4,x=glyphCtx||(glyphCtx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})),c=x.canvas,font=`${bold?700:400} ${size*K}px Helvetica,Arial,sans-serif`;x.font=font;
+  const w=c.width=Math.min(8000,Math.ceil(x.measureText(s).width)+2*K),h=c.height=Math.ceil(size*K*1.7),rgb=col.split(' ').map(v=>Math.round(v*255));x.font=font;x.fillStyle=`rgb(${rgb})`;x.fillText(s,K,size*K*1.2);
+  const d=x.getImageData(0,0,w,h).data,alpha=new Uint8Array(w*h);let own=false;for(let i=0;i<alpha.length;i++){alpha[i]=d[i*4+3];if(alpha[i]===255&&Math.abs(d[i*4]-rgb[0])+Math.abs(d[i*4+1]-rgb[1])+Math.abs(d[i*4+2]-rgb[2])>12)own=true;}
+  let px=new Uint8Array(rgb);if(own){px=new Uint8Array(w*h*3);for(let i=0;i<alpha.length;i++)px.set(d.subarray(i*4,i*4+3),i*3);}
+  return{w,h,own,px,alpha,pw:w/K,ph:h/K,dx:1,dy:h/K-size*1.2};}
+const deflate=async u=>{if(u.length<64)return{bytes:u,dict:''};try{return{bytes:new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()),dict:'/Filter /FlateDecode '};}catch(e){return{bytes:u,dict:''};}};
 // Pictures go into the PDF as JPEG (DCTDecode needs no extra decoder): the PNG is flattened onto
 // white and re-encoded at quality 0.9.
 async function jpegOf(blob){const bm=await createImageBitmap(blob);const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0);
@@ -7779,32 +7922,41 @@ async function jpegOf(blob){const bm=await createImageBitmap(blob);const c=docum
 // pages with the header row repeated, zebra rows, pictures scaled to fit, a footer with the title
 // and page numbers, document info, and a correct cross-reference table.
 async function rptPDF(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const land=RPT.orient==='landscape';const PW=land?ph0:pw0,PH=land?pw0:ph0,M=40,UW=PW-2*M;
-  const pages=[];let cur=null,y=0;const newPage=()=>{cur={ops:[],imgs:[]};pages.push(cur);y=PH-M;};newPage();
+  const pages=[];let cur=null,y=0;const newPage=()=>{cur={ops:[],imgs:[],glyphs:new Set()};pages.push(cur);y=PH-M;};newPage();
   const C={ink:'0.09 0.125 0.17',muted:'0.37 0.42 0.49',accent:'0.14 0.34 0.77',line:'0.83 0.85 0.89',head:'0.93 0.94 0.96',zebra:'0.98 0.984 0.988'};
-  const text=(s,x,yy,size,bold,col=C.ink)=>cur.ops.push(`BT /${bold?'F2':'F1'} ${size} Tf ${col} rg ${x.toFixed(2)} ${yy.toFixed(2)} Td (${pdfStr(s)}) Tj ET`);
+  // Text in other scripts is a picture with invisible text behind it, so it can be searched and copied.
+  const gl=new Map(),glObjs=[];
+  const text=(s,x,yy,size,bold,col=C.ink,page=cur)=>{s=String(s);const at=`${x.toFixed(2)} ${yy.toFixed(2)} Td`;if(pdfHas(s)){page.ops.push(`BT /${bold?'F2':'F1'} ${size} Tf ${col} rg ${at} (${pdfStr(s)}) Tj ET`);return;}
+    const key=[size,bold,col,s].join('|');let g=gl.get(key);if(!g){const p=glyphs(s,size,bold,col);g={id:glObjs.length,pw:p.pw,ph:p.ph,dx:p.dx,dy:p.dy};gl.set(key,g);glObjs.push((async()=>({w:p.w,h:p.h,own:p.own,px:await deflate(p.px),alpha:await deflate(p.alpha)}))());}
+    page.glyphs.add(g.id);page.ops.push(`/Span << /ActualText ${pdfUni(s)} >> BDC q BT 3 Tr /F1 ${size} Tf ${at} (${'?'.repeat(Math.max(1,Math.round(g.pw/size/.556)))}) Tj ET ${g.pw.toFixed(2)} 0 0 ${g.ph.toFixed(2)} ${(x-g.dx).toFixed(2)} ${(yy-g.dy).toFixed(2)} cm /Tx${g.id} Do Q EMC`);};
+  const cut=(s,width,size)=>{const l=rptWrap(String(s).replace(/\n/g,' '),width,size);return l.length>1?l[0].slice(0,-1)+'…':l[0];};
   const rect=(x,yy,w,h,fill,stroke)=>cur.ops.push(`${fill?fill+' rg ':''}${stroke?stroke+' RG 0.5 w ':''}${x.toFixed(2)} ${yy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${fill&&stroke?'B':fill?'f':'S'}`);
   const ensure=h=>{if(y-h<M+18){newPage();return true;}return false;};
-  text(R.title,M,y-20,20,true);y-=30;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of rptWrap(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
+  for(const l of rptWrap(R.title,UW,20,true)){text(l,M,y-20,20,true);y-=24;}y-=6;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of rptWrap(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
   const imgObjs=[];
-  for(const s of R.sections){ensure(60);text(s.title,M,y-14,13,true,C.accent);cur.ops.push(`${C.accent} RG 1.2 w ${M} ${(y-19).toFixed(2)} m ${M+UW} ${(y-19).toFixed(2)} l S`);y-=28;
+  for(const s of R.sections){ensure(s.rows&&s.rows.length?110:60);text(s.title,M,y-14,13,true,C.accent);cur.ops.push(`${C.accent} RG 1.2 w ${M} ${(y-19).toFixed(2)} m ${M+UW} ${(y-19).toFixed(2)} l S`);y-=28;
     if(s.images){for(const im of s.images){if(!im.blob)continue;const j=await jpegOf(im.blob);let w=UW,h=w*j.h/j.w;const maxH=PH-2*M-60;if(h>maxH){h=maxH;w=h*j.w/j.h;}ensure(h+20);const id=imgObjs.length;imgObjs.push(j);cur.imgs.push(id);
-        cur.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(M+(UW-w)/2).toFixed(2)} ${(y-h).toFixed(2)} cm /Im${id} Do Q`);y-=h+4;text(im.caption,M,y-9,8.5,false,C.muted);y-=20;}continue;}
+        cur.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(M+(UW-w)/2).toFixed(2)} ${(y-h).toFixed(2)} cm /Im${id} Do Q`);y-=h+4;text(cut(im.caption,UW,8.5),M,y-9,8.5,false,C.muted);y-=20;}continue;}
     if(!s.rows.length){text('Nothing to list.',M,y-10,9.5,false,C.muted);y-=20;continue;}
-    const W=colWidths(s,UW);const fs=8.5,lh=10.5,pad=4;
-    const drawRow=(cells,head,zebra)=>{const lines=cells.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,head));const h=Math.max(...lines.map(l=>l.length))*lh+2*pad;
-      let x=M;cells.forEach((_,i)=>{rect(x,y-h,W[i],h,head?C.head:zebra?C.zebra:null,C.line);lines[i].forEach((l,k)=>text(l,x+pad,y-pad-fs-k*lh+1.5,fs,head||(s.kv&&i===0)));x+=W[i];});y-=h;};
-    const header=()=>{if(!s.kv)drawRow(s.cols,true,false);};header();
-    s.rows.forEach((r,ri)=>{const est=Math.max(...r.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,false).length))*lh+2*pad;if(ensure(est)){header();}drawRow(r,false,ri%2===1);});y-=14;}
+    const{w:W,fs}=colWidths(s,UW),lh=fs+2,pad=4,floor=M+18;
+    const part=(lines,from,to,head,zebra)=>{const h=(to-from)*lh+2*pad;let x=M;lines.forEach((l,i)=>{rect(x,y-h,W[i],h,head?C.head:zebra?C.zebra:null,C.line);l.slice(from,to).forEach((t,k)=>t&&text(t,x+pad,y-pad-fs-k*lh+1.5,fs,head||(s.kv&&i===0)));x+=W[i];});y-=h;};
+    const wrapRow=(cells,head)=>cells.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,head||(s.kv&&i===0)));const headLines=s.kv?null:wrapRow(s.cols,true),headH=headLines?Math.max(...headLines.map(l=>l.length))*lh+2*pad:0;
+    const header=()=>{if(headLines)part(headLines,0,Math.max(...headLines.map(l=>l.length)),true);},next=()=>{newPage();header();};header();
+    // A row stays together if it fits on a page; a taller one goes on across pages.
+    s.rows.forEach((r,ri)=>{const lines=wrapRow(r,false),n=Math.max(...lines.map(l=>l.length)),h=n*lh+2*pad;if(y-h<floor&&(PH-M-headH-h>=floor||y-4*lh<floor))next();
+      for(let k=0;k<n;){const to=Math.min(n,k+Math.max(1,Math.floor((y-floor-2*pad)/lh)));part(lines,k,to,false,ri%2===1);k=to;if(k<n)next();}});y-=14;}
+  pages.forEach((p,i)=>{text(cut(R.title,UW-80,8),M,M-14,8,false,C.muted,p);text(`Page ${i+1} of ${pages.length}`,PW-M-60,M-14,8,false,C.muted,p);});
   /* serialise */
   const objs=[];const add=s=>{objs.push(s);return objs.length;};const font1=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),font2=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const imgIds=imgObjs.map(j=>add({stream:j.bytes,dict:`<< /Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>`}));
+  const glIds=[];for(const p of glObjs){const g=await p,img=(o,w,h,cs,more)=>add({stream:o.bytes,dict:`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /${cs} /BitsPerComponent 8 ${o.dict}${more}/Length ${o.bytes.length} >>`});
+    const m=img(g.alpha,g.w,g.h,'DeviceGray','');glIds.push(img(g.px,g.own?g.w:1,g.own?g.h:1,'DeviceRGB',`/SMask ${m} 0 R `));}
   const pagesId=objs.length+1+pages.length*2;const kids=[];
-  pages.forEach((pg_,i)=>{const foot=`BT /F1 8 Tf ${C.muted} rg ${M} ${(M-14).toFixed(2)} Td (${pdfStr(R.title)}) Tj ET BT /F1 8 Tf ${C.muted} rg ${(PW-M-60).toFixed(2)} ${(M-14).toFixed(2)} Td (${pdfStr(`Page ${i+1} of ${pages.length}`)}) Tj ET`;
-    const content=enc(pg_.ops.join('\n')+'\n'+foot);const cid=add({stream:content,dict:`<< /Length ${content.length} >>`});
-    const xo=pg_.imgs.length?`/XObject << ${pg_.imgs.map(k=>`/Im${k} ${imgIds[k]} 0 R`).join(' ')} >>`:'';
+  pages.forEach(pg_=>{const content=enc(pg_.ops.join('\n'));const cid=add({stream:content,dict:`<< /Length ${content.length} >>`});
+    const xs=[...pg_.imgs.map(k=>`/Im${k} ${imgIds[k]} 0 R`),...[...pg_.glyphs].map(k=>`/Tx${k} ${glIds[k]} 0 R`)],xo=xs.length?`/XObject << ${xs.join(' ')} >>`:'';
     kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PW.toFixed(2)} ${PH.toFixed(2)}] /Resources << /Font << /F1 ${font1} 0 R /F2 ${font2} 0 R >> ${xo} >> /Contents ${cid} 0 R >>`));});
   add(`<< /Type /Pages /Kids [${kids.map(k=>k+' 0 R').join(' ')}] /Count ${kids.length} >>`);
-  const info=add(`<< /Title (${pdfStr(R.title)}) /Producer (VisionChart) /Creator (VisionChart report builder) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g,'').slice(0,14)}Z) >>`);const cat=add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+  const info=add(`<< /Title ${/^[ -~]*$/.test(R.title)?`(${pdfStr(R.title)})`:pdfUni(String(R.title))} /Producer (VisionChart) /Creator (VisionChart report builder) /CreationDate (D:${new Date().toISOString().replace(/[-:T]/g,'').slice(0,14)}Z) >>`);const cat=add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
   const chunks=[enc('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')];let off=chunks[0].length;const xref=[];
   objs.forEach((o,i)=>{xref.push(off);let b;if(typeof o==='string')b=[enc(`${i+1} 0 obj\n${o}\nendobj\n`)];else b=[enc(`${i+1} 0 obj\n${o.dict}\nstream\n`),o.stream,enc('\nendstream\nendobj\n')];b.forEach(x=>{chunks.push(x);off+=x.length;});});
   const xs=`xref\n0 ${objs.length+1}\n0000000000 65535 f \n`+xref.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${objs.length+1} /Root ${cat} 0 R /Info ${info} 0 R >>\nstartxref\n${off}\n%%EOF\n`;chunks.push(enc(xs));
@@ -7823,7 +7975,7 @@ async function rptDOCX(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const la
         const cx=Math.round(Math.min(usable/20,im.w*.75)*12700),cy=Math.round(cx*im.h/im.w);
         body+=`<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${k}" name="Picture ${k}" descr="${xe(im.caption)}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${k}" name="image${k}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg${k}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`+para(im.caption,'Caption');}continue;}
     if(!s.rows.length){body+=para('Nothing to list.',null,{c:'5F6B7C'});continue;}
-    const widths=colWidths(s,usable/20).map(w=>Math.round(w*20));const cell=(v,w,head,bold)=>`<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${head?'<w:shd w:val="clear" w:color="auto" w:fill="EDF0F4"/>':''}</w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>${run(v,{b:head||bold,sz:17})}</w:p></w:tc>`;
+    const fit=colWidths(s,usable/20),widths=fit.w.map(w=>Math.round(w*20)),sz=Math.round(fit.fs*2);const cell=(v,w,head,bold)=>`<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${head?'<w:shd w:val="clear" w:color="auto" w:fill="EDF0F4"/>':''}</w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>${run(v,{b:head||bold,sz})}</w:p></w:tc>`;
     body+=`<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${usable}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>${['top','left','bottom','right','insideH','insideV'].map(b=>`<w:${b} w:val="single" w:sz="4" w:space="0" w:color="D3DAE3"/>`).join('')}</w:tblBorders><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map(w=>`<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`+
       (s.kv?'':`<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>${s.cols.map((c,i)=>cell(c,widths[i],true)).join('')}</w:tr>`)+s.rows.map(r=>`<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((v,i)=>cell(v,widths[i],false,s.kv&&i===0)).join('')}</w:tr>`).join('')+`</w:tbl>`+para('');}
   body+=`<w:sectPr><w:pgSz w:w="${W}" w:h="${H}"${land?' w:orient="landscape"':''}/><w:pgMar w:top="${M}" w:right="${M}" w:bottom="${M}" w:left="${M}" w:header="540" w:footer="540" w:gutter="0"/></w:sectPr>`;
@@ -7847,7 +7999,8 @@ async function rptDOCX(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const la
 // numbers except values with a leading zero or 15 or more digits (kept as text so nothing is lost).
 async function rptXLSX(R){const secs=R.sections.filter(s=>s.rows);const used=new Set();const sheetName=t=>{let n=t.replace(/[\[\]:*?\/\\]/g,' ').slice(0,31).trim()||'Sheet';let k=n,i=2;while(used.has(k.toLowerCase()))k=n.slice(0,28)+' '+i++;used.add(k.toLowerCase());return k;};
   const colL=i=>{let s='';i++;while(i){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26);}return s;};
-  const cellXML=(v,r,c,head)=>{const ref=colL(c)+(r+1);const num=!head&&/^-?\d+(\.\d+)?$/.test(v)&&v.length<15&&!/^0\d/.test(v);return num?`<c r="${ref}"><v>${v}</v></c>`:`<c r="${ref}" t="inlineStr"${head?' s="1"':''}><is><t xml:space="preserve">${xe(v)}</t></is></c>`;};
+  const cellXML=(v,r,c,head)=>{const ref=colL(c)+(r+1);const num=!head&&/^-?\d+(\.\d+)?$/.test(v)&&v.length<15&&String(+v)===String(v);   // "1.10" and "007" stay text
+    if(v.length>32767)v=v.slice(0,32700).replace(/[\ud800-\udbff]$/,'')+'… (cut: Excel allows 32,767 characters per cell)';return num?`<c r="${ref}"><v>${v}</v></c>`:`<c r="${ref}" t="inlineStr"${head?' s="1"':''}><is><t xml:space="preserve">${xe(v)}</t></is></c>`;};
   const sheets=secs.map(s=>{const rows=[...(s.kv?[]:[s.cols]),...s.rows];const widths=s.cols.map((c,i)=>Math.min(60,Math.max(8,...rows.slice(0,400).map(r=>String(r[i]??'').length+2))));
     const xml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0">${s.kv?'':'<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'}</sheetView></sheetViews><cols>${widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((r,ri)=>`<row r="${ri+1}">${r.map((v,ci)=>cellXML(String(v??''),ri,ci,!s.kv&&ri===0)).join('')}</row>`).join('')}</sheetData>${!s.kv&&rows.length>1?`<autoFilter ref="A1:${colL(s.cols.length-1)}${rows.length}"/>`:''}<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="${RPT.paper==='a4'?9:1}" orientation="${RPT.orient}" fitToWidth="1" fitToHeight="0"/></worksheet>`;return{name:sheetName(s.title),xml,filter:!s.kv&&rows.length>1?`$A$1:$${colL(s.cols.length-1)}$${rows.length}`:''};});
   if(!sheets.length)sheets.push({name:'Report',xml:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>No tables selected</t></is></c></row></sheetData></worksheet>`});
@@ -8008,7 +8161,7 @@ function cleanItems(nodes,edges,map,layerIds){let fixed=0;const fixId=id=>{if(ty
   const nid=id=>map.get(id)||id;
   for(const e of edges){e.id=fixId(e.id);for(const end of['s','t']){const x=e[end];if(!plainObj(x)){e[end]={x:0,y:0};fixed++;continue;}
       if(x.id!=null){x.id=nid(x.id);if(!SAFE_ID.test(idStr(x.id))){e[end]={x:XY(x.x),y:XY(x.y)};fixed++;continue;}x.port=typeof x.port==='string'&&SAFE_PORT.test(x.port)?x.port:'auto';}else{e[end]={x:XY(x.x),y:XY(x.y)};}}
-    e.pts=(Array.isArray(e.pts)?e.pts:[]).filter(plainObj).slice(0,2000).map(p=>({x:XY(p.x),y:XY(p.y)}));if(typeof e.route!=='string'||!/^\w{1,20}$/.test(e.route)||TRAP(e.route))e.route='ortho';
+    e.pts=(Array.isArray(e.pts)?e.pts:[]).filter(plainObj).slice(0,2000).map(p=>({x:XY(p.x),y:XY(p.y)}));if(typeof e.route!=='string'||!/^\w{1,20}$/.test(e.route)||TRAP(e.route))e.route='ortho';if(e.auto!=null&&!Number.isInteger(e.auto))delete e.auto;
     const before=JSON.stringify(e.style||{});e.style=cleanStyle(e.style);if(JSON.stringify(e.style)!==before)fixed++;if(e.labelPos!=null)e.labelPos=clamp(num(e.labelPos,.5),0,1);
     if(e.label!=null)e.label=cleanText(e.label);{const c=cleanData(e.data);e.data=c.o;fixed+=c.fixed;}if(e.layer!=null&&!SAFE_ID.test(idStr(e.layer))){e.layer=layerIds[0];fixed++;}
     if(e.tags!=null){e.tags=(Array.isArray(e.tags)?e.tags:[]).map(idStr).filter(x=>SAFE_ID.test(x));if(!e.tags.length)delete e.tags;}}
@@ -8709,6 +8862,7 @@ function hlyBuild(spec,mode){if(!spec.counts)hlyResolve(spec);const main=newPage
     for(const d of spec.devices)if(d.guests&&d.guests.length){const gp=hlyGuestPage(spec,d,made.get(d._id),main);pages.push(gp);doc.pages.push(gp);}
     for(const f of spec.flows){const fp=hlyFlowPage(spec,f,main);pages.push(fp);doc.pages.push(fp);}
     const racked=spec.devices.filter(d=>d.rack&&d.rack.name);if(racked.length||spec.racks.length){const rp=hlyRackPage(spec,racked,main);pages.push(rp);doc.pages.push(rp);}
+    for(const q of pages)routeAround(q);
   }finally{doc=saved;}
   const clean=sanitizeDoc({app:'patchbay',version:1,title:'import',pages:JSON.parse(JSON.stringify(pages)),active:0});const built=clean.doc.pages;const mainId=main.id;
   const meta=Object.assign({},mode==='replace'?{}:hlMeta(),{title:spec.meta.title,subtitle:spec.meta.subtitle,author:spec.meta.author,date:spec.meta.date,domain:spec.meta.domain,down:spec.meta.down,up:spec.meta.up,inet:spec.meta.inet});
@@ -9745,6 +9899,7 @@ function withRedaction(level,f){return!level||level==='none'?f():withDoc(redacte
         doc=r;docInIdb=true;sel.clear();hist.undo.length=0;hist.redo.length=0;hist.cur=hsnap(null);restoring=false;refreshAll();requestAnimationFrame(()=>fit());$('#stSave').textContent='Restored from this browser';})
       .catch(()=>{restoring=false;$('#stSave').textContent='Couldn’t restore the saved diagram';toast('The diagram saved in this browser could not be read back. If you exported it, open the file.',9000);});}
 })();
+document.getElementById('tooOld').remove();   // see body.html
 </script>
 
 </body>

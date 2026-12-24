@@ -85,12 +85,16 @@ nginx:
 ```nginx
 location / {
     proxy_pass http://visionchart:8080;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;   # not $host, which drops the port
     client_max_body_size 30m;
 }
 ```
 
 and set `VC_SECURE_COOKIE=1` and `VC_ALLOWED_HOSTS=charts.example.lan`.
+
+The server compares the address of the page with the `Host` header to refuse requests from other sites. If a proxy
+changes that header, browsers that do not send `Sec-Fetch-Site` (Safari before 16.4, Firefox before 90) can open
+diagrams but not sign in or save.
 
 The brake on password guessing counts per client address. Behind a proxy every client has the proxy's
 address, so eight wrong passwords within ten minutes pause sign-in for everyone. People who are signed in are

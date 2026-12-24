@@ -163,6 +163,14 @@ gets the preview dialog, page building and undo for free (`hl_json.js` is an exa
 box in its parent. Within a level, connected items go into layers, unconnected ones into a grid. Arrange >
 Auto layout uses the same code.
 
+`routeAround()` in `ja_route.js` then looks for elbow connectors that would run through a shape and gives them
+bends around it: A* on the lines beside the shapes, with a price for bends, for other shapes' labels and for sharing
+a lane. The bends are ordinary waypoints with a mark (`edge.auto`), a fingerprint of where both ends were. If an end
+moves, the fingerprint no longer fits: the bends are ignored while dragging and found again when the change is
+recorded. Bends drawn or changed by hand have no mark and are never touched, and opening a diagram never changes its
+connectors. The search stops after 2.5 seconds; on pages with more than about 1000 shapes the longest cables can then
+still cross shapes.
+
 ## Reports
 
 `hlExtract()` turns the document into one model of devices, guests, links, networks and flows. Redaction

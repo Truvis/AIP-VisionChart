@@ -1,19 +1,21 @@
-// Shared by the browser tests: start Chromium, open the built app, fail on any page error.
+// Shared by the browser tests: start a browser, open the built app, fail on any page error.
 //
-// Playwright uses its own Chromium (npx playwright install chromium). Set VISIONCHART_CHROMIUM to the
-// path of another Chromium or Chrome to use that one instead.
-const { chromium } = require('playwright');
+// VISIONCHART_BROWSER is chromium (the default), firefox or webkit; Playwright brings its own builds of them
+// (npx playwright install firefox). Set VISIONCHART_CHROMIUM to the path of another Chromium or Chrome to use
+// that one instead.
+const playwright = require('playwright'), engine = process.env.VISIONCHART_BROWSER || 'chromium';
 const path = require('path'), fs = require('fs');
 const root = path.join(__dirname, '..', '..');
 const file = process.env.VISIONCHART_FILE || path.join(root, 'dist', 'visionchart.html');
-const launch = (o = {}) => chromium.launch(Object.assign(process.env.VISIONCHART_CHROMIUM ? { executablePath: process.env.VISIONCHART_CHROMIUM } : {}, o));
+const launch = (o = {}) => playwright[engine].launch(Object.assign(engine === 'chromium' && process.env.VISIONCHART_CHROMIUM ? { executablePath: process.env.VISIONCHART_CHROMIUM } : {}, o));
 
 // Open the app in a fresh, offline context. close() throws if the page reported an error.
 async function openApp(browser, opts = {}) {
   const ctx = opts.ctx || await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, offline: !opts.url, ...opts.context });
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error' && !(opts.ignore && opts.ignore.test(m.text()))) errors.push(m.text()); });
+  // Firefox reports XML that DOMParser refuses as an error of the page, even though the app handles it.
+  page.on('console', m => { if (m.type() === 'error' && !/^\[JavaScript Error: "XML Parsing Error|^XML Parsing Error/.test(m.text()) && !(opts.ignore && opts.ignore.test(m.text()))) errors.push(m.text()); });
   await page.goto(opts.url || 'file://' + file);
   await page.waitForFunction(() => document.querySelectorAll('#gNodes [data-nid]').length > 0);
   await page.evaluate(() => {
@@ -27,4 +29,4 @@ async function openApp(browser, opts = {}) {
   const close = async () => { if (!opts.ctx) await ctx.close(); else await page.close(); if (errors.length) throw new Error('page errors: ' + errors.join(' | ')); };
   return { ctx, page, errors, close };
 }
-module.exports = { root, file, launch, openApp, example: n => fs.readFileSync(path.join(root, 'examples', n), 'utf8') };
+module.exports = { root, file, engine, launch, openApp, example: n => fs.readFileSync(path.join(root, 'examples', n), 'utf8') };
