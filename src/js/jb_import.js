@@ -58,6 +58,10 @@ function finishImport(p,made,zones,parentOf,dir,msg){
   if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
   sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
 
+// More than this cannot be read as a picture, and drawing it would freeze the page.
+const MAX_LINKS=20000,MAX_SHAPES=20000;
+function checkSize(shapes,links){if(shapes>MAX_SHAPES||links>MAX_LINKS)throw new Error(`it has ${shapes.toLocaleString('en')} shapes and ${links.toLocaleString('en')} links; the most are ${MAX_SHAPES.toLocaleString('en')} each`);}
+
 /* ---------- plain text topology ---------- */
 // One statement per line:
 //   a -> b : label        arrow; also <- , <-> and -- (no arrow); chains work: a -> b -> c
@@ -67,7 +71,8 @@ function finishImport(p,made,zones,parentOf,dir,msg){
 function parseTopology(txt){const nodes=new Map(),links=[],zones=[],skipped=[];
   const decl=s=>{let t=s.trim(),type='',ip='';let m=t.match(/\s+(\S+)$/);if(m&&isAddr(m[1])){ip=m[1];t=t.slice(0,m.index).trim();}m=t.match(/\s*\[([^\]]+)\]$/);if(m){type=m[1].trim();t=t.slice(0,m.index).trim();}
     if(!t)return null;const k=t.toLowerCase();let n=nodes.get(k);if(!n){n={name:t,type:'',ip:''};nodes.set(k,n);}if(type)n.type=type;if(ip)n.ip=ip;return k;};
-  for(const raw of txt.split(/\r?\n/)){const line=raw.replace(/(^|\s)#.*$/,'').trim();if(!line)continue;
+  // Runs of spaces are collapsed first: several patterns below would otherwise try every split of them.
+  for(const raw of txt.split(/\r?\n/)){const line=raw.replace(/\s+/g,' ').replace(/(^|\s)#.*$/,'').trim();if(!line)continue;
     const z=line.match(/^zone\s+(.+?)\s*:\s*(.*)$/i);if(z&&!/->|<-|\s--\s/.test(line)){let name=z[1],cidr='';const c=name.match(/\s*\(?(\d+\.\d+\.\d+\.\d+\/\d+)\)?$/);if(c&&ipv4(c[1])){cidr=c[1];name=name.slice(0,c.index).trim()||cidr;}
       zones.push({name,cidr,members:z[2].split(/[,;]/).map(decl).filter(Boolean)});continue;}
     // Split on link operators. "--" between two words counts even without spaces; a single "-" is part
@@ -83,7 +88,7 @@ function parseTopology(txt){const nodes=new Map(),links=[],zones=[],skipped=[];
   return{nodes,links,zones,skipped};}
 buildFromText=function(txt,newPg){if(MM_HEAD.test(txt))return buildFromMermaid(txt,newPg);
   const T=parseTopology(txt);if(!T.nodes.size){toast('Nothing to build. Use lines like  a -> b : label');return null;}
-  const p=startImport('Imported topology',newPg),ids=new Map(),made=[],parentOf=new Map();
+  checkSize(T.nodes.size,T.links.length);const p=startImport('Imported topology',newPg),ids=new Map(),made=[],parentOf=new Map();
   for(const[k,n]of T.nodes){const o=makeNode(guessItem(n.name,n.type),0,0);o.label=n.name;o.layer=p.activeLayer;if(n.ip)o.data={ip:n.ip,show:true};made.push(o);ids.set(k,o.id);}
   const zones=T.zones.map((z,i)=>{const o=addZone(p,z.name,i,z.cidr);z.members.forEach(k=>parentOf.set(ids.get(k),o.id));return o;});
   for(const l of T.links){const e=makeEdge({id:ids.get(l.a),port:'auto'},{id:ids.get(l.b),port:'auto'},{label:l.label});e.layer=p.activeLayer;e.style.start=l.start;e.style.end=l.end;p.edges.push(e);}
@@ -91,7 +96,7 @@ buildFromText=function(txt,newPg){if(MM_HEAD.test(txt))return buildFromMermaid(t
 
 /* ---------- Mermaid flowcharts ---------- */
 // First line of a flowchart, alone on its line: "graph-db -> api" in a text topology is not one.
-const MM_HEAD=/^\s*(flowchart|graph)(-elk)?(\s+(TB|TD|BT|RL|LR))?\s*(;|%%|$)/im;
+const MM_HEAD=/^[ \t]*(flowchart|graph)(-elk)?([ \t]+(TB|TD|BT|RL|LR))?[ \t\r]*(;|%%|$)/im;   // no \s after ^: it would run across blank lines, from each of them
 // The charts of a Markdown file: the content of every ```mermaid block.
 const mmBlocks=t=>[...t.matchAll(/^[ \t]*(```+|~~~+)\s*mermaid[^\n]*\n([\s\S]*?)^[ \t]*\1/gim)].map(m=>m[2]);
 // Node brackets, longest first: [open, closers, shape type]. '' = a plain box (or an icon when the
@@ -105,7 +110,8 @@ function mmText(s){s=String(s??'').trim();if(/^".*"$/s.test(s))s=s.slice(1,-1);i
   return s.replace(/<br\s*\/?>/gi,'\n').replace(/<\/?[a-z][^>]*>/gi,'').replace(/\bfa[bklrs]?:fa-[\w-]+\s*/g,'').replace(/#(\w+);/g,(m,c)=>/^\d+$/.test(c)?String.fromCodePoint(Math.min(+c,0x10FFFF)):({quot:'"',amp:'&',lt:'<',gt:'>',apos:"'",nbsp:' ',semi:';',colon:':'}[c]??m)).replace(/\\n/g,'\n').trim();}
 // Split the source into statements: newlines and semicolons end one, except inside quotes or
 // brackets (Mermaid allows a label to span lines). Front matter, directives and comments go first.
-function mmStatements(txt){txt=txt.replace(/^\uFEFF/,'').replace(/^\s*---\s*\n[\s\S]*?\n---\s*(\n|$)/,'').replace(/%%\{[\s\S]*?\}%%/g,'').replace(/^\s*```\s*mermaid\s*$|^\s*```\s*$/gm,'');
+function mmStatements(txt){txt=txt.replace(/^\uFEFF/,'').replace(/[^\S\n]+/g,' ').trimStart();if(/^--- ?\n/.test(txt)){const e=txt.search(/\n--- ?(\n|$)/);if(e>=0)txt=txt.slice(e+4);}
+  txt=txt.replace(/%%\{[\s\S]*?\}%%/g,'').replace(/^[ \t]*```[ \t]*(mermaid)?[ \t\r]*$/gm,'');
   const out=[];let cur='',q=false,depth=0;
   for(const line of txt.split(/\r?\n/)){if(!q&&/^\s*%%/.test(line))continue;const L=q?line:line.replace(/\s%%(?!\{).*$/,'');
     for(const c of L){if(c==='"')q=!q;if(!q){if('[({'.includes(c))depth++;else if('])}'.includes(c))depth=Math.max(0,depth-1);if(c===';'&&!depth&&!/#\w+$/.test(cur)){out.push(cur);cur='';continue;}}cur+=c;}
@@ -139,7 +145,7 @@ function parseMermaid(txt){
           i+=m[0].length+off+c.index+c[0].length;return{start:head(m[1]),end:head(c[2]),kind,label:mmText(rest.slice(0,off+c.index))};}
         return null;};
     let a=group();if(!a)return false;const links=[];
-    for(;;){ws();if(i>=s.length)break;const l=link();if(!l)return false;const b=group();if(!b)return false;for(const x of a)for(const y of b)links.push(Object.assign({a:x,b:y},l));a=b;}
+    for(;;){ws();if(i>=s.length)break;const l=link();if(!l)return false;const b=group();if(!b)return false;if(R.links.length+links.length+a.length*b.length>MAX_LINKS)throw new Error(`it has more than ${MAX_LINKS.toLocaleString('en')} links`);for(const x of a)for(const y of b)links.push(Object.assign({a:x,b:y},l));a=b;}
     R.links.push(...links);return true;};
   // A shape may be called title-svc or click; a keyword is not followed by a link.
   const mmLink=/^\s*(@\{|&|[<ox]?(--|==|-\.|~~~))/;let seenHead=false;
@@ -164,7 +170,7 @@ buildFromMermaid=function(txt,newPg){
   // Plain boxes become icons when this is an infrastructure diagram: at least half of them name a
   // device. In an ordinary flowchart ("Check user", "Send mail") they stay boxes.
   const plain=[...M.nodes.values()].filter(n=>!n.shape),lab=n=>n.label??n.id;const infra=plain.filter(n=>guessIcon(lab(n).split('\n')[0])).length*2>=plain.length;
-  const p=startImport('Imported Mermaid',newPg),ids=new Map(),made=[],parentOf=new Map();
+  checkSize(M.nodes.size,M.links.length);const p=startImport('Imported Mermaid',newPg),ids=new Map(),made=[],parentOf=new Map();
   for(const n of M.nodes.values()){let lines=lab(n).split('\n');const ip=!n.shape&&lines.length>1&&isAddr(lines[lines.length-1])?lines.pop().trim():'';const g=!n.shape&&infra?guessIcon(lines[0]):'';
     const o=makeNode(LIB.find(i=>i.id===(g||'s_rect_basic')),0,0);if(n.shape)o.type=n.shape;o.label=lines.join('\n');o.layer=p.activeLayer;if(ip)o.data={ip,show:true};
     // Room for the label: boxes grow with their text.
@@ -217,7 +223,7 @@ function csvZones(zn,cidr){const segs=(zn?zn.split(ZONE_SEP):[]).map(t=>{t=t.tri
 // True when text is probably a CSV inventory: its first line has a delimiter and at least two known
 // column names. Used for files without a .csv extension and for dropped text.
 function looksCSV(s){const first=s.split(/\r?\n/).find(l=>l.trim())||'';const d=csvDelim(first);if(!first.includes(d))return false;const H=parseCSV(first,d)[0]||[];const C=csvColumns(H);return Object.values(C).filter(i=>i>=0).length>=2;}
-importCSV=function(text,name){const rows=parseCSV(text);if(rows.length<2)throw new Error('the CSV needs a header row and at least one data row');const C=csvColumns(rows[0],rows.slice(1));if(C.label<0&&C.host<0)throw new Error('no Name or Hostname column. Columns found: '+rows[0].map(h=>h.trim()).filter(Boolean).slice(0,8).join(', '));
+importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0);if(rows.length<2)throw new Error('the CSV needs a header row and at least one data row');const C=csvColumns(rows[0],rows.slice(1));if(C.label<0&&C.host<0)throw new Error('no Name or Hostname column. Columns found: '+rows[0].map(h=>h.trim()).filter(Boolean).slice(0,8).join(', '));
   const v=(r,k)=>C[k]>=0?(r[C[k]]||'').trim().replace(/^'(?=[=+\-@])/,''):'';
   // One page per value of a Page column (a multi-page VisionChart export), otherwise one page.
   const byPage=new Map();for(const r of rows.slice(1)){if(!(v(r,'label')||v(r,'host')))continue;const k=v(r,'page');if(!byPage.has(k))byPage.set(k,[]);byPage.get(k).push(r);}
@@ -282,7 +288,7 @@ importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'')
     if(s.startsWith('PK\u0003\u0004')||/\.(vsdx|vsd|xlsx|docx)$/.test(nm))return say(/\.vsd/.test(nm)?'Visio files can’t be read directly. Open it in draw.io (diagrams.net), save it as .drawio and import that':/\.xlsx$/.test(nm)?'save the sheet as CSV first':'that type of file is not supported');
     if(s.slice(0,4000).includes('\u0000'))return say('it is not a text file');
     if(nm.endsWith('.json')||s.startsWith('{')||s.startsWith('[')){let o;try{o=JSON.parse(s);}catch(e){if(nm.endsWith('.json')||s.startsWith('{'))return say('the JSON is damaged or incomplete');}
-      if(o){if(o.app==='patchbay'){openDoc(o);toast('Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}
+      if(o){if(o.app==='patchbay'){if(openDoc(o)!==false)toast('Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}
         const j=JSON_IMPORTERS.find(x=>x.test(o));if(j)return j.run(o,name);return say('it is JSON, but not a diagram VisionChart knows');}}
     if(nm.endsWith('.drawio')||nm.endsWith('.xml')||s.startsWith('<')){await importDrawio(s,name.replace(/\.(drawio|xml|svg)$/i,''));return;}
     const blocks=mmBlocks(s);if(blocks.length){const before=hist.undo.length,skip=[];let n=0;for(const b of blocks)buildFromMermaid(b,true)?n++:skip.push(b.trim().split(/\s/)[0]);if(!n)return;hist.undo.length=Math.min(hist.undo.length,before+1);updateUndo();   // one undo removes them all

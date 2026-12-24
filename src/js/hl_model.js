@@ -53,7 +53,7 @@ const HL_LISTS={hw:{t:'Hardware',one:'part',cols:[['label','Part','CPU'],['value
 const HL_POOL_GROUP=['kind','count','label','sub'],HL_POOL_DISK=['name','role','used','size','pct','free'];
 const hlPct=v=>{const p=parseFloat(String(v).replace(',','.'));return Number.isFinite(p)?String(Math.max(0,Math.min(100,Math.round(p*10)/10))):'';};
 // Cleaned text: control characters removed, length capped.
-const hlStr=(v,n=300)=>v==null?'':String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').slice(0,n);
+const hlStr=(v,n=300)=>v==null||typeof v==='object'?'':String(v).slice(0,n*4).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'').slice(0,n);
 function hlCleanList(a,k){const L=HL_LISTS[k];if(!L)return[];return(Array.isArray(a)?a:[]).filter(x=>x&&typeof x==='object'&&!Array.isArray(x)).slice(0,200).map(x=>{const o={};
     for(const[c]of L.cols){if(x[c]!=null&&x[c]!=='')o[c]=hlStr(x[c],c==='note'||c==='sub'||c==='used'?300:160);}
     if(k==='pools'&&o.pct!=null){const p=parseFloat(o.pct);if(Number.isFinite(p))o.pct=String(Math.max(0,Math.min(100,Math.round(p*10)/10)));else delete o.pct;}

@@ -29,7 +29,8 @@ const uid=()=>Math.random().toString(36).slice(2,10);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 // HTML-escape for user-controlled strings interpolated into markup (labels, data fields, file
 // names). The XSS test suite puts script payloads into every editable field and checks none runs.
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Control characters (Word and PowerPoint put U+000B into pasted text) are dropped: XML does not allow them.
+const esc=s=>String(s??'').replace(/[&<>"'\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||''));
 // Deep copy for plain JSON data (diagram objects never hold functions, dates or cycles).
 const clone=o=>JSON.parse(JSON.stringify(o));
 // Round to one decimal: keeps SVG output short and stable between runs.
@@ -459,7 +460,7 @@ function nodeMarkup(n,p=pg(),forExport=false){
   const cb=colorByOf(n,p);if(cb)inner=`<rect x="-7" y="-7" width="${w+14}" height="${h+14}" rx="10" style="fill:${cb};fill-opacity:.22;stroke:${cb};stroke-width:2.5"/>`+inner;
   // Drill-down link badge: shows which page the node opens.
   if(n.data?.link){const tp=p===pg()||true?doc.pages.find(q=>q.id===n.data.link):null;if(tp)inner+=`<g transform="translate(2 ${h-2})"><circle r="8" style="fill:var(--d-label-bg);stroke:var(--sel);stroke-width:1.4"/><path d="M-3.5-3h4l3 3-3 3h-4z" style="fill:none;stroke:var(--sel);stroke-width:1.4;stroke-linejoin:round"/></g>`;}
-  if(!forExport){const tt=[n.label,n.data?.host,n.data?.ip,n.data?.vlan?'VLAN '+n.data.vlan:'',n.data?.owner?'Owner: '+n.data.owner:'',n.data?.link?'→ '+(doc.pages.find(q=>q.id===n.data.link)?.name||''):'',(n.data?.notes||'').slice(0,240)].filter(Boolean).join('\n');if(tt)inner+=`<title>${esc(tt)}</title>`;}
+  if(!forExport){const tt=[n.label,n.data?.host,n.data?.ip,n.data?.vlan?'VLAN '+n.data.vlan:'',n.data?.owner?'Owner: '+n.data.owner:'',n.data?.link?'→ '+(doc.pages.find(q=>q.id===n.data.link)?.name||''):'',String(n.data?.notes||'').slice(0,240)].filter(Boolean).join('\n');if(tt)inner+=`<title>${esc(tt)}</title>`;}
   if(lock)inner=inner.replace(/pointer-events="(all|stroke)"/g,'');
   if(n.data?.url&&!forExport)inner+=`<g transform="translate(${w-2} ${h-2})"><circle r="7" style="fill:var(--d-label-bg);stroke:var(--d-muted)"/><path d="M-3 1l3-3M-1-3h3v3" style="fill:none;stroke:var(--d-muted);stroke-width:1.4;stroke-linecap:round"/></g>`;
   const cls=forExport?'':` class="nd${lock?' locked':''}" data-nid="${n.id}"${lock||n.kind==='container'?' pointer-events="none"':''}`;
@@ -511,11 +512,17 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
 // Render a page as three markup layers the canvas stacks: containers, edges, other nodes (hidden
 // layers skipped). With line hops on, each edge hops over the edges rendered before it.
 function sceneParts(p,forExport,z=1){const s=sceneItems(p,forExport,z),j=a=>a.map(x=>x[1]).join('');return{cont:j(s.cont),edges:j(s.edges),nodes:j(s.nodes)};}
+// Markup of one item. If drawing it fails, a crossed box stands in for a shape and nothing for a connector: one
+// odd value must never leave the whole canvas empty, least of all after a reload.
+const _undrawn=new Set();
+function itemMarkup(o,p,forExport,z,hops){const node=!!o.kind;try{return node?nodeMarkup(o,p,forExport):edgeMarkup(o,p,forExport,z,hops);}
+  catch(err){if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
+    return`<g${forExport?'':` class="nd" data-nid="${esc(o.id)}"`} transform="translate(${+o.x||0} ${+o.y||0})"><path d="M0 0H${w}V${h}H0ZM0 0L${w} ${h}M${w} 0L0 ${h}" style="fill:var(--d-label-bg);stroke:var(--danger);stroke-dasharray:4 3"/></g>`;}}
 // The same three layers as lists of [id, markup], which lets the editor replace only what changed.
 function sceneItems(p,forExport,z=1){_cbCache.k='';
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
-  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=edgeMarkup(e,p,forExport,z,prev);if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return[e.id,m];});
-  return{cont:cont.map(n=>[n.id,nodeMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,nodeMarkup(n,p,forExport)])};
+  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=itemMarkup(e,p,forExport,z,prev);if(m&&prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return[e.id,m];});
+  return{cont:cont.map(n=>[n.id,itemMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,itemMarkup(n,p,forExport)])};
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
 // export bounds.

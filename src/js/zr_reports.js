@@ -118,7 +118,7 @@ async function makeZip(files){const parts=[],central=[];let off=0;const dt=new D
   const cdSize=central.reduce((a,b)=>a+b.length,0);const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdSize,true);e.setUint32(16,off,true);
   return new Blob([...parts,...central,new Uint8Array(e.buffer)]);}
 // XML escape that also drops characters XML 1.0 does not allow.
-const xe=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+const xe=s=>cleanText(s??'',1e9).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // Paper sizes in PDF points (1/72 inch): US Letter and A4.
 const PAPER={letter:[612,792],a4:[595.28,841.89]};
 
@@ -133,10 +133,10 @@ h2{font:600 17px/1.3 "IBM Plex Sans Condensed",system-ui,sans-serif;margin:26px 
 function u8b64(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s);}
 
 /* ---------- CSV / Markdown / JSON ---------- */
-const csvCell=v=>/[",\n\r]/.test(v)?'"'+String(v).replace(/"/g,'""')+'"':String(v);
+const csvCell=v=>csvq(v);   // jb_import.js: also defuses spreadsheet formulas
 // One CSV per table section (zipped together when there are several).
 function rptCSVfiles(R){return R.sections.filter(s=>s.rows).map(s=>[s.title.replace(/[^\w&]+/g,'-').replace(/^-|-$/g,'').toLowerCase()+'.csv','\ufeff'+[s.cols.map(csvCell).join(','),...s.rows.map(r=>r.map(csvCell).join(','))].join('\r\n')]);}
-function rptMD(R){const md=v=>String(v).replace(/\|/g,'\\|').replace(/\n/g,'<br>');return`# ${R.title}\n\n${[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join(' · ')}\n\n`+R.sections.map(s=>`## ${s.title}\n\n`+(s.images?s.images.map(im=>`*Picture: ${im.caption} (see the PDF, Word or HTML export)*`).join('\n\n'):s.rows.length?`| ${s.cols.map(md).join(' | ')} |\n|${s.cols.map(()=>' --- ').join('|')}|\n`+s.rows.map(r=>`| ${r.map(md).join(' | ')} |`).join('\n'):'_Nothing to list._')).join('\n\n')+'\n';}
+function rptMD(R){const md=v=>mdText(v).replace(/\n/g,'<br>');return`# ${mdText(R.title,1)}\n\n${mdText([R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join(' · '),1)}\n\n`+R.sections.map(s=>`## ${s.title}\n\n`+(s.images?s.images.map(im=>`*Picture: ${mdText(im.caption,1)} (see the PDF, Word or HTML export)*`).join('\n\n'):s.rows.length?`| ${s.cols.map(md).join(' | ')} |\n|${s.cols.map(()=>' --- ').join('|')}|\n`+s.rows.map(r=>`| ${r.map(md).join(' | ')} |`).join('\n'):'_Nothing to list._')).join('\n\n')+'\n';}
 function rptJSON(R){return JSON.stringify({title:R.title,document:R.doc,scope:R.scope,generated:new Date().toISOString(),preparedBy:R.by||undefined,sections:R.sections.filter(s=>s.rows).map(s=>({title:s.title,columns:s.cols,rows:s.rows.map(r=>Object.fromEntries(s.cols.map((c,i)=>[c,r[i]])))}))},null,1);}
 
 /* ---------- RTF ---------- */
@@ -176,7 +176,7 @@ const PDF_SUB={'→':'->','←':'<-','↔':'<->','↑':'^','●':'x','✓':'v','
 function pdfStr(s){let o='';for(let ch of String(s)){if(PDF_SUB[ch]){o+=PDF_SUB[ch];continue;}let c=ch.codePointAt(0);if(WIN[ch])c=WIN[ch];else if(c>255){o+='?';continue;}
     if(ch==='('||ch===')'||ch==='\\')o+='\\'+ch;else if(c<32)o+=' ';else if(c>126)o+='\\'+c.toString(8).padStart(3,'0');else o+=ch;}return o;}
 // Word-wrap text to a width with the Helvetica metrics, splitting words longer than a line.
-function wrapText(s,width,size,bold){const out=[];for(const para of String(s).split('\n')){let line='';for(const word of para.split(/(\s+)/)){if(!word)continue;const t=line+word;if(tw(t,size,bold)<=width||!line.trim()){if(tw(t,size,bold)>width&&!line.trim()){let chunk='';for(const ch of word){if(tw(chunk+ch,size,bold)>width&&chunk){out.push(chunk);chunk='';}chunk+=ch;}line=chunk;}else line=t;}else{out.push(line.trimEnd());line=word.trimStart();}}out.push(line.trimEnd());}return out.length?out:[''];}
+function rptWrap(s,width,size,bold){const out=[];for(const para of String(s).split('\n')){let line='';for(const word of para.split(/(\s+)/)){if(!word)continue;const t=line+word;if(tw(t,size,bold)<=width||!line.trim()){if(tw(t,size,bold)>width&&!line.trim()){let chunk='';for(const ch of word){if(tw(chunk+ch,size,bold)>width&&chunk){out.push(chunk);chunk='';}chunk+=ch;}line=chunk;}else line=t;}else{out.push(line.trimEnd());line=word.trimStart();}}out.push(line.trimEnd());}return out.length?out:[''];}
 // Pictures go into the PDF as JPEG (DCTDecode needs no extra decoder): the PNG is flattened onto
 // white and re-encoded at quality 0.9.
 async function jpegOf(blob){const bm=await createImageBitmap(blob);const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bm,0,0);
@@ -190,17 +190,17 @@ async function rptPDF(R){const[pw0,ph0]=PAPER[RPT.paper]||PAPER.letter;const lan
   const text=(s,x,yy,size,bold,col=C.ink)=>cur.ops.push(`BT /${bold?'F2':'F1'} ${size} Tf ${col} rg ${x.toFixed(2)} ${yy.toFixed(2)} Td (${pdfStr(s)}) Tj ET`);
   const rect=(x,yy,w,h,fill,stroke)=>cur.ops.push(`${fill?fill+' rg ':''}${stroke?stroke+' RG 0.5 w ':''}${x.toFixed(2)} ${yy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${fill&&stroke?'B':fill?'f':'S'}`);
   const ensure=h=>{if(y-h<M+18){newPage();return true;}return false;};
-  text(R.title,M,y-20,20,true);y-=30;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of wrapText(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
+  text(R.title,M,y-20,20,true);y-=30;const meta=[R.doc&&R.doc!==R.title?R.doc:'',R.scope,R.date,R.by?'Prepared by '+R.by:''].filter(Boolean).join('  ·  ');for(const l of rptWrap(meta,UW,9,false)){text(l,M,y-10,9,false,C.muted);y-=13;}y-=8;
   const imgObjs=[];
   for(const s of R.sections){ensure(60);text(s.title,M,y-14,13,true,C.accent);cur.ops.push(`${C.accent} RG 1.2 w ${M} ${(y-19).toFixed(2)} m ${M+UW} ${(y-19).toFixed(2)} l S`);y-=28;
     if(s.images){for(const im of s.images){if(!im.blob)continue;const j=await jpegOf(im.blob);let w=UW,h=w*j.h/j.w;const maxH=PH-2*M-60;if(h>maxH){h=maxH;w=h*j.w/j.h;}ensure(h+20);const id=imgObjs.length;imgObjs.push(j);cur.imgs.push(id);
         cur.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${(M+(UW-w)/2).toFixed(2)} ${(y-h).toFixed(2)} cm /Im${id} Do Q`);y-=h+4;text(im.caption,M,y-9,8.5,false,C.muted);y-=20;}continue;}
     if(!s.rows.length){text('Nothing to list.',M,y-10,9.5,false,C.muted);y-=20;continue;}
     const W=colWidths(s,UW);const fs=8.5,lh=10.5,pad=4;
-    const drawRow=(cells,head,zebra)=>{const lines=cells.map((v,i)=>wrapText(v,W[i]-2*pad,fs,head));const h=Math.max(...lines.map(l=>l.length))*lh+2*pad;
+    const drawRow=(cells,head,zebra)=>{const lines=cells.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,head));const h=Math.max(...lines.map(l=>l.length))*lh+2*pad;
       let x=M;cells.forEach((_,i)=>{rect(x,y-h,W[i],h,head?C.head:zebra?C.zebra:null,C.line);lines[i].forEach((l,k)=>text(l,x+pad,y-pad-fs-k*lh+1.5,fs,head||(s.kv&&i===0)));x+=W[i];});y-=h;};
     const header=()=>{if(!s.kv)drawRow(s.cols,true,false);};header();
-    s.rows.forEach((r,ri)=>{const est=Math.max(...r.map((v,i)=>wrapText(v,W[i]-2*pad,fs,false).length))*lh+2*pad;if(ensure(est)){header();}drawRow(r,false,ri%2===1);});y-=14;}
+    s.rows.forEach((r,ri)=>{const est=Math.max(...r.map((v,i)=>rptWrap(v,W[i]-2*pad,fs,false).length))*lh+2*pad;if(ensure(est)){header();}drawRow(r,false,ri%2===1);});y-=14;}
   /* serialise */
   const objs=[];const add=s=>{objs.push(s);return objs.length;};const font1=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),font2=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const imgIds=imgObjs.map(j=>add({stream:j.bytes,dict:`<< /Type /XObject /Subtype /Image /Width ${j.w} /Height ${j.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>`}));

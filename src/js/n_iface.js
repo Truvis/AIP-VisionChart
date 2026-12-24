@@ -222,7 +222,7 @@ document.addEventListener('pointerdown',e=>{if(ifConnect&&!svg.contains(e.target
 // sub-interfaces, invalid MAC, an interface with several links, duplicate interface names,
 // duplicate IPs across interfaces, and VLAN mismatches on links.
 const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});
-  doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);const zv=new Map(zoneVlanList(p));const ips={};
+  doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);const zv=new Map(zoneVlanList(p));const ips=Object.create(null);
     for(const n of p.nodes){if(isAsset(n))for(const t of ipList(n.data?.ip)){const a=ipv4(t);if(a)(ips[a.n]=ips[a.n]||[]).push(nm(n));}
       for(const i of n.ifaces||[]){const where=`${nm(n)} ${i.name||'(unnamed interface)'}`;
         if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a)add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);else{if(!ipList(n.data?.ip).some(t=>t.split('/')[0]===a.str))(ips[a.n]=ips[a.n]||[]).push(where);
@@ -233,7 +233,7 @@ const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(se
         if(i.parent&&i.vlan){const par=ifById(n,i.parent);if(par&&isTrunkIf(par)&&par.vlans&&!ifCarries(par).has(String(i.vlan)))add('warn',`${where}: VLAN ${i.vlan} isn’t allowed on ${par.name}`,pi,[n.id]);}
         if(i.mac&&!MAC_RE.test(String(i.mac).trim()))add('warn',`${where}: “${i.mac}” isn’t a valid MAC address`,pi,[n.id]);
         const u=ifUsedBy(n,i,p);if(u.length>1&&!isTrunkIf(i)&&!i.parent)add('info',`${where} has ${u.length} lines attached`,pi,[n.id,...u.map(e=>e.id)]);}
-      const names={};(n.ifaces||[]).forEach(i=>{if(i.name){if(names[i.name])add('warn',`${nm(n)} has two interfaces named ${i.name}`,pi,[n.id]);names[i.name]=1;}});}
+      const names=Object.create(null);(n.ifaces||[]).forEach(i=>{if(i.name){if(names[i.name])add('warn',`${nm(n)} has two interfaces named ${i.name}`,pi,[n.id]);names[i.name]=1;}});}
     Object.values(ips).forEach(l=>{if(l.length>1)add('error',`Duplicate IP: ${[...new Set(l)].join(', ')} share an address`,pi,[]);});
     for(const e of p.edges){const k=edgeNet(e,p);if(k.mismatch){const A=k.a?(k.a.label||kindName(k.a))+(k.sI?' '+k.sI.name:''):'?',B=k.b?(k.b.label||kindName(k.b))+(k.tI?' '+k.tI.name:''):'?';add('warn',`Link ${A} ↔ ${B}: ${k.mismatch}`,pi,[e.id]);}
       if(e.data?.sif&&!ifById(k.a,e.data.sif)||e.data?.tif&&!ifById(k.b,e.data.tif))add('info','A line points at an interface that no longer exists',pi,[e.id]);}});

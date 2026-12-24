@@ -391,7 +391,13 @@ anything itself.
 Opened files are treated as untrusted input. `src/js/zs_sanitize.js` whitelists every value that
 reaches the markup, images must be `data:` URIs, and YAML is parsed with js-yaml's CORE schema
 and then bounded in size and depth (`src/js/hl_yaml.js`). The test suite puts script payloads into every
-field of every template and every import format and checks that none becomes live.
+field of every template and every import format and checks that none becomes live, and replaces single fields by
+odd values (wrong types, huge numbers, names such as `constructor`) to check that the app keeps working. A file is
+shown before it is stored, so one that cannot be shown never replaces your autosave.
+
+One thing no file can protect itself from: browsers let pages opened from disk (`file://`) share their storage, so
+another HTML file you open from your disk could read the autosaved diagram. If you open HTML files from people you
+do not trust, host VisionChart (any static web server will do) or use the Docker version.
 
 Browser storage used (all local to the browser that has the file open):
 
@@ -438,8 +444,8 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 40 tests: importing, editing with real mouse and keyboard input, reports and exports, hostile files, speed |
-| Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup, refused requests |
+| Functional tests | `npm test` | 76 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
 | Measurement | `npm run measure` | the numbers in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
@@ -549,13 +555,16 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 40 of 40 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 76 of 76 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
+- **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
+  open, draw, export and check without an error.
 - **Hostile files.** No script payload became live in any template, dialog, report or import format, and with the
   app's own escaping bypassed the policy still stopped all of them.
 - **Docker.** The server's tests pass with the race detector. The two-browser test passes against a container
-  with a read-only file system, no capabilities and 256 MB of memory. The backup was restored into an empty
-  volume with the documented command.
+  with a read-only file system, no capabilities and 256 MB of memory. In that memory, eight 25 MB diagrams can be
+  saved at once (peak about 170 MB), and 6,000 half-open sign-ins leave it at 16 MB. The backup was restored into a
+  new Compose volume with the documented command.
 - **Speed.** See [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 Not tested: Firefox, Safari on real devices, and more than two people editing one diagram at the same time.

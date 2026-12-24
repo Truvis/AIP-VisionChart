@@ -194,21 +194,24 @@ let csvq,exportCSV;   // defined in jb_import.js, next to the importer that read
 // Mermaid flowchart of a page. Each shape is assigned to the smallest container whose box holds
 // its centre, and containers become subgraphs. Shape types map to the closest Mermaid node shapes;
 // dashed connectors become dotted arrows and connectors without an end arrow become plain links.
-function exportMermaid(p=pg()){const id=n=>'n_'+n.id.replace(/\W/g,'');const lab=s=>String(s||' ').replace(/"/g,"'").replace(/\n/g,'<br/>');let o=['flowchart LR'];
+// #lt; is Mermaid's way to write <.
+function exportMermaid(p=pg()){const id=n=>'n_'+n.id.replace(/\W/g,'');const lab=s=>String(s||' ').replace(/"/g,"'").replace(/</g,'#lt;').replace(/\s*[\r\n]+\s*/g,'<br/>');let o=['flowchart LR'];
   const conts=p.nodes.filter(n=>n.kind==='container');const owner={};p.nodes.forEach(n=>{if(n.kind==='container')return;const c=center(n);let best=null;for(const z of conts){const b=nodeBox(z);if(inside({x:c.x,y:c.y,w:0,h:0},b)&&(!best||b.w*b.h<nodeBox(best).w*nodeBox(best).h))best=z;}owner[n.id]=best?best.id:null;});
   const shapeOf=n=>n.kind==='shape'?({ellipse:'(["%"])',circle:'(("%"))',process:'(("%"))',diamond:'{"%"}',cylinder:'[("%")]',datastore:'[("%")]',terminator:'(["%"])',hexagon:'{{"%"}}',parallelogram:'[/"%"/]'}[n.type]||'["%"]'):'["%"]';
-  const line=n=>`    ${id(n)}${shapeOf(n).replace('%',lab(n.label||kindName(n))+(n.data?.ip?'<br/>'+n.data.ip:''))}`;
+  const line=n=>`    ${id(n)}${shapeOf(n).replace('%',lab(n.label||kindName(n))+(n.data?.ip?'<br/>'+lab(n.data.ip):''))}`;
   for(const z of conts){const kids=p.nodes.filter(n=>owner[n.id]===z.id);if(!kids.length)continue;o.push(`  subgraph ${id(z)}["${lab(z.label)}${z.style.tag?' · '+lab(z.style.tag):''}"]`);kids.forEach(n=>o.push(line(n)));o.push('  end');}
   p.nodes.filter(n=>n.kind!=='container'&&!owner[n.id]&&!(n.kind==='shape'&&['text','note'].includes(n.type))).forEach(n=>o.push(line(n).slice(2)));
   p.edges.forEach(e=>{if(!e.s.id||!e.t.id)return;const a=nodeById(e.s.id,p),b2=nodeById(e.t.id,p);if(!a||!b2)return;const arrow=e.style.end!=='none'?(e.style.dash?'-.->':'-->'):(e.style.dash?'-.-':'---');const l=[e.label,e.data?.proto].filter(Boolean).join(' · ');o.push(`  ${id(a)} ${arrow}${l?`|"${lab(l)}"|`:''} ${id(b2)}`);});
   return o.join('\n');}
 // Markdown report: inventory table, STRIDE flags, ATT&CK techniques (linked to their reference
 // pages) and one Mermaid diagram per page.
-function exportMarkdown(){const r=invRows();let m=`# ${doc.title||'Diagram'}\n\nExported from VisionChart, ${new Date().toISOString().slice(0,10)}. ${doc.pages.length} page(s).\n\n## Asset inventory\n\n| Page | Label | Type | Host | IP | VLAN | Criticality |\n|---|---|---|---|---|---|---|\n`;
-  r.forEach(x=>m+=`| ${[x.page,x.label,x.type,x.host,x.ip,x.vlan,x.crit].map(v=>String(v).replace(/\|/g,'\\|').replace(/\n/g,' ')).join(' | ')} |\n`);
-  const st=r.filter(x=>x.stride);if(st.length){m+=`\n## STRIDE flags\n\n| Element | Threats |\n|---|---|\n`;st.forEach(x=>m+=`| ${x.label} | ${x.stride} |\n`);}
-  const at=attackMap();if(at.length){m+=`\n## ATT&CK techniques\n\n`;at.forEach(([t,els])=>m+=`- [${t}](${attackURL(t)}): ${els.join(', ')}\n`);}
-  doc.pages.forEach(p=>{m+=`\n## ${p.name}\n\n\`\`\`mermaid\n${exportMermaid(p)}\n\`\`\`\n`;});return m;}
+// Text inside Markdown: names from a diagram stay text and cannot start a heading, a tag, a link or a table cell.
+const mdText=(s,line)=>{s=String(s??'').replace(/\\/g,'\\\\').replace(/</g,'&lt;').replace(/([|`\[\]])/g,'\\$1');return line?s.replace(/\s*[\r\n]+\s*/g,' '):s;};
+function exportMarkdown(){const r=invRows();let m=`# ${mdText(doc.title||'Diagram',1)}\n\nExported from VisionChart, ${new Date().toISOString().slice(0,10)}. ${doc.pages.length} page(s).\n\n## Asset inventory\n\n| Page | Label | Type | Host | IP | VLAN | Criticality |\n|---|---|---|---|---|---|---|\n`;
+  r.forEach(x=>m+=`| ${[x.page,x.label,x.type,x.host,x.ip,x.vlan,x.crit].map(v=>mdText(v,1)).join(' | ')} |\n`);
+  const st=r.filter(x=>x.stride);if(st.length){m+=`\n## STRIDE flags\n\n| Element | Threats |\n|---|---|\n`;st.forEach(x=>m+=`| ${mdText(x.label,1)} | ${x.stride} |\n`);}
+  const at=attackMap();if(at.length){m+=`\n## ATT&CK techniques\n\n`;at.forEach(([t,els])=>m+=`- [${t}](${attackURL(t)}): ${mdText(els.join(', '),1)}\n`);}
+  doc.pages.forEach(p=>{m+=`\n## ${mdText(p.name,1)}\n\n\`\`\`mermaid\n${exportMermaid(p)}\n\`\`\`\n`;});return m;}
 // File-name-safe version of a title.
 const slug=s=>(s||'diagram').toLowerCase().replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'diagram';
 const STANDALONE=!window.claude;
@@ -292,6 +295,6 @@ zone Servers 192.168.10.0/24: pve01, nas01, docker01
 zone SOC: splunk`;
   openDialog('Import from text',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>, or paste a Mermaid flowchart. Use <span class="mono">--</span> for a link without an arrow. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
   $('#ftIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});
-  $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;closeDialog();buildFromText(txt,newPg);};}
+  $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;closeDialog();try{buildFromText(txt,newPg);}catch(err){toast('Couldn’t build that: '+err.message,7000);}};}
 // Text to shapes and icon guessing: defined in jb_import.js.
 let guessItem,buildFromText;

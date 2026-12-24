@@ -45,7 +45,7 @@ const MAC_RE=/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){2}[0-9a-f]{4}$/
 //             subnet, a shape that is its own gateway, no gateway anywhere (note), invalid MAC,
 //             VLAN tag that differs from the zone's VLANs, invalid NAT or DNS address
 //   document  duplicate MAC addresses
-function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const macs={};const nets=[];
+function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const macs=Object.create(null);const nets=[];
   doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);
     for(const z of p.nodes){if(z.kind!=='container')continue;const zn=zoneNet(z);const d=z.data||{};if(!zn){if(d.gateway||d.dhcp)add('warn',`Zone “${z.label}” has a gateway or DHCP range but no subnet`,pi,[z.id]);continue;}
       nets.push({pi,z,zn});

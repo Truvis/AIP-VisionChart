@@ -114,7 +114,7 @@ const srvAround=f=>function(){const was=doc.uid;const r=f.apply(this,arguments);
 // keep: first save what is open (not after a conflict, where the user has just decided against it).
 async function srvOpen(id,rev,keep=true){try{if(keep&&srvLink()&&!await srvSave(true)&&SRV.asking)return false;const r=await srvApi('GET','/diagrams/'+id+(rev?'/versions/'+rev:''));const d=r.data;if(!d||d.app!=='patchbay')throw new Error('that is not a diagram');
     let cur=+(r.etag||'').replace(/\D/g,'');if(rev)cur=(await srvApi('GET','/diagrams/'+id+'/versions')).data.rev;
-    d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave(d.uid);_srvOpening=true;try{openDoc(d);}finally{_srvOpening=false;}
+    d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave(d.uid);_srvOpening=true;try{if(openDoc(d)===false){delete LINKS[d.uid];linksSave(d.uid);return false;}}finally{_srvOpening=false;}
     if(!rev){const b=srvBody();SRV.sent.set(d.uid,b);LINKS[d.uid].h=srvHash(b);linksSave(d.uid);}srvStatus();toast(rev?`Version ${rev} is back as the current diagram. Undo returns to the newer one.`:'Opened '+doc.title,rev?5000:2200);if(rev)srvSave(false,`Restored version ${rev}`);return true;}
   catch(e){toast('Could not open it: '+e.message,5000);return false;}}
 

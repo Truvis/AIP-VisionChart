@@ -116,8 +116,8 @@ const rulT=document.createElement('canvas'),rulL=document.createElement('canvas'
 let showRulers=LS.get('patchbay.rulers')!=null?LS.get('patchbay.rulers')==='1':!COARSE;
 // Called after each render: rulers and the colour-by legend.
 function renderExtras(){drawRulers();renderLegend();}
-function renderLegend(){const p=pg(),by=p.settings.colorBy;if(!by||presenting&&false){legendEl.hidden=true;return;}const m=colorByMap(p);const counts={};p.nodes.forEach(n=>{const k=colorByKey(n,p);if(k)counts[k]=(counts[k]||0)+1;});
-  const keys=Object.keys(m).filter(k=>counts[k]);legendEl.hidden=false;legendEl.innerHTML=`<div class="lh"><b>Colour by ${esc(COLORBY.find(c=>c[0]===by)[1].toLowerCase())}</b><button class="ibtn" data-lg-x title="Turn off" aria-label="Turn off colour by"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>${keys.length?keys.map(k=>`<button class="lrow" data-lg="${esc(k)}"><span class="dot" style="background:${m[k]};border-color:${m[k]}"></span><span>${esc(k)}</span><span class="n">${counts[k]}</span></button>`).join(''):'<p class="muted" style="margin:4px 0 0">No shapes have this field yet. Fill it in on the Data tab.</p>'}`;}
+function renderLegend(){const p=pg(),by=p.settings.colorBy;if(!by||presenting&&false){legendEl.hidden=true;return;}const m=colorByMap(p);const counts=Object.create(null);p.nodes.forEach(n=>{const k=colorByKey(n,p);if(k)counts[k]=(counts[k]||0)+1;});
+  const keys=Object.keys(m).filter(k=>counts[k]);legendEl.hidden=false;legendEl.innerHTML=`<div class="lh"><b>Colour by ${esc(String((COLORBY.find(c=>c[0]===by)||[0,by])[1]).toLowerCase())}</b><button class="ibtn" data-lg-x title="Turn off" aria-label="Turn off colour by"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>${keys.length?keys.map(k=>`<button class="lrow" data-lg="${esc(k)}"><span class="dot" style="background:${m[k]};border-color:${m[k]}"></span><span>${esc(k)}</span><span class="n">${counts[k]}</span></button>`).join(''):'<p class="muted" style="margin:4px 0 0">No shapes have this field yet. Fill it in on the Data tab.</p>'}`;}
 legendEl.addEventListener('click',e=>{if(e.target.closest('[data-lg-x]')){pg().settings.colorBy='';commit();requestRender();renderProps();return;}const b=e.target.closest('[data-lg]');if(!b)return;const p=pg();selectOnly(p.nodes.filter(n=>colorByKey(n,p)===b.dataset.lg).map(n=>n.id));});
 legendEl.addEventListener('pointerdown',e=>e.stopPropagation());
 // Ruler tick spacing: the smallest 1, 2 or 5 × 10^n step that keeps labelled ticks about 70 screen
@@ -132,7 +132,7 @@ function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!prese
     const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=bg;c.fillRect(0,0,horiz?len:R,horiz?R:len);
     const off=horiz?v.x:v.y;if(sb){c.fillStyle=ac;c.globalAlpha=.18;const a=(horiz?sb.x:sb.y)*z+off,b=(horiz?sb.w:sb.h)*z;horiz?c.fillRect(a,0,b,R):c.fillRect(0,a,R,b);c.globalAlpha=1;}
     c.strokeStyle=fg;c.fillStyle=fg;c.lineWidth=1;c.font='9.5px "IBM Plex Mono",ui-monospace,monospace';c.beginPath();
-    const w0=Math.floor((-off/z)/minor)*minor,w1=(len-off)/z;for(let w=w0;w<=w1;w+=minor){const s=Math.round(w*z+off)+.5;if(s<R)continue;const major=Math.abs(w/step-Math.round(w/step))<1e-6;const tl=major?R*.55:R*.25;
+    const w0=Math.floor((-off/z)/minor)*minor,w1=(len-off)/z;for(let w=w0,k=0;w<=w1&&k<4000;w+=minor,k++){const s=Math.round(w*z+off)+.5;if(s<R)continue;const major=Math.abs(w/step-Math.round(w/step))<1e-6;const tl=major?R*.55:R*.25;
       if(horiz){c.moveTo(s,R);c.lineTo(s,R-tl);if(major)c.fillText(String(Math.round(w)),s+3,9);}else{c.moveTo(R,s);c.lineTo(R-tl,s);if(major){c.save();c.translate(9,s-3);c.rotate(-Math.PI/2);c.fillText(String(Math.round(w)),0,0);c.restore();}}}
     c.stroke();c.strokeStyle=ln;c.beginPath();horiz?(c.moveTo(0,R-.5),c.lineTo(len,R-.5)):(c.moveTo(R-.5,0),c.lineTo(R-.5,len));c.stroke();if(!horiz){c.fillStyle=bg;c.fillRect(0,0,R,R);}}}
 
@@ -142,7 +142,8 @@ function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!prese
 // over 32.
 function ipv4(s){const m=String(s||'').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);if(!m)return null;const o=m.slice(1,5).map(Number);if(o.some(x=>x>255))return null;const p=m[5]!=null?+m[5]:null;if(p!=null&&p>32)return null;return{n:((o[0]*16777216)+(o[1]<<16)+(o[2]<<8)+o[3])>>>0,p,str:o.join('.')};}
 // True for an IPv6 address, with or without zone id and prefix length.
-const isIPv6=s=>{s=String(s||'').trim().replace(/\/\d{1,3}$/,'').replace(/%[\w.-]+$/,'');if(!/^[0-9a-f:.]+$/i.test(s)||!s.includes(':'))return false;try{return new URL(`http://[${s}]/`).hostname.length>2;}catch(_){return false;}};
+function isIPv6(s){s=String(s||'').trim().replace(/\/\d{1,3}$/,'').replace(/%[\w.-]+$/,'');const v4=s.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);if(v4){if(!ipv4(v4[2]))return false;s=v4[1]+'0:0';}
+  const half=s.split('::');if(half.length>2)return false;const g=half.flatMap(h=>h?h.split(':'):[]);return g.every(x=>/^[0-9a-f]{1,4}$/i.test(x))&&(half.length===2?g.length<8:g.length===8);}
 // The addresses in a field that may hold several.
 const ipList=s=>String(s||'').split(/[\s,;]+/).filter(Boolean);
 const looksIPv4=s=>/^\s*\d+\.\d+\.\d+\.\d+(\/\d+)?\s*$/.test(String(s||''));
@@ -157,7 +158,7 @@ function inNet(ip,net){const mask=net.p===0?0:(0xFFFFFFFF<<(32-net.p))>>>0;retur
 // connectors that cross a trust-boundary container with no protocol / port recorded. Notes: icons
 // and blocks with no connectors, and high or critical assets without an owner.
 // Each finding carries the page index and the ids involved, so the dialog can select them.
-function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const ipSeen={},hostSeen={};
+function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const ipSeen=Object.create(null),hostSeen=Object.create(null);
   doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);const wired=new Set();for(const e of p.edges){wired.add(e.s.id);wired.add(e.t.id);}
     for(const n of p.nodes){const d=n.data||{};
       {const mine=[];for(const t of ipList(d.ip)){if(!looksIPv4(t))continue;const ip=ipv4(t);if(!ip){add('error',`${nm(n)}: “${t}” is not a valid IPv4 address`,pi,[n.id]);continue;}
@@ -189,13 +190,13 @@ function openCheck(){const is=checkDiagram();const c={error:0,warn:0,info:0};is.
 
 /* ---------- local document library ---------- */
 // Saved copies: whole diagrams stored in this browser (localStorage patchbay.library, at most thirty). They are separate from the autosave and never leave the browser.
-const libDocs=()=>{try{return JSON.parse(LS.get('patchbay.library')||'[]');}catch(_){return[];}};
+const libDocs=()=>storedList('patchbay.library',x=>x&&typeof x==='object'&&SAFE_ID.test(String(x.id)));
 function saveCopy(){openDialog('Save a copy in this browser',`<div class="fld"><span>Name</span><input id="scName" type="text" value="${esc(doc.title||'Untitled diagram')}"></div><p class="muted" style="margin:0">Copies stay in this browser only. Use Export → VisionChart file to keep one elsewhere.</p>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="scGo">Save copy</button>`,'sm');
   const i=$('#scName');i.focus();i.select();i.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();if(e.key==='Enter')$('#scGo').click();});
   $('#scGo').onclick=()=>{const l=libDocs();if(l.length>=30){toast('There are 30 saved copies, which is the most this browser keeps. Delete one first, or export the file.',7000);openSaved();return;}l.unshift({id:uid(),name:i.value.trim()||'Untitled diagram',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});if(!LS.set('patchbay.library',JSON.stringify(l))){toast('Browser storage is full or unavailable. Export the file instead.');return;}closeDialog();toast('Copy saved in this browser');};}
 // List, open (replaces the diagram on screen; undo brings it back) or delete saved copies.
 function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Saved</th><th>Pages</th><th></th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.name)}</td><td class="mono">${new Date(x.ts).toLocaleString()}</td><td class="mono">${x.pages}</td><td style="text-align:right"><button class="btn primary" data-open="${x.id}">Open</button> <button class="btn danger" data-del="${x.id}">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">No saved copies yet. Use File → Save a copy in this browser.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Opening a copy replaces the diagram on screen. Undo brings it back.</p>`,`<button class="btn" data-x>Close</button>`);
-  d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{openDoc(JSON.parse(it.doc));toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
+  d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{if(openDoc(JSON.parse(it.doc))!==false)toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
     if(x){LS.set('patchbay.library',JSON.stringify(libDocs().filter(q=>q.id!==x.dataset.del)));openSaved();toast('Copy deleted');}});}
 
 /* ---------- import: files (jb_import.js decides what a file is) ---------- */
@@ -235,9 +236,11 @@ function inflateRawJS(src,max=1<<29){let p=0,bb=0,bc=0,o=0,out=new Uint8Array(Ma
   }while(!last);
   return out.slice(0,o);}
 /* bytes in, bytes out: the browser's own decoder when it has one, the one above otherwise */
-async function inflateBytes(u8){if(typeof DecompressionStream==='function'){let ds=null;try{ds=new DecompressionStream('deflate-raw');}catch(_){}
-    if(ds)return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(ds)).arrayBuffer());}
-  return inflateRawJS(u8);}
+// max: the most that may come out. A few KB can unpack to gigabytes, so the output is counted as it arrives.
+async function inflateBytes(u8,max=64<<20){if(typeof DecompressionStream==='function'){let ds=null;try{ds=new DecompressionStream('deflate-raw');}catch(_){}
+    if(ds){const rd=new Blob([u8]).stream().pipeThrough(ds).getReader(),parts=[];let n=0;for(;;){const{done,value}=await rd.read();if(done)break;n+=value.length;if(n>max){rd.cancel().catch(()=>{});throw new Error('it unpacks to more than '+Math.round(max/1048576)+' MB');}parts.push(value);}
+      const out=new Uint8Array(n);let o=0;for(const p of parts){out.set(p,o);o+=p.length;}return out;}}
+  return inflateRawJS(u8,max);}
 // Compressed draw.io page: base64 -> raw DEFLATE -> text, which draw.io also URI-encodes.
 async function inflateRaw(b64){const bin=Uint8Array.from(atob(b64.replace(/\s+/g,'')),c=>c.charCodeAt(0));const out=new TextDecoder().decode(await inflateBytes(bin));try{return decodeURIComponent(out);}catch(_){return out;}}
 // Parse a draw.io style string ("ellipse;fillColor=#fff;…") into an object; keys without a value
@@ -245,7 +248,7 @@ async function inflateRaw(b64){const bin=Uint8Array.from(atob(b64.replace(/\s+/g
 function parseStyle(st){const o={};String(st||'').split(';').forEach((kv,i)=>{if(!kv)return;const k=kv.indexOf('=');if(k<0){o['_'+kv]=1;if(i===0)o._first=kv;}else o[kv.slice(0,k)]=kv.slice(k+1);});return o;}
 // Plain text from a draw.io label that may contain HTML. The HTML is parsed into an inert
 // DOMParser document (scripts never run, nothing is loaded) and only its text is kept.
-function htmlText(v){if(!v)return'';if(!/[<&]/.test(v))return v;const d=new DOMParser().parseFromString('<div>'+String(v).replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p|li|h\d|tr)>/gi,'\n').replace(/<(div|p|li|h\d|tr)\b/gi,'\n<$1')+'</div>','text/html');return d.body.textContent.replace(/\s*\n\s*/g,'\n').trim();}
+function htmlText(v){if(!v)return'';v=String(v).slice(0,20000);if(!/[<&]/.test(v))return v;const d=new DOMParser().parseFromString('<div>'+String(v).replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p|li|h\d|tr)>/gi,'\n').replace(/<(div|p|li|h\d|tr)\b/gi,'\n<$1')+'</div>','text/html');return d.body.textContent.replace(/\s*\n\s*/g,'\n').trim();}
 // draw.io shape names -> VisionChart shape types.
 const DIO_SHAPE={ellipse:'ellipse',doubleEllipse:'ellipse',rhombus:'diamond',triangle:'triangle',hexagon:'hexagon',cylinder:'cylinder',cylinder3:'cylinder',datastore:'cylinder',cloud:'cloud',document:'document',parallelogram:'parallelogram',trapezoid:'trapezoid',process:'predefined',note:'note',card:'card',step:'chevron',callout:'callout',singleArrow:'arrowR',flexArrow:'arrowR',actor:'actor',umlActor:'actor',cube:'cube',cross:'plus',manualInput:'manual',delay:'delay',offPageConnector:'offpage',
   'mxgraph.flowchart.terminator':'terminator','mxgraph.flowchart.decision':'diamond','mxgraph.flowchart.database':'cylinder','mxgraph.flowchart.document':'document','mxgraph.flowchart.process':'rect','mxgraph.flowchart.start_1':'ellipse','mxgraph.basic.star':'star'};
@@ -274,7 +277,7 @@ async function importDrawio(text,name){let xml=new DOMParser().parseFromString(t
 // connectors with their ports, waypoints and routing. Images are kept only when embedded as data
 // URIs; a linked image becomes a dashed placeholder, so importing never fetches anything.
 // Containers are moved to the back.
-function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.querySelector('root');if(!root)throw new Error('the diagram “'+name+'” is empty');const cells=Object.create(null),order=[];
+function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.querySelector('root');if(!root)throw new Error('the diagram “'+name+'” is empty');const cells=Object.create(null),order=[];if(root.children.length>50000)throw new Error('it has more than 50,000 cells');
   for(const el of root.children){let c=el,wrap=null;if(el.tagName!=='mxCell'){wrap=el;c=el.querySelector('mxCell');if(!c)continue;}const id=(wrap||c).getAttribute('id');
     const geo=c.querySelector(':scope > mxGeometry');const g=geo?{x:+geo.getAttribute('x')||0,y:+geo.getAttribute('y')||0,w:+geo.getAttribute('width')||0,h:+geo.getAttribute('height')||0,rel:geo.getAttribute('relative')==='1',el:geo}:null;
     cells[id]={id,props:wrap?Object.fromEntries([...wrap.attributes].filter(a=>DIO_DATA.has(a.name)&&a.value.trim()).map(a=>[a.name,a.value.slice(0,2000)])):null,value:wrap?(wrap.getAttribute('label_only')||wrap.getAttribute('label')||''):(c.getAttribute('value')||''),style:parseStyle(c.getAttribute('style')),vertex:c.getAttribute('vertex')==='1',edge:c.getAttribute('edge')==='1',hidden:c.getAttribute('visible')==='0',parent:c.getAttribute('parent'),source:c.getAttribute('source'),target:c.getAttribute('target'),g,tip:wrap?(wrap.getAttribute('tooltip')||''):''};order.push(id);}
@@ -325,11 +328,11 @@ function dioPage(name,gm){const p=newPage(name);p.layers=[];const root=gm.queryS
     const e=p.edges[p.edges.length-1];if(st.endFill==='0'&&e.style.end==='diamond')e.style.end='odiamond';if(st.endFill==='0'&&e.style.end==='arrow')e.style.end='triangle';}
   return p;}
 // XML attribute escape.
-const xa=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/\n/g,'&#xa;');
+const xa=s=>cleanText(s??'',1e9).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/\n/g,'&#xa;');
 // A node rendered as a stand-alone SVG data URI, for draw.io export of icons and other custom
 // shapes. The ";base64" marker is left out because draw.io styles use ";" as their separator;
 // draw.io reads this form.
-function nodeAsSvgData(n,p){const m=resolveVars(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n.w} ${n.h}" width="${n.w}" height="${n.h}">`+nodeMarkup(Object.assign(clone(n),{x:0,y:0,rot:0,label:'',data:{}}),p,true)+`</svg>`);return'data:image/svg+xml,'+btoa(unescape(encodeURIComponent(m)));}
+function nodeAsSvgData(n,p){const m=resolveVars(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n.w} ${n.h}" width="${n.w}" height="${n.h}">`+nodeMarkup(Object.assign(clone(n),{x:0,y:0,rot:0,label:'',data:{}}),p,true)+`</svg>`);return'data:image/svg+xml,'+btoa(unescape(encodeURIComponent(cleanText(m,1e9))));}
 // Data fields written to and read from draw.io shape properties.
 const DIO_DATA=new Set(['host','ip','vlan','os','model','owner','crit','mac','gateway','dns','nat','notes','cidr','dhcp','attack','iface','ports','devtype']);
 // VisionChart shape types -> draw.io style fragments (the reverse of DIO_SHAPE).
@@ -340,6 +343,8 @@ const ARROW_DIO={none:'none',arrow:'classic',open:'open',triangle:'block;endFill
 // Export every page as a draw.io file: layers, shapes (custom shapes and icons as embedded SVG
 // images), containers and connectors with routing, waypoints and arrows. Theme colours are
 // resolved to fixed values because draw.io has no theme variables.
+// Labels are HTML in draw.io (html=1), so a label that contains markup has to be escaped to stay text.
+const dioLabel=s=>esc(s).replace(/\n/g,'<br>');
 function exportDrawio(){const cs=getComputedStyle(document.documentElement);const rv=(v,auto)=>!v||v==='auto'?cs.getPropertyValue('--d-'+auto).trim():v;
   const pages=doc.pages.map(p=>{let x=`<diagram id="${xa(p.id)}" name="${xa(p.name)}"><mxGraphModel dx="0" dy="0" grid="1" gridSize="${p.settings.gridSize||20}" guides="1" page="0" math="0" shadow="0"><root><mxCell id="0"/>`;
     p.layers.forEach((l,i)=>x+=`<mxCell id="${i?xa(l.id):'1'}" value="${xa(l.name)}" parent="0"${l.locked?' style="locked=1"':''}${l.visible===false?' visible="0"':''}/>`);const lid=id=>{const i=p.layers.findIndex(l=>l.id===id);return i>0?xa(p.layers[i].id):'1';};
@@ -347,7 +352,7 @@ function exportDrawio(){const cs=getComputedStyle(document.documentElement);cons
       if(n.kind==='shape'&&!CUSTOM_SHAPES.has(n.type)){st=(SHAPE_DIO[n.type]||'rounded=0')+`;whiteSpace=wrap;html=1;fillColor=${s.fill==='none'?'none':rv(s.fill,'fill')};strokeColor=${s.stroke==='none'?'none':rv(s.stroke,'stroke')};strokeWidth=${s.sw??1.5};`+(s.dash?'dashed=1;':'')+font+`fontStyle=${(s.bold?1:0)|(s.italic?2:0)|(s.underline?4:0)};align=${s.align||'center'};verticalAlign=${s.valign||'middle'};`+(s.rx&&n.type==='rect'?`rounded=1;arcSize=${Math.round(s.rx/Math.min(n.w,n.h)*100)};absoluteArcSize=0;`:'')+(s.flipH?'flipH=1;':'')+(s.flipV?'flipV=1;':'')+(s.shadow?'shadow=1;':'');}
       else if(n.kind==='container')st=`rounded=1;arcSize=3;container=1;collapsible=0;whiteSpace=wrap;html=1;fillColor=${s.color};opacity=${Math.round((s.fillOp??.05)*100+10)};strokeColor=${s.color};`+(s.dash?'dashed=1;':'')+`verticalAlign=top;align=left;spacingLeft=10;fontStyle=1;`+font;
       else st=(n.kind==='icon'&&G[n.type]?`vcIcon=${n.type};`+(s.badge&&s.badge!=='none'?`vcBadge=${s.badge};`:''):'')+`shape=image;html=1;imageAspect=0;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;image=${nodeAsSvgData(n,p)};`+font+'fontStyle=1;';
-      if(n.rot)st+=`rotation=${n.rot};`;const val=n.kind==='table'?'':n.kind==='container'&&s.tag?`${esc(n.label)}<br>${esc(s.tag)}`:n.label;
+      if(n.rot)st+=`rotation=${n.rot};`;const val=n.kind==='table'?'':n.kind==='container'&&s.tag?`${dioLabel(n.label)}<br>${dioLabel(s.tag)}`:dioLabel(n.label);
       // Host, IP, VLAN and the other plain data fields travel as draw.io shape properties (Edit > Edit Data),
       // and the details shown on the canvas are added to the visible label. label_only is the label
       // without them, for the way back.
@@ -356,7 +361,7 @@ function exportDrawio(){const cs=getComputedStyle(document.documentElement);cons
       else{const more=n.kind==='icon'||n.kind==='iso'?metaLines(n):[];x+=`<object id="${xa(n.id)}" label="${xa([val,...more.map(esc)].join(more.length?'<br>':''))}"${more.length?` label_only="${xa(val)}"`:''}${props.map(([k,v])=>` ${k}="${xa(v)}"`).join('')}><mxCell style="${xa(st)}" vertex="1" parent="${lid(n.layer)}">${geo}</object>`;}}
     for(const e of p.edges){const s=e.style;let st=(e.route==='ortho'?'edgeStyle=orthogonalEdgeStyle;rounded=1;':e.route==='curved'?'curved=1;':'')+`html=1;strokeColor=${rv(s.stroke,'edge')};strokeWidth=${s.sw||1.75};endArrow=${ARROW_DIO[s.end]||'classic'};startArrow=${ARROW_DIO[s.start]||'none'};`+(s.dash?`dashed=1;dashPattern=${s.dash};`:'')+(s.flow?'flowAnimation=1;':'')+`fontColor=${rv(s.text,'text')};fontSize=${s.fs||11};`;
       const P={n:[.5,0],e:[1,.5],s:[.5,1],w:[0,.5]};if(e.s.port&&P[e.s.port])st+=`exitX=${P[e.s.port][0]};exitY=${P[e.s.port][1]};exitDx=0;exitDy=0;`;if(e.t.port&&P[e.t.port])st+=`entryX=${P[e.t.port][0]};entryY=${P[e.t.port][1]};entryDx=0;entryDy=0;`;
-      const lbl=[e.label,e.data?.proto].filter(Boolean).join('\n');
+      const lbl=dioLabel([e.label,e.data?.proto].filter(Boolean).join('\n'));
       x+=`<mxCell id="${xa(e.id)}" value="${xa(lbl)}" style="${xa(st)}" edge="1" parent="${lid(e.layer)}"${e.s.id?` source="${xa(e.s.id)}"`:''}${e.t.id?` target="${xa(e.t.id)}"`:''}><mxGeometry relative="1" as="geometry">${!e.s.id?`<mxPoint x="${e.s.x}" y="${e.s.y}" as="sourcePoint"/>`:''}${!e.t.id?`<mxPoint x="${e.t.x}" y="${e.t.y}" as="targetPoint"/>`:''}${e.pts.length?`<Array as="points">${e.pts.map(q=>`<mxPoint x="${Math.round(q.x)}" y="${Math.round(q.y)}"/>`).join('')}</Array>`:''}</mxGeometry></mxCell>`;}
     return x+`</root></mxGraphModel></diagram>`;});
   return`<mxfile host="VisionChart" type="device">${pages.join('')}</mxfile>`;}
