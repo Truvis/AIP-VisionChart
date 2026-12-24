@@ -62,7 +62,8 @@ function cleanData(d){let fixed=0;const o={};for(const[k0,v]of Object.entries(pl
 // Clean one style value by key: numbers must be finite; numeric keys must parse as numbers; free-text
 // keys are stripped of markup characters; any other string must pass SAFE_CSS and not BAD_CSS (and be
 // at most 400 characters). Lists are only kept for chart values and legends, and no style is an object.
-function cleanVal(k,v,depth=0){const nk=NUM_STYLE.has(k)||!!NUM_RANGE[k];if(v==null)return v;if(typeof v==='boolean')return nk||FREE_STYLE.has(k)||COLOR_STYLE.has(k)?undefined:v;
+function cleanVal(k,v,depth=0){const nk=NUM_STYLE.has(k)||!!NUM_RANGE[k];if(v==null)return v;if(typeof v==='boolean')return k!=='values'&&k!=='legend'&&(nk||FREE_STYLE.has(k)||COLOR_STYLE.has(k))?undefined:v;   // charts switch values and legend on and off
+  
   if(COLOR_STYLE.has(k)&&typeof v!=='string')return undefined;if(FREE_STYLE.has(k)&&typeof v==='number')v=String(v);
   if(typeof v==='number'||nk){const x=num(v,NaN);if(!Number.isFinite(x))return undefined;const c=inRange(k,x);return c===x&&typeof v==='string'?v.trim():c;}
   if(typeof v==='string'){if(TRAP(v))return undefined;if(FREE_STYLE.has(k))return freeText(v);if(v.length>400)return undefined;return SAFE_CSS.test(v)&&!BAD_CSS.test(v)?v:undefined;}

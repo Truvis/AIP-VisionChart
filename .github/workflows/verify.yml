@@ -143,6 +143,17 @@ jobs:
           VC_TEST_PASSWORD: ci-only-password   # exists only inside this job
           VC_CONTAINER: visionchart
 
+      - name: A server whose disk is full
+        run: |
+          sudo mkdir -p /mnt/small && sudo mount -t tmpfs -o size=3m,uid=65532,mode=700 tmpfs /mnt/small
+          docker run -d --name visionchart-full --read-only --cap-drop ALL -v /mnt/small:/data \
+            -e VC_PASSWORD="$VC_TEST_PASSWORD" -p 127.0.0.1:8081:8080 visionchart
+          for i in $(seq 20); do curl -fs http://127.0.0.1:8081/healthz && break; sleep 0.5; done
+          node tools/test/server-full.e2e.js
+        env:
+          VC_TEST_PASSWORD: ci-only-password   # exists only inside this job
+          VC_CONTAINER: visionchart-full
+
       - name: Server log
         if: failure()
-        run: docker logs visionchart
+        run: docker logs visionchart; docker logs visionchart-full

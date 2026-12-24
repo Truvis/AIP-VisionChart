@@ -393,6 +393,7 @@ function beginDrag(e){
     if(op.alt){const copies=duplicate(selNodes(),selEdges(),0,true);selectOnly(copies);}   // no step of its own: the drag commits
     const ids=new Set(selNodes().filter(n=>!n.locked&&editable(n)).map(n=>n.id));
     for(const id of [...ids]){const c=nodeById(id);if(c.kind==='container'&&c.style.carry!==false){const cb=nodeBox(c);for(const n of pg().nodes)if(!ids.has(n.id)&&!n.locked&&editable(n)&&n!==c&&inside(nodeBox(n),cb)&&!(n.kind==='rackdev'&&c.type==='rack'&&typeof rackOf==='function'&&rackOf(n)!==c))ids.add(n.id);}}
+    if(!ids.size){op.type='none';return;}   // everything selected is locked
     op.ids=[...ids];op.orig={};op.ids.forEach(id=>{const n=nodeById(id);op.orig[id]={x:n.x,y:n.y};});
     op.box=unionBox(op.ids.map(id=>nodeBox(nodeById(id))));op.eorig={};
     for(const ed of pg().edges){const sIn=ed.s.id?ids.has(ed.s.id):sel.has(ed.id),tIn=ed.t.id?ids.has(ed.t.id):sel.has(ed.id);if(sIn&&tIn)op.eorig[ed.id]={pts:clone(ed.pts),s:clone(ed.s),t:clone(ed.t)};}
@@ -691,7 +692,7 @@ window.addEventListener('paste',e=>{if(isTyping(e.target))return;pasteSeen=true;
   for(const it of dt.items||[]){if(it.kind==='file'&&it.type.startsWith('image/')){e.preventDefault();readImage(it.getAsFile());return;}}
   const txt=dt.getData('text/plain');if(txt){try{const o=JSON.parse(txt);if(o&&o.patchbay==='fragment'){e.preventDefault();const use=clip&&(!o.ts||clip.ts>o.ts)?clip:o;clip=use;pasteFragment(use,null,null,pasteOff(use.ts));return;}if(o&&o.app==='patchbay'&&o.pages){e.preventDefault();openDoc(o);return;}}catch(_){}
     if(clip&&txt===JSON.stringify(clip)){e.preventDefault();pasteClip();return;}
-    e.preventDefault();const c=viewCenter();const n=makeNode(LIB.find(i=>i.id==='s_text_basic'),c.x,c.y);n.label=txt.slice(0,2000);n.w=Math.min(400,Math.max(140,measure(txt.split('\n')[0],13)+20));n.h=Math.max(36,txt.split('\n').length*17+10);addNodes([n]);commit();return;}
+    e.preventDefault();if(pasteOffer(txt,dt.getData('text/html')))return;const c=viewCenter();const n=makeNode(LIB.find(i=>i.id==='s_text_basic'),c.x,c.y);n.label=txt.slice(0,2000);n.w=Math.min(400,Math.max(140,measure(txt.split('\n')[0],13)+20));n.h=Math.max(36,txt.split('\n').length*17+10);addNodes([n]);commit();return;}
   if(clip){e.preventDefault();pasteClip();}});
 function viewCenter(){const r=svg.getBoundingClientRect();return toWorld(r.left+r.width/2,r.top+r.height/2-30);}
 // Image from paste, drop or file picker: refuse files over 4 MB (diagrams stay light), scale to fit

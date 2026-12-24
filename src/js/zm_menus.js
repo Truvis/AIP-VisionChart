@@ -7,7 +7,7 @@
    sections flow into columns, so a long menu like View reads in one glance instead of a tall list. */
 // Section titles for blocks of menu items that start with these labels (blocks that already begin
 // with a heading keep it).
-const MENU_SECTION_NAMES={'New blank workspace…':'Start','New diagram':'Start','Import from text…':'Import','Export & download…':'Save & export',
+const MENU_SECTION_NAMES={'New blank workspace…':'Start','New diagram':'Start','Import from text or notes…':'Import','Export & download…':'Save & export',
   'Undo':'History','Cut':'Clipboard','Select all':'Select','Copy style':'Style','Find & replace…':'Find','Find…':'Find',
   'Zoom in':'Zoom','Present':'Present','Shape library':'Panels','Themes…':'Theme',
   'Bring to front':'Order','Wrap selection in zone':'Group & transform','Fill missing zone gateways':'Network',

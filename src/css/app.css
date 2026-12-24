@@ -381,6 +381,9 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #hint{display:none}
 }
 
+/* names for shapes found in a picture */
+.namegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:0 0 10px;max-height:52vh;overflow:auto}.nameitem{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel)}.nameitem img{max-width:100%;max-height:90px;object-fit:contain;margin:0 auto 8px;background:#fff;border-radius:4px}.nameitem input{width:100%}
+
 /* the canvas shows that it has the focus only to people who use the keyboard */
 #svg:focus{outline:none}.kbd #svg:focus{outline:3px solid var(--accent);outline-offset:-3px}
 

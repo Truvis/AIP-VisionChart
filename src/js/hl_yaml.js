@@ -458,27 +458,14 @@ callouts:                     # free text boxes
   - {title: Hardware acceleration, text: iGPU shared with 3 containers, host: pve}
 port_forwards:
   - {port: "80, 443", proto: TCP, to: Traefik, note: web}`;
-// Import from an image: (1) trace over it, or (2) copy the prompt, use it with any AI, and paste the
-// YAML it returns.
-function openImageImport(){const d=openDialog('Import from an image',`<p style="margin:0 0 10px">VisionChart works offline and never sends your image anywhere. Two ways to use a picture of a homelab or network:</p>
-  <div class="hly-pick"><button class="btn" id="imgPick">Choose an image…</button><span class="muted" id="imgName">PNG, JPEG, WebP or GIF</span></div>
-  <div class="hly-cols"><section class="hly-card"><h4>1 · Trace over it</h4><p>Puts the image on a new page as a locked, faded background layer. Draw your shapes on top, then hide or delete the image layer.</p><button class="btn primary" id="imgTrace" disabled>Trace over the image</button></section>
-  <section class="hly-card"><h4>2 · Read it with an AI you choose</h4><p>Copy this prompt into any AI chat together with the image, then paste the YAML it returns below. You stay in control of where the image goes.</p>
-    <button class="btn" id="imgPrompt">Copy prompt</button><textarea class="mono hly-paste" id="imgYaml" spellcheck="false" placeholder="Paste the YAML here" aria-label="YAML from the AI"></textarea><button class="btn primary" id="imgYamlGo" disabled>Check and import</button></section></div>`,
-  `<button class="btn" data-x>Close</button>`,'lg');
-  let file=null;const pick=d.querySelector('#imgPick');
-  pick.onclick=()=>{const i=document.createElement('input');i.type='file';i.accept='image/png,image/jpeg,image/webp,image/gif';i.onchange=()=>{file=i.files[0]||null;d.querySelector('#imgName').textContent=file?`${file.name} · ${Math.round(file.size/1024)} KB`:'PNG, JPEG, WebP or GIF';d.querySelector('#imgTrace').disabled=!file;};i.click();};
-  d.querySelector('#imgTrace').onclick=()=>{if(!file)return;if(file.size>15*1024*1024){toast('That image is larger than 15 MB');return;}const fr=new FileReader();fr.onload=()=>{const url=String(fr.result);if(!/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(url)){toast('That file is not a supported image');return;}
-      const im=new Image();im.onload=()=>{closeDialog();hlyTracePage(url,im.naturalWidth,im.naturalHeight,file.name);};im.onerror=()=>toast('That image could not be read');im.src=url;};fr.readAsDataURL(file);};
-  d.querySelector('#imgPrompt').onclick=async()=>{try{await navigator.clipboard.writeText(HLY_PROMPT);toast('Prompt copied. Paste it into your AI chat with the image.');}catch(_){openDialog('Prompt',`<textarea class="mono hly-out" readonly>${esc(HLY_PROMPT)}</textarea>`,`<button class="btn" data-x>Close</button>`,'lg');}};
-  const ta=d.querySelector('#imgYaml'),go=d.querySelector('#imgYamlGo');ta.oninput=()=>{go.disabled=!ta.value.trim();};
-  go.onclick=()=>{let t=ta.value.trim();const m=t.match(/```(?:ya?ml)?\s*\n([\s\S]*?)```/i);if(m)t=m[1];openYamlImport(t,'YAML from an image');};}
+// Import from a picture: the dialog is in ji_picture.js.
+let openImageImport;
 // Tracing page: the image at 35 % opacity on a locked layer under an empty base layer.
 function hlyTracePage(url,w,h,name){const p=newPage(uniquePageName('Traced · '+String(name||'image').replace(/\.[^.]+$/,'').slice(0,30)));p.layers=[{id:'Ltrace',name:'Image to trace',visible:true,locked:true},{id:'L1',name:'Base',visible:true,locked:false}];p.activeLayer='L1';
   const sc=Math.min(1,1600/Math.max(w,h));const n={id:uid(),kind:'image',type:'image',x:40,y:40,w:Math.round(w*sc),h:Math.round(h*sc),rot:0,label:'',style:{opacity:.35},data:{},layer:'Ltrace',src:url};p.nodes.push(n);
   doc.pages.push(p);switchPage(doc.pages.length-1);commit();renderPages();setTimeout(()=>fit(),40);toast('Image placed on a locked layer. Draw on top; the Layers tab hides or unlocks it.');}
 /* menus and keys */
-(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>{const a=fl();const i=a.findIndex(x=>x&&x.l==='Import from text…');const add=[{l:'Import homelab file (YAML, .homelab.json)…',a:pickYamlFile},{l:'Import from an image…',a:openImageImport},{l:'Export homelab YAML…',a:openYamlExport}];a.splice(i<0?a.length:i+1,0,...add);return a;};})();
+(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>{const a=fl();const i=a.findIndex(x=>x&&x.l==='Import from text or notes…');const add=[{l:'Import homelab file (YAML, .homelab.json)…',a:pickYamlFile},{l:'Import from a picture…',a:()=>openImageImport()},{l:'Export homelab YAML…',a:openYamlExport}];a.splice(i<0?a.length:i+1,0,...add);return a;};})();
 try{KCMDS.push({id:'importYaml',g:'File',l:'Import homelab YAML',d:[],a:()=>pickYamlFile()},{id:'exportYaml',g:'File',l:'Export homelab YAML',d:[],a:()=>openYamlExport()},{id:'importImage',g:'File',l:'Import from an image',d:[],a:()=>openImageImport()});
   ['importYaml','exportYaml','importImage'].forEach(id=>KCMD[id]=KCMDS.find(c=>c.id===id));rebuildKeys();}catch(_){}
 const hlyCSS=document.createElement('style');hlyCSS.textContent=`.hly-sum{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0 10px;table-layout:fixed}.hly-sum th{text-align:left;font-weight:500;color:var(--ink-2);padding:3px 10px 3px 0;white-space:nowrap;vertical-align:top;width:210px}.hly-sum td{padding:3px 0;white-space:normal;overflow-wrap:anywhere}

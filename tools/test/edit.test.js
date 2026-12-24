@@ -1,7 +1,7 @@
 // Editing by hand: real mouse and keyboard input on an imported diagram.
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict');
 const { launch, openApp } = require('./lib');
-let browser, app, page; before(async () => { browser = await launch(); app = await openApp(browser); page = app.page; }); after(async () => { await app.close(); await browser.close(); });
+let browser, app, page; before(async () => { browser = await launch(); app = await openApp(browser); page = app.page; }); after(async () => { try { await app.close(); } finally { await browser.close(); } });   // an open browser would keep a failed run waiting
 // The app draws in the next animation frame, which on a busy machine can take a while.
 const drawn = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 const setup = async () => { await page.evaluate(async () => { blank(); buildFromText('fw01 [firewall] 10.0.0.1\nfw01 -> sw01 : trunk\nsw01 -> nas01\nsw01 -> pve01\nzone Servers 10.0.20.0/24: nas01, pve01', false); fit(); await new Promise(r => setTimeout(r, 120)); }); await drawn(); };
@@ -105,3 +105,6 @@ test('the question about another tab is not asked for what this tab stored itsel
   const r = await page.evaluate(async () => { closeDialog(); const tell = v => window.dispatchEvent(new StorageEvent('storage', { key: 'patchbay.doc', newValue: v })), asked = async () => { for (let i = 0; i < 20 && !document.querySelector('.dlg'); i++) await new Promise(r => setTimeout(r, 100)); return !!document.querySelector('.dlg'); };
     otherTabTold = false; saveLocal(); const old = LS.get('patchbay.doc'); pg().nodes[0].label = 'newer'; commit(); flushSave(); tell(old); tell(LS.get('patchbay.doc')); const a = await asked();   // late events for its own saves, as Safari sends them after a reload
     const other = JSON.parse(LS.get('patchbay.doc')); other.title = 'from another tab'; localStorage.setItem('patchbay.doc', JSON.stringify(other)); tell(JSON.stringify(other)); const b = await asked(); closeDialog(); otherTabTold = false; saveLocal(); return [a, b]; }); assert.deepEqual(r, [false, true]); });
+test('found by random editing: dragging when everything selected is locked, chart settings after opening again', async () => {
+  const r = await page.evaluate(async () => { blank(); const a = insertItem(LIB.find(i => i.id === 's_rect_basic'), 200, 200); selectOnly([a.id]); a.locked = true; let err = ''; op = { type: 'move', sx: 0, sy: 0, w0: { x: 0, y: 0 }, moved: true }; try { beginDrag({}); dragTo({ clientX: 9, clientY: 9 }, { x: 9, y: 9 }); } catch (e) { err = e.message; } op = null;
+    const c = insertItem(LIB.find(i => i.kind === 'chart'), 500, 300); c.style.values = false; c.style.legend = false; const s = sanitizeDoc(JSON.parse(JSON.stringify(doc))), n = s.doc.pages[s.doc.active].nodes.find(n => n.id === c.id); return [err, a.x === pg().nodes[0].x, s.fixed, n.style.values, n.style.legend]; }); assert.deepEqual(r, ['', true, 0, false, false]); });

@@ -147,11 +147,18 @@ JSON over `/api`, with the session cookie from `POST /api/login`.
 | `DELETE /api/diagrams/{id}` | move to the trash |
 | `GET /api/trash`, `POST /api/trash/{id}/restore`, `DELETE /api/trash/{id}` | trash |
 | `GET /api/backup` | ZIP |
-| `GET /healthz` | `200` when the volume is writable; no sign-in |
+| `GET /healthz` | `200` when the volume is writable; no sign-in. On a full disk still `200`, with `"disk full"` as status |
 
 ```bash
 curl -c jar -H 'Content-Type: application/json' -d '{"password":"…"}' http://localhost:8080/api/login
 ```
+
+## When the disk is full
+
+Nothing that is stored gets damaged: a save either completes or leaves the version before it. The browser says that
+the server's disk is full, keeps the work, and sends it again every 15 seconds. Everything can still be opened, and the
+server also starts with a full disk, so you can make room in VisionChart itself: delete diagrams, then empty the trash.
+For monitoring, watch the status text of `/healthz` or the free space of the volume.
 
 ## Security of the Docker deployment
 

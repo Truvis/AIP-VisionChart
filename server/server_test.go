@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -595,6 +596,29 @@ func TestFullDisk(t *testing.T) {
 	}
 	if l := parse[[]Meta](t, r.want(200, "GET", "/api/trash", nil)); len(l) != 1 || l[0].Deleted.IsZero() {
 		t.Fatalf("%+v", l)
+	}
+}
+
+// The whole way with a volume that really is full: tools/test/server-full.e2e.js.
+func TestNoSpaceIsSaidAndDoesNotTakeTheServerAway(t *testing.T) {
+	r := newRig(t, nil)
+	for err, want := range map[error]int{
+		&os.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}:                           507,
+		fmt.Errorf("saving: %w", &os.PathError{Op: "write", Path: "x", Err: syscall.EDQUOT}): 507,
+		&os.PathError{Op: "write", Path: "x", Err: syscall.EIO}:                              500,
+	} {
+		w := httptest.NewRecorder()
+		r.srv.storeError(w, httptest.NewRequest("PUT", "/api/diagrams/x", nil), err)
+		if w.Code != want || strings.Contains(w.Body.String(), "disk of the server is full") != (want == 507) {
+			t.Error(err, w.Code, w.Body.String())
+		}
+	}
+	for err, want := range map[error]string{syscall.ENOSPC: `200 {"status":"disk full"}`, syscall.EROFS: `503 {"error":"storage is not writable"}`} {
+		r.srv.healthAt, r.srv.healthErr = time.Now(), fmt.Errorf("data directory is not writable: %w", err)
+		code, body, _ := r.do("GET", "/healthz", nil)
+		if got := fmt.Sprintf("%d %s", code, strings.TrimSpace(string(body))); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
 	}
 }
 

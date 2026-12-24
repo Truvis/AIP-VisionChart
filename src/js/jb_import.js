@@ -31,7 +31,7 @@ const GUESS_WORDS=[
   ['i_cloud_api','api',[]],['i_cloud_web','web site',['webserver','website']],['i_compute_server','srv server host node vm app',[]]
 ].map(([id,words,parts])=>({id,words:new Set(words.split(' ')),parts}));
 // The icon id for a name, or '' when nothing in it looks like infrastructure.
-function guessIcon(name){const n=String(name||'').toLowerCase();const ws=n.split(/[^a-z0-9]+/).filter(Boolean);const all=new Set(ws.concat(ws.map(w=>w.replace(/\d+$/,'')).filter(Boolean)));
+function guessIcon(name){const n=String(name||'').toLowerCase();const ws=n.split(/[^a-z0-9]+/).filter(Boolean);const all=new Set(ws.concat(ws.map(w=>w.replace(/\d+$/,'')).filter(Boolean),ws.filter(w=>w.length>5).map(w=>w.replace(/(ch|sh|x)es$/,'$1').replace(/s$/,''))));   // sw01 and laptops, too
   for(const g of GUESS_WORDS){for(const w of all)if(g.words.has(w))return g.id;if(g.parts.some(x=>n.includes(x)))return g.id;}return'';}
 // Library item for an imported node: an explicit type first (icon name, library name, then the same
 // word list), then the name, then a generic server.
@@ -165,7 +165,7 @@ function parseMermaid(txt){
 function mmStyle(n,css){for(const kv of String(css||'').split(/[,;]/)){const i=kv.indexOf(':');if(i<0)continue;const k=kv.slice(0,i).trim(),v=kv.slice(i+1).trim();if(k==='stroke-dasharray'){if(dashOf(v))n.style.dash=dashOf(v);continue;}if(!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v))continue;
     const h=v.length===4?'#'+[...v.slice(1)].map(c=>c+c).join(''):v;if(n.kind==='icon'){if(k==='stroke')n.style.color=n.style.fill=h;}else if(k==='fill')n.style.fill=h;else if(k==='stroke')n.style.stroke=h;else if(k==='color')n.style.text=h;}}
 buildFromMermaid=function(txt,newPg){
-  const kind=(mmStatements(txt)[0]||'').match(/^(sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|journey|mindmap|gitGraph|timeline|quadrantChart|C4\w+|architecture)/);if(kind){toast(`Only Mermaid flowcharts can be imported, not ${kind[1]}`,5000);return null;}
+  const kind=(mmStatements(txt)[0]||'').match(/^(sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|journey|mindmap|gitGraph|timeline|quadrantChart|C4\w+|architecture)/);if(kind){toast(`Mermaid charts of the type ${kind[1]} cannot be imported: they are no diagrams of things and connections`,6000);return null;}
   const M=parseMermaid(txt);if(!M.nodes.size){toast('No Mermaid nodes found');return null;}
   // Plain boxes become icons when this is an infrastructure diagram: at least half of them name a
   // device. In an ordinary flowchart ("Check user", "Send mail") they stay boxes.
@@ -282,20 +282,25 @@ SIEM,siem,siem01,10.0.20.5,20,Security,10.0.20.0/24,critical,SecOps,core-sw</tex
 const JSON_IMPORTERS=[];
 // Work out what an opened, dropped or pasted file is and import it. Formats that cannot be read get a
 // message saying what to do instead.
-importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'').replace(/^\uFEFF/,'').trim();const say=m=>toast(`Couldn’t import ${name||'that file'}: ${m}`,7000);
+importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'').replace(/^\uFEFF/,'').trim(),raw=String(t||'').replace(/^\uFEFF?(?:[ \t]*\r?\n)*/,'');   // raw keeps the spaces before the first word: a drawing needs them
+  const say=m=>toast(`Couldn’t import ${name||'that file'}: ${m}`,7000);
   try{
     if(!s)return say('it is empty');
-    if(s.startsWith('PK\u0003\u0004')||/\.(vsdx|vsd|xlsx|docx)$/.test(nm))return say(/\.vsd/.test(nm)?'Visio files can’t be read directly. Open it in draw.io (diagrams.net), save it as .drawio and import that':/\.xlsx$/.test(nm)?'save the sheet as CSV first':'that type of file is not supported');
+    if(s.startsWith('PK\u0003\u0004'))return say('it was read as text. Open it with File › Open file');
+    const c=readerFor(s,name),r=c&&FILE_READERS.find(x=>x.first&&x.test(c));if(r){addGraphs(await r.read(c),name,r.name);return;}
     if(s.slice(0,4000).includes('\u0000'))return say('it is not a text file');
-    if(nm.endsWith('.json')||s.startsWith('{')||s.startsWith('[')){let o;try{o=JSON.parse(s);}catch(e){if(nm.endsWith('.json')||s.startsWith('{'))return say('the JSON is damaged or incomplete');}
+    if(!/^\{\\rtf/.test(s)&&(nm.endsWith('.json')||s.startsWith('{')||s.startsWith('['))){let o;try{o=JSON.parse(s);}catch(e){if(nm.endsWith('.json')||s.startsWith('{'))return say('the JSON is damaged or incomplete');}
       if(o){if(o.app==='patchbay'){if(openDoc(o)!==false)toast('Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}
-        const j=JSON_IMPORTERS.find(x=>x.test(o));if(j)return j.run(o,name);return say('it is JSON, but not a diagram VisionChart knows');}}
+        const j=JSON_IMPORTERS.find(x=>x.test(o));if(j)return j.run(o,name);const k=Object.assign(readerFor(s,name),{json:o}),q=FILE_READERS.find(x=>x.test(k));if(q){addGraphs(await q.read(k),name,q.name);return;}return say('it is JSON, but not a diagram VisionChart knows');}}
+    if(/^<[!?\w]/.test(s)&&!/<mxfile|<mxGraphModel|&lt;mxfile/.test(s.slice(0,2e6))){let x=null;const page=/<(?:html|body|table|ul|ol|p|div|h[1-6])\b/i.test(s.slice(0,5000))&&!/<(?:svg|mxfile|graphml|opml|map|definitions|\w+:definitions|office:document)\b/i.test(s.slice(0,600));if(page||/\.html?$/.test(nm)){await importNotes(s,name);return;}x=xdoc(s).documentElement;const k=Object.assign(readerFor(s,name),{xml:x}),q=FILE_READERS.find(y=>y.test(k));if(q){addGraphs(await q.read(k),name,q.name);return;}if(x)return say('it is XML, but not a diagram VisionChart knows');}
     if(nm.endsWith('.drawio')||nm.endsWith('.xml')||s.startsWith('<')){await importDrawio(s,name.replace(/\.(drawio|xml|svg)$/i,''));return;}
-    const blocks=mmBlocks(s);if(blocks.length){const before=hist.undo.length,skip=[];let n=0;for(const b of blocks)buildFromMermaid(b,true)?n++:skip.push(b.trim().split(/\s/)[0]);if(!n)return;hist.undo.length=Math.min(hist.undo.length,before+1);updateUndo();   // one undo removes them all
-      if(blocks.length>1)toast(`Imported ${n} Mermaid chart${n===1?'':'s'}, one page each`+(skip.length?`. Only flowcharts can be imported, not ${[...new Set(skip)].join(', ')}`:''),5000);return;}
+    const blocks=mmBlocks(s);if(blocks.length){const before=hist.undo.length,skip=[];let n=0;for(const b of blocks){const t=mmStart(b);if(MM_OTHER.test(t)){addGraphs(readMermaidOther(t),name,'Mermaid');n++;continue;}buildFromMermaid(b,true)?n++:skip.push(b.trim().split(/\s/)[0]);}if(!n)return;hist.undo.length=Math.min(hist.undo.length,before+1);updateUndo();   // one undo removes them all
+      if(blocks.length>1)toast(`Imported ${n} Mermaid chart${n===1?'':'s'}, one page each`+(skip.length?`. Cannot be imported: ${[...new Set(skip)].join(', ')}`:''),5000);return;}
     if(MM_HEAD.test(s)&&!/\.(csv|tsv)$/.test(nm)||/\.(mmd|mermaid)$/.test(nm)){buildFromMermaid(s,true);return;}
-    if(/\.md$/.test(nm))return say('there is no Mermaid flowchart in it');
+    {const k=readerFor(s,name),q=FILE_READERS.find(x=>x.test(k));if(q){addGraphs(await q.read(k),name,q.name);return;}}
     if(/\.(csv|tsv)$/.test(nm)||looksCSV(s)){importCSV(s,name.replace(/\.(csv|tsv|txt)$/i,''));return;}
-    buildFromText(s,true);
+    // The short notation (a -> b : label) when every line fits it, otherwise the reader for notes.
+    const T=/^\s*(?:\{\\rtf|<)/.test(s)?null:parseTopology(s),L=s.split('\n').filter(l=>l.trim()&&!/^\s*#/.test(l)),fits=L.filter(l=>/->|<-|--|^\s*zone\s|\[[\w -]+\]|\d+\.\d+\.\d+\.\d+/i.test(l)).length;if(T&&T.nodes.size&&!T.skipped.length&&fits*2>=L.length&&!readAscii(raw)&&!/\.(md|html?|rtf|log)$/.test(nm)){buildFromText(s,true);return;}
+    await importNotes(raw,name);
   }catch(err){say(err.message||err);}};
-fileAny.accept='.json,.drawio,.xml,.svg,.csv,.tsv,.txt,.mmd,.mermaid,.md,.yaml,.yml,application/json,text/csv,text/xml,text/plain';
+

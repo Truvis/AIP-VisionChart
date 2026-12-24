@@ -37,7 +37,7 @@ async function srvApi(method,path,body,headers){let r;try{r=await fetch('/api'+p
   if(r.status===401&&path!=='/login'){SRV.signedIn=false;srvStatus();}if(!r.ok)throw new SrvError(r.status,data);return{data,etag:r.headers.get('ETag')};}
 
 /* ---------- status line ---------- */
-function srvStatus(t){const el=$('#stSrv');if(!el)return;const l=srvLink();el.textContent=t||(!SRV.ready?'Server not reachable · kept in this browser':!SRV.signedIn?'Signed out of the server':l?`On the server · version ${l.rev}`:'Not on the server · Ctrl+S saves it');}
+function srvStatus(t){const el=$('#stSrv');if(!el)return;const l=srvLink();el.textContent=t||(!SRV.ready?'Server not reachable · kept in this browser':!SRV.signedIn?'Signed out of the server':l&&SRV.unsent.some(j=>j.key===doc.uid)?`Not saved on the server · kept in this browser · version ${l.rev} is there`:l?`On the server · version ${l.rev}`:'Not on the server · Ctrl+S saves it');}
 {const s=document.createElement('button');s.id='stSrv';s.type='button';s.title='Server storage';s.onclick=()=>SRV.signedIn?openServer():srvSignIn();$('#status').prepend(s);}
 
 /* ---------- sign in ---------- */
@@ -70,7 +70,7 @@ async function srvSend(j){const link=LINKS[j.key],here=()=>doc.uid===j.key;if(!l
   // own: this browser saved the current version, too. Only then may an autosave replace it in the history.
   const pay=t=>`{"doc":${t},"auto":${j.auto},"own":${!!(link&&link.own)},"note":${JSON.stringify(j.note)}}`;
   try{const r=link?await srvApi('PUT','/diagrams/'+link.id,pay(j.body),{'If-Match':String(link.rev)}):await srvApi('POST','/diagrams',pay(j.body));
-    LINKS[j.key]={id:r.data.id,rev:r.data.rev,h:srvHash(j.body),own:true};SRV.sent.set(j.key,j.body);SRV.ready=true;SRV.told='';linksSave(j.key);srvBase(j.key);srvStatus();
+    LINKS[j.key]={id:r.data.id,rev:r.data.rev,h:srvHash(j.body),own:true};SRV.sent.set(j.key,j.body);SRV.unsent=SRV.unsent.filter(x=>!(x.auto&&x.key===j.key));SRV.ready=true;SRV.told='';linksSave(j.key);srvBase(j.key);srvStatus();
     if(!j.auto)toast(link?`Saved on the server as version ${r.data.rev}`:'Saved on the server. Changes from now on are saved there automatically.',link?2200:4500);return true;}
   catch(e){SRV.ready=e.status!==0;srvStatus();
     if(e.status===409){const all=[j,...srvUnqueue(j.key)],top=all[all.length-1],note=all.map(x=>x.note).filter(Boolean).pop()||'';
@@ -78,7 +78,7 @@ async function srvSend(j){const link=LINKS[j.key],here=()=>doc.uid===j.key;if(!l
       else{const d=JSON.parse(top.body);d.title=top.title+' (my copy)';const c=(await srvApi('POST','/diagrams',JSON.stringify({doc:d,note}))).data;LINKS[j.key]={id:c.id,rev:c.rev};linksSave(j.key);toast(`“${top.title}” was changed elsewhere too. Your last edits to it are on the server as “${d.title}”.`,9000);}}
     else if(e.status===404&&link){delete LINKS[j.key];linksSave(j.key);srvStatus();toast('This diagram is no longer on the server (deleted or in the trash). Ctrl+S saves it as a new one.',7000);}
     else if(e.status===401||e.status===0||e.status===429||e.status>=500){   // kept, and sent when the server takes it
-      if(j.auto)SRV.unsent=SRV.unsent.filter(x=>!(x.auto&&x.key===j.key));SRV.unsent.push(j);
+      if(j.auto)SRV.unsent=SRV.unsent.filter(x=>!(x.auto&&x.key===j.key));SRV.unsent.push(j);srvStatus();
       if(e.status===401){if(!j.auto)whenFree(()=>srvSignIn(false).then(ok=>ok&&srvRetry()));}
       else{clearTimeout(SRV.retry);SRV.retry=setTimeout(srvRetry,15000);if(!j.auto||e.status&&SRV.told!==e.message)toast(e.status?`Not saved on the server: ${e.message}. Your work is kept in this browser and sent again shortly.`:'The server cannot be reached. Your work is kept in this browser and sent when the server is back.',6000);SRV.told=e.message;}}
     else if(!j.auto||SRV.told!==e.message){SRV.told=e.message;toast('Not saved on the server: '+e.message,6000);}return false;}}

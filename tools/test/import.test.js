@@ -1,7 +1,7 @@
 // Importers: every supported format builds the diagram it describes, and says so when it cannot.
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict'), path = require('path');
 const { launch, openApp, example, root } = require('./lib');
-let browser, app; before(async () => { browser = await launch(); app = await openApp(browser); }); after(async () => { await app.close(); await browser.close(); });
+let browser, app; before(async () => { browser = await launch(); app = await openApp(browser); }); after(async () => { try { await app.close(); } finally { await browser.close(); } });   // an open browser would keep a failed run waiting
 const imp = (text, name) => app.page.evaluate(async ([t, n]) => { blank(); await importText(t, n); return view(); }, [text, name]);
 
 test('Mermaid: chains, & lists, link text, shapes and classes', async () => {
@@ -16,8 +16,8 @@ test('Mermaid: nested subgraphs become nested zones with their subnets', async (
   assert.deepEqual(v.zones.sort(), ['AWS eu-west-1', 'Apps', 'DMZ', 'Data', 'On-prem']); assert.equal(v.in['web-01'], 'DMZ'); assert.equal(v.in.DMZ, 'On-prem'); assert.equal(v.data.DMZ.cidr, '10.10.1.0/24'); assert.equal(v.data['web-01'].ip, '10.10.1.11'); assert.equal(v.links.length, 18);
   assert.match(v.toast, /^Built 15 shapes from Mermaid$/);
 });
-test('Mermaid: other diagram types are refused with a reason; unknown lines are reported', async () => {
-  assert.match((await imp('sequenceDiagram\nA->>B: hi', 'a.mmd')).toast, /Only Mermaid flowcharts.*sequenceDiagram/); assert.match((await imp('flowchart LR\nA-->B\n???', 'a.mmd')).toast, /1 line was not understood/);
+test('Mermaid: charts that are no diagrams are refused with a reason; unknown lines are reported', async () => {
+  assert.match((await imp('gantt\ntitle x', 'a.mmd')).toast, /gantt/); assert.match((await imp('flowchart LR\nA-->B\n???', 'a.mmd')).toast, /1 line was not understood/);
 });
 test('CSV: delimiters, column names and links', async () => {
   for (const [d, n] of [[',', 'a.csv'], [';', 'a.csv'], ['\t', 'a.tsv'], ['\t', 'pasted']]) { const v = await imp(['Name,Type,IP,Connects to', 'fw,firewall,10.0.0.1,sw (trunk)', 'sw,switch,10.0.0.2,'].join('\n').replaceAll(',', d), n); assert.deepEqual(v.links, ['fw-sw:trunk'], JSON.stringify(d)); assert.equal(v.data.fw.ip, '10.0.0.1'); }
@@ -66,11 +66,11 @@ test('homelab.json (homelab-diagram projects)', async () => {
   assert.deepEqual(m, { guests: [['web', '10.0.10.20', '10', '200', 'www.example.org', 'public', ['nginx']]], pools: [['tank', '40']], bond: [['fw', 'sw', '2', '2.5G']], fwd: [{ port: '443', proto: 'TCP', to: 'web' }], title: 'Lab' });
 });
 test('files that cannot be read say why and change nothing', async () => {
-  for (const [t, n, re] of [['', 'e.txt', /empty/], ['PK\u0003\u0004xx', 'net.vsdx', /Visio.*draw\.io/], ['a\u0000b', 'x.bin', /not a text file/], ['{"a":1}', 'x.json', /not a diagram VisionChart knows/], ['{"a":', 'x.json', /damaged/], ['<mxfile><diagram name="P"><mxGraphModel/></diagram></mxfile>', 'x.drawio', /empty/], ['<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.svg', /no draw\.io diagram/], ['<a><b></a>', 'x.xml', /malformed/]]) {
+  for (const [t, n, re] of [['', 'e.txt', /empty/], ['PK\u0003\u0004xx', 'net.vsdx', /read as text/], ['a\u0000b', 'x.bin', /not a text file/], ['{"a":1}', 'x.json', /not a diagram VisionChart knows/], ['{"a":', 'x.json', /damaged/], ['<mxfile><diagram name="P"><mxGraphModel/></diagram></mxfile>', 'x.drawio', /empty/], ['<svg xmlns="http://www.w3.org/2000/svg"/>', 'x.svg', /nothing in it that can be drawn/], ['<a><b></a>', 'x.xml', /damaged/], ['<a><b/></a>', 'x.xml', /XML, but not a diagram/]]) {
     const r = await app.page.evaluate(async ([t, n]) => { blank(); const k = hist.undo.length; await importText(t, n); return { toast: document.querySelector('.toast')?.textContent, pages: doc.pages.length, steps: hist.undo.length - k }; }, [t, n]); assert.match(r.toast, re, n); assert.deepEqual([r.pages, r.steps], [1, 0], n + ' changed the document'); }
 });
 test('File > Open with a real file, then one undo removes the import', async () => {
-  await app.page.evaluate(() => blank()); await app.page.click('.mbtn:has-text("File")'); const [ch] = await Promise.all([app.page.waitForEvent('filechooser'), app.page.click('.menu button:has-text("Open file")')]);
+  await app.page.evaluate(() => blank()); await app.page.click('.mbtn:has-text("File")'); const [ch] = await Promise.all([app.page.waitForEvent('filechooser'), app.page.click('.menu button:has-text("Open or import a file")')]);
   await ch.setFiles(path.join(root, 'examples', 'enterprise-network.csv')); await app.page.waitForFunction(() => pg().nodes.length > 50); await app.page.keyboard.press('Control+z'); assert.deepEqual(await app.page.evaluate(() => [doc.pages.length, pg().nodes.length]), [1, 0]);
 });
 test('imported zones hold their members and nothing overlaps', async () => {
@@ -99,8 +99,8 @@ test('Mermaid: shapes named like keywords, multi-line attributes, links to itsel
   assert.deepEqual(v.links, ['click-house->graph-db', 'title-svc->end-user', 'subgraph-x->style-guide', 'Orders, all->click-house']); assert.equal(v.types['Orders, all'], 'cylinder'); assert.equal(v.nodes.length, 7); assert.match(v.toast, /1 link from a shape to itself/);
   assert.deepEqual((await imp('graph-db -> api', 'a.txt')).links, ['graph-db->api']); });
 test('Markdown: every Mermaid chart becomes a page, the prose is left alone', async () => {
-  const v = await imp('# Network\n\nThe core -> edge link is old.\n\n```mermaid\nflowchart LR\na --> b\n```\n\nText: more.\n\n```mermaid\nsequenceDiagram\nA->>B: hi\n```\n\n```mermaid\ngraph TD\nc --> d --> e\n```\n', 'notes.md'); assert.deepEqual(v.links, ['c->d', 'd->e']); assert.equal(v.pages.length, 3); assert.match(v.toast, /2 Mermaid charts.*sequenceDiagram/);
-  assert.equal(await app.page.evaluate(() => { undo(); return doc.pages.length; }), 1); assert.match((await imp('# Only text\n\nNothing here.', 'x.md')).toast, /no Mermaid/); });
+  const v = await imp('# Network\n\nThe core -> edge link is old.\n\n```mermaid\nflowchart LR\na --> b\n```\n\nText: more.\n\n```mermaid\nsequenceDiagram\nA->>B: hi\n```\n\n```mermaid\ngraph TD\nc --> d --> e\n```\n', 'notes.md'); assert.deepEqual(v.links, ['c->d', 'd->e']); assert.equal(v.pages.length, 4); assert.match(v.toast, /3 Mermaid charts/);
+  assert.equal(await app.page.evaluate(() => { undo(); return doc.pages.length; }), 1); assert.match((await imp('# Only text\n\nNothing here.', 'x.md')).toast, /text as notes/); });
 test('draw.io: labels in blocks, layers, groups, ports, backgrounds and pools', async () => {
   const cell = (id, style, x, y, w, h, o = {}) => `<mxCell id="${id}" value="${o.v || ''}" style="${style}" vertex="1" parent="${o.p || '1'}"><mxGeometry x="${x}" y="${y}" width="${w}" height="${h}" as="geometry"${o.rel ? ' relative="1"' : ''}>${o.off ? `<mxPoint x="${o.off[0]}" y="${o.off[1]}" as="offset"/>` : ''}</mxGeometry></mxCell>`, edge = (id, s, t) => `<mxCell id="${id}" style="" edge="1" parent="1" source="${s}" target="${t}"><mxGeometry relative="1" as="geometry"/></mxCell>`;
   const x = `<mxfile><diagram name="P"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" value="Base" parent="0"/><mxCell id="L2" value="Hidden" parent="0" visible="0"/><mxCell id="L3" value="Fixed" parent="0" style="locked=1"/>${cell('bg', 'rounded=0;fillColor=#eeeeee', 0, 0, 600, 400)}${cell('a', 'rounded=0', 40, 40, 100, 50, { v: 'SW1&lt;div&gt;10.0.0.5&lt;/div&gt;' })}${cell('b', 'rounded=0', 300, 200, 100, 50, { v: 'B' })}${cell('g', 'group', 700, 100, 200, 100)}${cell('g1', 'ellipse', 10, 10, 60, 40, { v: 'in group', p: 'g' })}${cell('port', 'ellipse', 1, 0.5, 10, 10, { v: 'P1', p: 'b', rel: 1, off: [-5, -5] })}${cell('h', 'rounded=0', 0, 500, 50, 50, { v: 'H', p: 'L2' })}${edge('e1', 'a', 'b')}${edge('e2', 'b', 'g')}</root></mxGraphModel></diagram></mxfile>`;
@@ -125,3 +125,6 @@ test('cables lead around shapes after an import, follow a move, and leave hand-m
 test('a bend moved by hand becomes the user\'s own', async () => {
   const at = await app.page.evaluate(() => { blank(); buildFromText('a -- b\nb -- c\na -- c', false); const [a, b, c] = pg().nodes; a.x = 100; b.x = 300; c.x = 500; a.y = b.y = c.y = 200; pg().edges.forEach(e => { e.pts = []; delete e.auto; }); routeAround(); commit(); render(); fit(); const e = pg().edges.find(e => e.auto); if (!e) return null; selectOnly([e.id]); render(); const q = toScreen(e.pts[0].x, e.pts[0].y); return { id: e.id, x: q.x, y: q.y }; }); assert.ok(at, 'the cable from a to c goes around b');
   await app.page.waitForTimeout(100); await app.page.mouse.move(at.x, at.y); await app.page.mouse.down(); await app.page.mouse.move(at.x + 25, at.y - 30, { steps: 4 }); await app.page.mouse.up(); assert.deepEqual(await app.page.evaluate(id => [edgeById(id).auto === undefined, edgeById(id).pts.length > 0], at.id), [true, true]); });
+test('hard names survive the way out to Mermaid and back', async () => {
+  const names = ['a"b', '```', 'back`tick', '#quot;', '#35;', 'a|b', 'a;b', '[x]', '<b>x</b>', 'a --> b', 'end', 'ünï 漢字 🙂'];
+  const r = await app.page.evaluate(async names => { openDoc(newDoc()); const P = pg(), mk = (t, i) => ({ id: 'n' + i, kind: 'shape', type: 'rect', x: i * 200, y: 0, w: 120, h: 60, rot: 0, label: t, style: defaultStyle('shape'), data: {}, layer: P.layers[0].id }); P.nodes.push(...names.map(mk)); commit(); const t = exportMermaid(); openDoc(newDoc()); await importText(t, 'a.mmd'); return pg().nodes.map(n => n.label); }, names); assert.deepEqual(r, names); });
