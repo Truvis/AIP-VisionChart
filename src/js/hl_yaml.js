@@ -288,7 +288,7 @@ function hlyRackPage(spec,racked,mainPage){const p=newPage(uniquePageName('Racks
   for(const nm of names){const def=spec.racks.find(r=>r.name===nm)||{units:Math.max(12,...racked.filter(d=>d.rack.name===nm).map(d=>(d.rack.u||1)+(d.rack.height||1)))};const it=LIB.find(i=>i.id==='z_rack');const r=makeNode(it,0,0);
     r.style.units=def.units||12;r.h=36+r.style.units*20;Object.assign(r,{x,y:120,label:nm,layer:p.layers[0].id});p.nodes.unshift(r);RK[nm]=r;x+=r.w+300;}
   const type=d=>d.role==='switch'?((+d.ports?.count||24)>24?'r_sw1u48':'r_sw1u'):d.role==='firewall'?'r_fw1u':d.role==='patch'?'r_patch1u':d.role==='power'?'r_ups2u':d.role==='nas'?'r_nas2u':(d.rack.height>=4?'r_srv4u':d.rack.height>=2?'r_srv2u':'r_srv1u');
-  {for(const d of racked){const r=RK[d.rack.name];const it=LIB.find(i=>i.id===type(d));const n=makeNode(it,r.x+r.w/2,r.y+60);n.layer=p.layers[0].id;n.label=d.name;if(d.ip)n.data.ip=d.ip;if(d.model)n.data.model=d.model;p.nodes.push(n);
+  {for(const d of racked){const r=RK[d.rack.name];const it=LIB.find(i=>i.id===type(d));const n=makeNode(it,r.x+r.w/2,r.y+60);if(d.rack.height>0){n.style.u=Math.min(d.rack.height,30);n.h=n.style.u*20;}n.layer=p.layers[0].id;n.label=d.name;if(d.ip)n.data.ip=d.ip;if(d.model)n.data.model=d.model;p.nodes.push(n);
       const U=devU(n),units=unitsOf(r);let slot=d.rack.u?units-d.rack.u-U+1:-1;const occ=occupancy(r,p,n);const fits=s=>s>=0&&s+U<=units&&occ.slice(s,s+U).every(v=>!v);if(!fits(slot))slot=findSlot(r,U,'top',p,n);if(slot>=0)placeAt(r,n,slot);else{n.x=r.x+r.w+24;}}}
   return p;}
 // Add the spec's VLANs to the document's VLAN group (keeping existing names and colours).
@@ -366,7 +366,7 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
     if(r.ssids.length)o.ssids=r.ssids;if(r.pools.length)o.pools=r.pools.map(p=>({name:p.name,layout:p.layout,used_pct:p.pct!=null&&p.pct!==''?+p.pct:undefined,used:p.used,note:p.note,vdevs:p.groups&&p.groups.length?p.groups.map(q=>({kind:q.kind,count:q.count!=null&&q.count!==''?+q.count:undefined,label:q.label,note:q.sub})):undefined,disks:p.disks&&p.disks.length?p.disks.map(q=>({name:q.name,role:q.role,used:q.used,size:q.size,free:q.free,used_pct:q.pct!=null&&q.pct!==''?+q.pct:undefined})):undefined}));
     const ifs=r.interfaces.filter(i=>i.name&&!i.parent);if(ifs.length)o.interfaces=ifs.map(i=>({name:i.name,mode:i.mode,vlan:i.vlan,vlans:i.vlans,ip:i.ip,mac:i.mac,note:i.note}));
     if(r.ports){const map=r.ports.list.filter(q=>q.label||q.untagged||q.tagged||q.speed).map(q=>({port:q.num,label:q.label,untagged:q.untagged,tagged:q.tagged,speed:q.speed}));o.ports={count:r.ports.count,sfp:r.ports.sfp||undefined,map:map.length?map:undefined};}
-    if(r.rack)o.rack={name:r.rack.name,u:r.rack.u,height:r.rack.height>1?r.rack.height:undefined};
+    if(r.rack)o.rack={name:r.rack.name,u:r.rack.u,height:r.rack.height||undefined};   // always: a UPS or NAS without one would come back 2U high
     /* canonical order (ungrouped first, then groups A–Z, then by ID): exporting the same homelab twice gives the same text */
     if(!guest&&r.guests.length)o.guests=r.guests.slice().sort((a,b)=>((a.group?1:0)-(b.group?1:0))||a.group.localeCompare(b.group)||((parseInt(a.gid,10)||1e9)-(parseInt(b.gid,10)||1e9))||a.name.localeCompare(b.name)).map(g=>dev(g,true));
     return o;};

@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-J9ZD3abHlqytRnNp/JBxgNDnPb1VHm2qoWX+E51m0xE='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-B3qZHwee+EQGukRIu2avEF4icJreU6+3ejAqaD2mb3c='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -8119,7 +8119,7 @@ const _ciH0=cleanItems;cleanItems=function(nodes){const keep=new Map();
   const r=_ciH0.apply(this,arguments);let fixed=0;
   for(const n of r.nodes){const pi=keep.get(n);
     if(pi&&n.portInfo)for(const k of Object.keys(n.portInfo)){const v=pi[k];if(!v||typeof v!=='object')continue;
-      for(const f of['untagged','tagged','speed']){if(v[f]==null||v[f]==='')continue;const s=String(v[f]).trim().slice(0,120);
+      for(const f of['untagged','tagged','speed']){if(v[f]==null||v[f]==='')continue;let s=String(v[f]).trim().slice(0,20480);if(f==='tagged'&&s.length>120)s=compactVlans(parseVlans(s));
         if(f==='speed'?HL_SPEEDS.includes(s):f==='untagged'?/^\d{1,4}$/.test(s):/^[\d\s,;\-]*$/.test(s))n.portInfo[k][f]=s;else fixed++;}}
     fixed+=hlCleanNodeData(n);}
   for(const e of r.edges)fixed+=hlCleanEdgeData(e);r.fixed+=fixed;return r;};
@@ -8329,7 +8329,7 @@ function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=
     const k=edgeNet(e,p);const L={from:A,to:B,fromPort:hlPortName(a,e.s.port,e,'s'),toPort:hlPortName(b,e.t.port,e,'t'),fromPid:e.s.port||'',toPid:e.t.port||'',speed:e.data?.speed||'',medium:e.data?.medium||(e.style?.dash&&!A.hostKey&&!B.hostKey?'logical':''),
       vlans:k.vlans?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
     const sig=[A.key,L.fromPort,B.key,L.toPort,p.id,e.id].join('|');if(seenL.has(sig))continue;seenL.add(sig);links.push(L);
-    for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=L.vlans.filter(v=>v!==L.native).join(',');if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
+    for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=compactVlans(new Set(L.vlans.filter(v=>v!==L.native)));if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
   const vlans=hlVlanInfo();const used=new Map();const bump=v=>{if(v)used.set(String(v),(used.get(String(v))||0)+1);};
   for(const r of recs){parseVlans(r.vlan).forEach(bump);}for(const v of vlans)v.count=used.get(v.id)||0;
   const racks=[];for(const p of scopePages)for(const r of p.nodes)if(typeof isRack==='function'&&isRack(r))racks.push({name:hlTrim(r.label)||'Rack',units:unitsOf(r),page:p.name,devices:devicesIn(r,p).map(n=>({name:hlTrim(n.label)||kindName(n),u:uLabel(r,n),height:devU(n),type:n.type})).sort((a,b)=>b.u-a.u)});
@@ -8640,7 +8640,7 @@ function hlyRackPage(spec,racked,mainPage){const p=newPage(uniquePageName('Racks
   for(const nm of names){const def=spec.racks.find(r=>r.name===nm)||{units:Math.max(12,...racked.filter(d=>d.rack.name===nm).map(d=>(d.rack.u||1)+(d.rack.height||1)))};const it=LIB.find(i=>i.id==='z_rack');const r=makeNode(it,0,0);
     r.style.units=def.units||12;r.h=36+r.style.units*20;Object.assign(r,{x,y:120,label:nm,layer:p.layers[0].id});p.nodes.unshift(r);RK[nm]=r;x+=r.w+300;}
   const type=d=>d.role==='switch'?((+d.ports?.count||24)>24?'r_sw1u48':'r_sw1u'):d.role==='firewall'?'r_fw1u':d.role==='patch'?'r_patch1u':d.role==='power'?'r_ups2u':d.role==='nas'?'r_nas2u':(d.rack.height>=4?'r_srv4u':d.rack.height>=2?'r_srv2u':'r_srv1u');
-  {for(const d of racked){const r=RK[d.rack.name];const it=LIB.find(i=>i.id===type(d));const n=makeNode(it,r.x+r.w/2,r.y+60);n.layer=p.layers[0].id;n.label=d.name;if(d.ip)n.data.ip=d.ip;if(d.model)n.data.model=d.model;p.nodes.push(n);
+  {for(const d of racked){const r=RK[d.rack.name];const it=LIB.find(i=>i.id===type(d));const n=makeNode(it,r.x+r.w/2,r.y+60);if(d.rack.height>0){n.style.u=Math.min(d.rack.height,30);n.h=n.style.u*20;}n.layer=p.layers[0].id;n.label=d.name;if(d.ip)n.data.ip=d.ip;if(d.model)n.data.model=d.model;p.nodes.push(n);
       const U=devU(n),units=unitsOf(r);let slot=d.rack.u?units-d.rack.u-U+1:-1;const occ=occupancy(r,p,n);const fits=s=>s>=0&&s+U<=units&&occ.slice(s,s+U).every(v=>!v);if(!fits(slot))slot=findSlot(r,U,'top',p,n);if(slot>=0)placeAt(r,n,slot);else{n.x=r.x+r.w+24;}}}
   return p;}
 // Add the spec's VLANs to the document's VLAN group (keeping existing names and colours).
@@ -8718,7 +8718,7 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
     if(r.ssids.length)o.ssids=r.ssids;if(r.pools.length)o.pools=r.pools.map(p=>({name:p.name,layout:p.layout,used_pct:p.pct!=null&&p.pct!==''?+p.pct:undefined,used:p.used,note:p.note,vdevs:p.groups&&p.groups.length?p.groups.map(q=>({kind:q.kind,count:q.count!=null&&q.count!==''?+q.count:undefined,label:q.label,note:q.sub})):undefined,disks:p.disks&&p.disks.length?p.disks.map(q=>({name:q.name,role:q.role,used:q.used,size:q.size,free:q.free,used_pct:q.pct!=null&&q.pct!==''?+q.pct:undefined})):undefined}));
     const ifs=r.interfaces.filter(i=>i.name&&!i.parent);if(ifs.length)o.interfaces=ifs.map(i=>({name:i.name,mode:i.mode,vlan:i.vlan,vlans:i.vlans,ip:i.ip,mac:i.mac,note:i.note}));
     if(r.ports){const map=r.ports.list.filter(q=>q.label||q.untagged||q.tagged||q.speed).map(q=>({port:q.num,label:q.label,untagged:q.untagged,tagged:q.tagged,speed:q.speed}));o.ports={count:r.ports.count,sfp:r.ports.sfp||undefined,map:map.length?map:undefined};}
-    if(r.rack)o.rack={name:r.rack.name,u:r.rack.u,height:r.rack.height>1?r.rack.height:undefined};
+    if(r.rack)o.rack={name:r.rack.name,u:r.rack.u,height:r.rack.height||undefined};   // always: a UPS or NAS without one would come back 2U high
     /* canonical order (ungrouped first, then groups A–Z, then by ID): exporting the same homelab twice gives the same text */
     if(!guest&&r.guests.length)o.guests=r.guests.slice().sort((a,b)=>((a.group?1:0)-(b.group?1:0))||a.group.localeCompare(b.group)||((parseInt(a.gid,10)||1e9)-(parseInt(b.gid,10)||1e9))||a.name.localeCompare(b.name)).map(g=>dev(g,true));
     return o;};

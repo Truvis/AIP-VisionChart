@@ -90,7 +90,7 @@ const _ciH0=cleanItems;cleanItems=function(nodes){const keep=new Map();
   const r=_ciH0.apply(this,arguments);let fixed=0;
   for(const n of r.nodes){const pi=keep.get(n);
     if(pi&&n.portInfo)for(const k of Object.keys(n.portInfo)){const v=pi[k];if(!v||typeof v!=='object')continue;
-      for(const f of['untagged','tagged','speed']){if(v[f]==null||v[f]==='')continue;const s=String(v[f]).trim().slice(0,120);
+      for(const f of['untagged','tagged','speed']){if(v[f]==null||v[f]==='')continue;let s=String(v[f]).trim().slice(0,20480);if(f==='tagged'&&s.length>120)s=compactVlans(parseVlans(s));
         if(f==='speed'?HL_SPEEDS.includes(s):f==='untagged'?/^\d{1,4}$/.test(s):/^[\d\s,;\-]*$/.test(s))n.portInfo[k][f]=s;else fixed++;}}
     fixed+=hlCleanNodeData(n);}
   for(const e of r.edges)fixed+=hlCleanEdgeData(e);r.fixed+=fixed;return r;};
@@ -300,7 +300,7 @@ function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=
     const k=edgeNet(e,p);const L={from:A,to:B,fromPort:hlPortName(a,e.s.port,e,'s'),toPort:hlPortName(b,e.t.port,e,'t'),fromPid:e.s.port||'',toPid:e.t.port||'',speed:e.data?.speed||'',medium:e.data?.medium||(e.style?.dash&&!A.hostKey&&!B.hostKey?'logical':''),
       vlans:k.vlans?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
     const sig=[A.key,L.fromPort,B.key,L.toPort,p.id,e.id].join('|');if(seenL.has(sig))continue;seenL.add(sig);links.push(L);
-    for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=L.vlans.filter(v=>v!==L.native).join(',');if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
+    for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=compactVlans(new Set(L.vlans.filter(v=>v!==L.native)));if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
   const vlans=hlVlanInfo();const used=new Map();const bump=v=>{if(v)used.set(String(v),(used.get(String(v))||0)+1);};
   for(const r of recs){parseVlans(r.vlan).forEach(bump);}for(const v of vlans)v.count=used.get(v.id)||0;
   const racks=[];for(const p of scopePages)for(const r of p.nodes)if(typeof isRack==='function'&&isRack(r))racks.push({name:hlTrim(r.label)||'Rack',units:unitsOf(r),page:p.name,devices:devicesIn(r,p).map(n=>({name:hlTrim(n.label)||kindName(n),u:uLabel(r,n),height:devU(n),type:n.type})).sort((a,b)=>b.u-a.u)});
