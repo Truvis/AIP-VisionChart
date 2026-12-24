@@ -202,7 +202,7 @@ function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div c
 /* ---------- import: files (jb_import.js decides what a file is) ---------- */
 // One hidden file input for File > Open: VisionChart JSON, draw.io / XML, CSV, Mermaid or text.
 const fileAny=document.createElement('input');fileAny.type='file';fileAny.id='fileAny';fileAny.hidden=true;fileAny.accept='.json,.drawio,.xml,.csv,.txt,.mmd,application/json,text/csv,text/xml';document.body.appendChild(fileAny);
-fileAny.addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let t;try{t=await f.text();}catch(_){return toast('Couldn’t read that file');}await importText(t,f.name);});
+fileAny.addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(f)await importFile(f);});
 // Reads any supported file and hands it to the right importer; defined in jb_import.js.
 let importText,importCSV,parseCSV,openImportCSV,buildFromMermaid;
 /* raw DEFLATE (RFC 1951) decoder, used when the browser has no DecompressionStream('deflate-raw')
@@ -425,7 +425,7 @@ function printDiagram(all){const old=document.getElementById('printArea');if(old
 // & replace), View (line jumps, rulers, mouse-wheel behaviour, colour by), Arrange (wrap in zone,
 // fit zone), Insert (tables) and Reports (check diagram).
 (function(){const fl=MENUS[0][1],vw=MENUS[2][1],ar=MENUS[3][1],ins=MENUS[4][1],rp=MENUS[5][1],ed=MENUS[1][1];
-  MENUS[0][1]=()=>{const a=fl().map(x=>x.l==='Open file…'?Object.assign({},x,{l:'Open file… (VisionChart, draw.io, CSV)',a:()=>fileAny.click()}):x);const i=a.findIndex(x=>x.l==='Import image…');
+  MENUS[0][1]=()=>{const a=fl().map(x=>x.l==='Open file…'?Object.assign({},x,{l:'Open or import a file…',a:()=>fileAny.click()}):x);const i=a.findIndex(x=>x.l==='Import image…');
     a.splice(i,0,{l:'Import CSV inventory…',a:openImportCSV});const j=a.findIndex(x=>x.l==='Save in this browser');a.splice(j+1,0,{l:'Save a copy in this browser…',a:saveCopy},{l:'Open a saved copy…',a:openSaved});
     if(STANDALONE)a.push({l:'Print…',k:'Ctrl+P',a:()=>printDiagram(false)});return a;};
   MENUS[1][1]=()=>{const a=ed();const i=a.findIndex(x=>x.l==='Find…');if(i>=0)a[i]=Object.assign({},a[i],{l:'Find & replace…'});return a;};
@@ -440,5 +440,5 @@ window.addEventListener('keydown',e=>{if(isTyping(e.target))return;if((e.ctrlKey
 /* drag-and-drop files onto the canvas */
 stage.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';}});
 // Dropped images become image nodes; any other file goes through importText.
-stage.addEventListener('drop',async e=>{const f=e.dataTransfer.files[0];if(!f)return;e.preventDefault();if(f.type.startsWith('image/'))readImage(f);else await importText(await f.text(),f.name);});
+stage.addEventListener('drop',async e=>{const f=e.dataTransfer.files[0];if(!f)return;e.preventDefault();await importFile(f,true);});
 

@@ -54,7 +54,9 @@ Mac or iPhone.
 
 `tools/compat.js` goes through the app in one browser: start, dialogs, every import format, undo, layout, search,
 checks, themes, every export format, the visual reports, redaction, autosave, drawing by hand with real mouse and
-keyboard input, and a reload. It reports 24 checks and runs in old versions, too.
+keyboard input, and a reload. It runs in old versions, too, and reports 29 checks: 24 at first, and five more since
+the import of other tools' formats, notes and pictures was added. The table below is from the run with 24. The run
+with 29 was repeated in Chrome 80 and 86, Firefox 78, WebKit 14.0 and Chromium 159; all pass.
 
 ```bash
 node tools/compat.js chromium

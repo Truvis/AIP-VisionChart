@@ -57,16 +57,18 @@ the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | You have | Do this | You get |
 |---|---|---|
 | an asset list in Excel | copy the cells, **File → Import CSV** | zones by subnet, icons, links, and a check for duplicate or misplaced addresses |
-| a Mermaid chart in a wiki | open the file or paste it under **Import from text** | an editable diagram with nested zones |
+| a drawing from another tool | open or drop the file: Visio, PowerPoint, LibreOffice Draw, draw.io, Lucidchart, Excalidraw, tldraw, Obsidian Canvas, Gliffy, yEd, BPMN, mind maps, SVG | the same drawing with real shapes and connectors |
+| a chart as code | open or paste Mermaid, PlantUML, Graphviz DOT or D2 | an editable diagram with nested zones |
+| notes of a meeting, a list, a mail | paste them on the canvas | the things in them and how they are connected; everything else as notes beside them |
 | a draw.io file | drag it onto the canvas | the same pages, with shapes, containers and shape data |
 | a homelab | describe it in YAML, or import a `.homelab.json` | diagram, host pages, architecture board, IP plan |
-| only a picture of a diagram | **Import from an image** | a layer to trace, or a prompt that turns the picture into importable YAML |
+| only a picture of a diagram | **Import from a picture** | the boxes and lines as shapes (you type the names), a layer to trace, or the answer of an AI you choose |
 | a change to plan | save a named version, change the diagram | history with previews and one-click restore (Docker) |
 | to post it publicly | choose **Hide before sharing** | internet names, addresses, MACs, Wi-Fi names and owners hidden in the export; look it over before you post it (see below) |
 
 ### Import
 
-Type this under **File → Import from text**:
+Type this under **File → Import from text or notes**, or paste anything else there:
 
 ```text
 internet -> fw01 : WAN
@@ -389,9 +391,8 @@ so the browser itself refuses any fetch, script, stylesheet, font or image from 
 one script: the application, named by its hash.
 Data leaves the page only when you act. Exports are files you save. A link you click (an
 ATT&CK technique reference, or a URL you put on a shape) opens in a new tab; only `http`, `https` and
-`mailto` links are opened. The "import from an
-image" route gives you a prompt to paste into an AI tool of your choice. The app never sends
-anything itself.
+`mailto` links are opened. "Import from a picture"
+can give you a prompt to paste into an AI tool of your choice; the app never sends anything itself.
 
 Opened files are treated as untrusted input. `src/js/zs_sanitize.js` whitelists every value that
 reaches the markup, images must be `data:` URIs, and YAML is parsed with js-yaml's CORE schema
@@ -449,10 +450,11 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 86 tests: importing, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 109 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
-| Compatibility | `npm run test:compat` | a scenario of 24 checks that also runs in browsers from 2020 |
+| Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
+| Full disk | `npm run test:server-full` | a browser against a server whose volume really is full, including a restart |
 | Measurement | `npm run measure` | the numbers in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
 To run them you need Node 20 or later:
@@ -521,7 +523,15 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `j_more.js` | tables, zones, drill-down links, rulers, checks, saved copies, draw.io import and export, print |
 | `ja_layout.js` | automatic layout that keeps zones around their members |
 | `ja_route.js` | leads cables around shapes after an import or Auto layout |
-| `jb_import.js` | text, Mermaid and CSV import, CSV export, file type detection, icon guessing |
+| `jb_import.js` | text, Mermaid flowchart and CSV import, CSV export, icon guessing |
+| `jc_graph.js` | shared part of all readers for other tools: ZIP, XML, colours, building the page, the report |
+| `jd_office.js` | Visio, PowerPoint, LibreOffice Draw, Excel, Word |
+| `je_boards.js` | Excalidraw, tldraw, JSON Canvas, Gliffy, Lucidchart CSV |
+| `jf_lang.js` | Graphviz DOT, PlantUML, D2, further Mermaid charts |
+| `jg_xml.js` | GraphML (yEd), BPMN, mind maps, SVG drawings |
+| `jh_notes.js` | loose notes, lists, tables, drawings made of characters |
+| `ji_picture.js` | shapes in pictures, naming them, built-in AI |
+| `jz_open.js` | opening and pasting anything |
 | `k_themes.js`, `kk_themes2.js` | theme engine, themes, picker, theme maker |
 | `l_net.js` | subnets, inherited network settings, network checks and report |
 | `m_find.js` | find and replace across every field |
@@ -570,8 +580,14 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 86 of 86 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 109 of 109 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
+- **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
+  original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
+  here, among them 37 with difficult names. Visio, PowerPoint and LibreOffice files were tested with samples written
+  after the specifications, Gliffy files and Lucidchart CSV with samples from general knowledge only.
+- **Pictures.** In 28 drawn test pictures (line widths, colours, areas, dashes, labels, arrow heads) every shape and
+  connector is found. Real photos are harder; look the result over.
 - **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
   open, draw, export and check without an error.
 - **Hostile files.** No script payload became live in any template, dialog, report or import format, and with the
@@ -580,6 +596,8 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   with a read-only file system, no capabilities and 256 MB of memory. In that memory, eight 25 MB diagrams can be
   saved at once (peak about 170 MB), and 6,000 half-open sign-ins leave it at 16 MB. The backup was restored into a
   new Compose volume with the documented command.
+- **Full disk.** With the volume really full nothing stored was damaged, all diagrams stayed readable, the server
+  started again, and the waiting change was saved once two diagrams were deleted.
 - **Upgrades.** 33 or more pages made with each of the three earlier versions, among them all templates, open unchanged in
   this one, from the browser's storage and from a file, and open again in the old version after editing.
 - **Several people.** Six browsers changed one diagram at the same time, with 26 conflicts: every confirmed change is

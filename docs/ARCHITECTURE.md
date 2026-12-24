@@ -153,6 +153,15 @@ an opened file. Hiding or leaving the page saves at once. Tabs of one browser sh
 
 ## Import and layout
 
+`importFile()` in `jz_open.js` looks at the first bytes: archives and pictures are told apart there, everything else goes
+to `importText()` as text. The readers for other tools (`jd_office.js`, `je_boards.js`, `jf_lang.js`, `jg_xml.js`,
+`jh_notes.js`, `ji_picture.js`) register in `FILE_READERS` with a test and a function that returns the simple form
+described at the top of `jc_graph.js`: pages of nodes, edges and notes. `graphPage()` does the rest for all of them:
+colours, icons, zones, data fields, cleaning, layout when there are no positions, cable routing, notes, one undo step
+and the message about what was left out. A new format needs only a reader. `assemble()` in `jg_xml.js` makes such a page
+out of loose boxes, lines and texts. Text is tidied before patterns are applied to it, and very long lines are not
+parsed at all, so that no file can freeze the page.
+
 `importText()` in `jb_import.js` decides what a file is. Each importer turns its format into plain nodes,
 connectors and a map from shape to zone, then calls `finishImport()`, which cleans the items with
 `cleanItems()`, lays them out, adds the page and commits once. To add a JSON format, push

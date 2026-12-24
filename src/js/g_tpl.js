@@ -194,8 +194,9 @@ let csvq,exportCSV;   // defined in jb_import.js, next to the importer that read
 // Mermaid flowchart of a page. Each shape is assigned to the smallest container whose box holds
 // its centre, and containers become subgraphs. Shape types map to the closest Mermaid node shapes;
 // dashed connectors become dotted arrows and connectors without an end arrow become plain links.
-// #lt; is Mermaid's way to write <.
-function exportMermaid(p=pg()){const id=n=>'n_'+n.id.replace(/\W/g,'');const lab=s=>String(s||' ').replace(/"/g,"'").replace(/</g,'#lt;').replace(/\s*[\r\n]+\s*/g,'<br/>');let o=['flowchart LR'];
+// #lt; is Mermaid's way to write <. A backtick after the quote would start Markdown, and #35; keeps a name such as
+// “#quot;” as it is.
+function exportMermaid(p=pg()){const id=n=>'n_'+n.id.replace(/\W/g,'');const lab=s=>String(s||' ').replace(/#(?=\w+;)/g,'#35;').replace(/"/g,'#quot;').replace(/`/g,'#96;').replace(/</g,'#lt;').replace(/\s*[\r\n]+\s*/g,'<br/>');let o=['flowchart LR'];
   const conts=p.nodes.filter(n=>n.kind==='container');const owner={};p.nodes.forEach(n=>{if(n.kind==='container')return;const c=center(n);let best=null;for(const z of conts){const b=nodeBox(z);if(inside({x:c.x,y:c.y,w:0,h:0},b)&&(!best||b.w*b.h<nodeBox(best).w*nodeBox(best).h))best=z;}owner[n.id]=best?best.id:null;});
   const shapeOf=n=>n.kind==='shape'?({ellipse:'(["%"])',circle:'(("%"))',process:'(("%"))',diamond:'{"%"}',cylinder:'[("%")]',datastore:'[("%")]',terminator:'(["%"])',hexagon:'{{"%"}}',parallelogram:'[/"%"/]'}[n.type]||'["%"]'):'["%"]';
   const line=n=>`    ${id(n)}${shapeOf(n).replace('%',lab(n.label||kindName(n))+(n.data?.ip?'<br/>'+lab(n.data.ip):''))}`;
@@ -293,8 +294,8 @@ core-sw -- wifi-ap
 pve01 -> docker01 -> splunk : syslog
 zone Servers 192.168.10.0/24: pve01, nas01, docker01
 zone SOC: splunk`;
-  openDialog('Import from text',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>, or paste a Mermaid flowchart. Use <span class="mono">--</span> for a link without an arrow. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
+  openDialog('Import from text or notes',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>, or paste anything: notes, a list, a table, an ASCII drawing, Mermaid, PlantUML, DOT, D2… Use <span class="mono">--</span> for a link without an arrow. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
   $('#ftIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});
-  $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;closeDialog();try{buildFromText(txt,newPg);}catch(err){toast('Couldn’t build that: '+err.message,7000);}};}
+  $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;const T=parseTopology(txt);closeDialog();if(MM_HEAD.test(txt)||T.nodes.size&&!T.skipped.length){try{buildFromText(txt,newPg);}catch(err){toast('Couldn’t build that: '+err.message,7000);}}else importText(txt,'');};}
 // Text to shapes and icon guessing: defined in jb_import.js.
 let guessItem,buildFromText;

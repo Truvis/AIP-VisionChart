@@ -22,11 +22,7 @@ let iconSets=[];
 // archive comment of up to 64 KB), walk the central directory, and extract image entries that
 // are stored (method 0) or deflated (method 8, via inflateBytes from j_more.js). Folders, macOS
 // metadata (__MACOSX) and hidden files are skipped. No ZIP64 or encryption support.
-async function unzip(buf){const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65557);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break;}
-  if(e<0)throw new Error('not a zip file');const n=dv.getUint16(e+10,true);let off=dv.getUint32(e+16,true);const out=[];const td=new TextDecoder();
-  for(let k=0;k<n;k++){if(dv.getUint32(off,true)!==0x02014b50)break;const method=dv.getUint16(off+10,true),csize=dv.getUint32(off+20,true),nl=dv.getUint16(off+28,true),xl=dv.getUint16(off+30,true),cl=dv.getUint16(off+32,true),lho=dv.getUint32(off+42,true);
-    const name=td.decode(u8.subarray(off+46,off+46+nl));off+=46+nl+xl+cl;if(name.endsWith('/'))continue;const lnl=dv.getUint16(lho+26,true),lxl=dv.getUint16(lho+28,true);const data=u8.subarray(lho+30+lnl+lxl,lho+30+lnl+lxl+csize);
-    out.push({name,method,data});}
+async function unzip(buf){const out=zipDir(buf);
   const res=[];let left=100<<20;for(const f of out){   // 4 MB for one icon and 100 MB in all: several entries may point at the same data
     if(left<=0)throw new Error('it unpacks to more than 100 MB');if(!/\.(svg|png|jpe?g|gif|webp)$/i.test(f.name)||/(^|\/)(__MACOSX|\.)/.test(f.name))continue;let bytes=f.data;
     if(f.method===8)try{bytes=await inflateBytes(f.data,4<<20);}catch(_){left-=4<<20;continue;}else if(f.method!==0)continue;left-=bytes.length;if(bytes.length>4<<20)continue;res.push({name:f.name,bytes});}
