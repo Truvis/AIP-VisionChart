@@ -409,8 +409,7 @@ svg.addEventListener('pointermove',e=>{
 function beginDrag(e){
   if(op.type==='move'){
     if(op.alt){const copies=duplicate(selNodes(),selEdges(),0,true);selectOnly(copies);}   // no step of its own: the drag commits
-    const ids=new Set(selNodes().filter(n=>!n.locked&&editable(n)).map(n=>n.id));
-    for(const id of [...ids]){const c=nodeById(id);if(c.kind==='container'&&c.style.carry!==false){const cb=nodeBox(c);for(const n of pg().nodes)if(!ids.has(n.id)&&!n.locked&&editable(n)&&n!==c&&inside(nodeBox(n),cb)&&!(n.kind==='rackdev'&&c.type==='rack'&&typeof rackOf==='function'&&rackOf(n)!==c))ids.add(n.id);}}
+    const ids=movingIds(selNodes());
     if(!ids.size){op.type='none';return;}   // everything selected is locked
     op.ids=[...ids];op.orig={};op.ids.forEach(id=>{const n=nodeById(id);op.orig[id]={x:n.x,y:n.y};});
     op.box=unionBox(op.ids.map(id=>nodeBox(nodeById(id))));op.eorig={};
@@ -622,7 +621,7 @@ let pasteN=0,pasteTs=0;function pasteOff(ts){if(ts!==pasteTs){pasteTs=ts;pasteN=
 function duplicate(nodes,edges,off=20,noCommit){const f=fragmentOf(nodes||selNodes(),edges||selEdges());return pasteFragment(f,null,null,off,noCommit);}
 // Duplicate a node next to itself on one side and connect the two (the quick-add arrows).
 function cloneDir(id,side){const n=nodeById(id);if(!n)return;const gap=n.kind==='icon'?110:70;const d=PORTS[side];const c=clone(n);c.id=uid();c.x=n.x+d[2]*(n.w+gap);c.y=n.y+d[3]*(n.h+gap+(n.kind==='icon'&&side==='s'?20:0));
-  c.data={};c.group=undefined;addNodes([c]);const opp={n:'s',s:'n',e:'w',w:'e'}[side];pg().edges.push(makeEdge({id:n.id,port:side},{id:c.id,port:opp}));commit();renderProps();}
+  c.data={};for(const k of['group','ifaces','portInfo','locked'])delete c[k];addNodes([c]);const opp={n:'s',s:'n',e:'w',w:'e'}[side];pg().edges.push(makeEdge({id:n.id,port:side},{id:c.id,port:opp}));commit();renderProps();}
 // Bring forward / send backward / to front / to back, within the node and edge lists.
 function zOrder(kind){const p=pg();const ids=new Set(sel);const arrs=[p.nodes,p.edges];for(const arr of arrs){const picked=arr.filter(o=>ids.has(o.id));if(!picked.length)continue;
   if(kind==='front'){const rest=arr.filter(o=>!ids.has(o.id));arr.length=0;arr.push(...rest,...picked);}
@@ -630,19 +629,39 @@ function zOrder(kind){const p=pg();const ids=new Set(sel);const arrs=[p.nodes,p.
   else if(kind==='fwd'){for(let i=arr.length-2;i>=0;i--)if(ids.has(arr[i].id)&&!ids.has(arr[i+1].id))[arr[i],arr[i+1]]=[arr[i+1],arr[i]];}
   else{for(let i=1;i<arr.length;i++)if(ids.has(arr[i].id)&&!ids.has(arr[i-1].id))[arr[i],arr[i-1]]=[arr[i-1],arr[i]];}}
   commit();requestRender();}
+// Everything that moves when these shapes move: a zone takes along what is inside it (unless "carry contents" is off),
+// and what is locked stays. Dragging, the arrow keys, Align and Distribute all follow this one rule.
+function movingIds(nodes){const ids=new Set(nodes.filter(n=>!n.locked&&editable(n)).map(n=>n.id));
+  for(const id of [...ids]){const c=nodeById(id);if(c.kind==='container'&&c.style.carry!==false){const cb=nodeBox(c);for(const n of pg().nodes)if(!ids.has(n.id)&&!n.locked&&editable(n)&&n!==c&&inside(nodeBox(n),cb)&&!(n.kind==='rackdev'&&c.type==='rack'&&typeof rackOf==='function'&&rackOf(n)!==c))ids.add(n.id);}}
+  return ids;}
+// Move shapes, each by its own [dx, dy]. The bends of a connector go along when both of its ends move by the same amount.
+function shiftNodes(by){for(const[id,[dx,dy]]of by){const n=nodeById(id);n.x+=dx;n.y+=dy;}
+  for(const e of pg().edges){const a=e.s.id&&by.get(e.s.id),b=e.t.id&&by.get(e.t.id);if(a&&b&&Math.abs(a[0]-b[0])<.01&&Math.abs(a[1]-b[1])<.01)e.pts=e.pts.map(q=>({x:q.x+a[0],y:q.y+a[1]}));}}
+// What Align and Distribute place: single shapes, and as one piece each a zone with its contents and a group. When the
+// selection is just one group, its members are placed one by one.
+function arrangeUnits(){const ns=selNodes().filter(n=>!n.locked&&editable(n)),inZone=new Set();
+  for(const c of ns)if(c.kind==='container'&&c.style.carry!==false){const ids=movingIds([c]);ids.delete(c.id);ids.forEach(id=>inZone.add(id));}
+  const own=ns.filter(n=>!inZone.has(n.id)),by=new Map(),units=own.length?own:ns;for(const n of units){const k=n.group?'g'+n.group:n.id;if(!by.has(k))by.set(k,[]);by.get(k).push(n);}
+  return(by.size>1?[...by.values()]:units.map(n=>[n])).map(u=>({ids:movingIds(u),box:unionBox(u.map(nodeBox))}));}
+const placeUnits=moves=>{const by=new Map();for(const[u,dx,dy]of moves)for(const id of u.ids)by.set(id,[dx,dy]);shiftNodes(by);commit();requestRender();};
 // Align two or more unlocked shapes on the left, centre, right, top, middle or bottom of their
 // bounding box.
-function align(kind){const ns=selNodes().filter(n=>!n.locked);if(ns.length<2)return;const b=unionBox(ns.map(nodeBox));
-  for(const n of ns){const nb=nodeBox(n);const dx=kind==='left'?b.x-nb.x:kind==='right'?b.x+b.w-nb.x-nb.w:kind==='center'?b.x+b.w/2-nb.x-nb.w/2:0;const dy=kind==='top'?b.y-nb.y:kind==='bottom'?b.y+b.h-nb.y-nb.h:kind==='middle'?b.y+b.h/2-nb.y-nb.h/2:0;n.x+=dx;n.y+=dy;}commit();requestRender();}
+function align(kind){const us=arrangeUnits();if(us.length<2)return;const b=unionBox(us.map(u=>u.box));
+  placeUnits(us.map(u=>{const q=u.box;return[u,kind==='left'?b.x-q.x:kind==='right'?b.x+b.w-q.x-q.w:kind==='center'?b.x+b.w/2-q.x-q.w/2:0,kind==='top'?b.y-q.y:kind==='bottom'?b.y+b.h-q.y-q.h:kind==='middle'?b.y+b.h/2-q.y-q.h/2:0];}));}
 // Space three or more shapes evenly between the outermost two.
-function distribute(axis){const ns=selNodes().filter(n=>!n.locked);if(ns.length<3)return;const k=axis==='h'?'x':'y',s=axis==='h'?'w':'h';ns.sort((a,b)=>nodeBox(a)[k]-nodeBox(b)[k]);
-  const first=nodeBox(ns[0]),last=nodeBox(ns[ns.length-1]);const total=ns.reduce((a,n)=>a+nodeBox(n)[s],0);const gap=(last[k]+last[s]-first[k]-total)/(ns.length-1);let cur=first[k];
-  for(const n of ns){const b=nodeBox(n);n[k]+=cur-b[k];cur+=b[s]+gap;}commit();requestRender();}
-function matchSize(){const ns=selNodes();if(ns.length<2)return;const r=ns[0];ns.slice(1).forEach(n=>{n.w=r.w;n.h=r.h;});commit();requestRender();}
+function distribute(axis){const us=arrangeUnits();if(us.length<3)return;const h=axis==='h',k=h?'x':'y',s=h?'w':'h';us.sort((a,b)=>a.box[k]-b.box[k]);
+  const from=us[0].box[k],to=Math.max(...us.map(u=>u.box[k]+u.box[s])),gap=(to-from-us.reduce((a,u)=>a+u.box[s],0))/(us.length-1);let cur=from;
+  placeUnits(us.map(u=>{const d=cur-u.box[k];cur+=u.box[s]+gap;return[u,h?d:0,h?0:d];}));}
+// Give the other shapes the size of the first one. The height of a rack and of a rack device is a number of units, so it
+// is only passed on to the same kind; what is locked keeps its size.
+function matchSize(){const ns=selNodes();if(ns.length<2)return;const r=ns[0],sort=n=>n.kind==='rackdev'?'device':n.kind==='container'&&n.type==='rack'?'rack':'';let k=0;
+  for(const n of ns.slice(1)){if(n.locked||!editable(n)||sort(n)!==sort(r))continue;k++;if(sort(n)==='rack')for(const f of['units','rk'])if(r.style[f]!=null)n.style[f]=r.style[f];if(sort(n)==='device'){n.style.u=r.style.u||Math.max(1,Math.round(r.h/20));if(rackOf(n))continue;}n.w=r.w;n.h=r.h;}
+  if(!k)return toast('Nothing to change: what is locked, a rack or a rack device keeps its size');if(sort(r)==='device')snapRackDevices(ns.slice(1).filter(n=>!n.locked&&rackOf(n)).map(n=>n.id));commit();requestRender();}
 // Groups are a shared group id on each member (no container object).
 function groupSel(){const ns=selNodes();if(ns.length<2)return;const g=uid();ns.forEach(n=>n.group=g);commit();toast('Grouped');renderProps();}
 function ungroupSel(){selNodes().forEach(n=>delete n.group);commit();toast('Ungrouped');renderProps();}
-function lockSel(v){selNodes().forEach(n=>n.locked=v??!n.locked);commit();requestRender();renderProps();}
+// Lock the selection; only when all of it is locked, unlock it.
+function lockSel(v){const ns=selNodes(),to=v??!ns.every(n=>n.locked);ns.forEach(n=>n.locked=to);commit();requestRender();renderProps();}
 // Format painter: copy one item's style, paste it onto the selection (node styles onto nodes,
 // edge styles onto edges).
 let styleClip=null;
@@ -650,10 +669,10 @@ function copyStyle(){const o=selNodes()[0]||selEdges()[0];if(!o)return;styleClip
 function pasteStyle(){if(!styleClip)return toast('Copy a style first');if(styleClip.kind==='node')selNodes().forEach(n=>{if(n.kind===styleClip.nk)n.style=Object.assign(n.style,clone(styleClip.style));else for(const k of['fill','stroke','text','fs','sw','dash','opacity','color'])if(k in styleClip.style&&k in n.style)n.style[k]=styleClip.style[k];});
   else selEdges().forEach(e=>{e.style=clone(styleClip.style);e.route=styleClip.route;});commit();requestRender();renderProps();}
 function selectAll(){sel=new Set([...pg().nodes,...pg().edges].filter(o=>editable(o)).map(o=>o.id));selChanged();}
-function nudge(dx,dy){const ns=selNodes().filter(n=>!n.locked);if(!ns.length)return;ns.forEach(n=>{n.x+=dx;n.y+=dy;});const ids=new Set(ns.map(n=>n.id));pg().edges.forEach(e=>{if(e.s.id&&e.t.id&&ids.has(e.s.id)&&ids.has(e.t.id))e.pts=e.pts.map(q=>({x:q.x+dx,y:q.y+dy}));});requestRender();clearTimeout(nudge.t);nudge.t=setTimeout(nudgeDone,350);}
+function nudge(dx,dy){const ids=movingIds(selNodes());if(!ids.size)return;shiftNodes(new Map([...ids].map(id=>[id,[dx,dy]])));requestRender();clearTimeout(nudge.t);nudge.t=setTimeout(nudgeDone,350);}
 function nudgeDone(){if(!nudge.t)return;clearTimeout(nudge.t);nudge.t=0;commit();}
 // Rotate shapes, icons and images by d degrees (other kinds do not rotate).
-function rotateSel(d){selNodes().forEach(n=>{if(['shape','icon','image'].includes(n.kind))n.rot=(((n.rot||0)+d)%360+360)%360;});commit();requestRender();}
+function rotateSel(d){selNodes().forEach(n=>{if(!n.locked&&editable(n)&&['shape','icon','image'].includes(n.kind))n.rot=(((n.rot||0)+d)%360+360)%360;});commit();requestRender();}
 
 let autoLayout;   // Arrange > Auto layout: ja_layout.js
 

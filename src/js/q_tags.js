@@ -227,8 +227,8 @@ const _fmT0=findMatches;findMatches=function(q,p=pg(),byWord=false){const out=_f
   const hit=TG().map(g=>[g,new Set(g.tags.filter(t=>foldText(tagText(g,t)).includes(ql)).map(t=>String(t.id)))]).filter(x=>x[1].size);if(!hit.length)return out;
   for(const it of[...p.nodes,...p.edges]){if(seen.has(it.id))continue;for(const[g,ids]of hit){if(itemTagIds(it,g,p).some(id=>ids.has(String(id)))){out.push(it);seen.add(it.id);break;}}}return out;};
 // Inventory rows gain a Tags column (non-VLAN groups).
-const _irT0=invRows;invRows=function(){const rows=_irT0();const by=new Map();doc.pages.forEach(p=>p.nodes.forEach(n=>by.set(n.id,{n,p})));
-  rows.forEach(r=>{const x=by.get(r.id);if(!x)return;r.tags=TG().filter(g=>g.kind!=='vlan').flatMap(g=>itemTagIds(x.n,g,x.p).map(id=>tagOf(g,id)?.name).filter(Boolean)).join('; ');});return rows;};
+const _irT0=invRows;invRows=function(){const rows=_irT0();const by=new Map(doc.pages.map(p=>[p,new Map(p.nodes.map(n=>[n.id,{n,p}]))]));
+  rows.forEach(r=>{const x=by.get(r._p)?.get(r.id);if(!x)return;r.tags=TG().filter(g=>g.kind!=='vlan').flatMap(g=>itemTagIds(x.n,g,x.p).map(id=>tagOf(g,id)?.name).filter(Boolean)).join('; ');});return rows;};
 
 /* ---- View menu: tidy the VLAN section, add tag tools ---- */
 // View menu: replace n_iface.js's long VLAN list with tag tools (manage, colour lines, show all,

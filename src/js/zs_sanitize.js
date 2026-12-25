@@ -111,6 +111,8 @@ function sanitizeDoc(d){if(!plainObj(d)||!Array.isArray(d.pages))return{doc:d,fi
     if(plainObj(p.view))p.view={x:clamp(num(p.view.x,80),-1e7,1e7),y:clamp(num(p.view.y,60),-1e7,1e7),z:clamp(num(p.view.z,1),.05,8)};
     const r=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=r.nodes;p.edges=r.edges;fixed+=r.fixed;
     if(p.parent!=null&&!SAFE_ID.test(idStr(p.parent))){delete p.parent;fixed++;}}
+  // Pages copied by an older version share their ids with the original. This is a repair, not something unsafe, so it is not counted.
+  {const seen=new Set();for(const p of d.pages){const all=[...p.nodes,...p.edges],twice=new Set(all.filter(o=>seen.has(o.id)).map(o=>o.id));if(twice.size)freshIds(p,twice);all.forEach(o=>seen.add(o.id));}}
   for(const p of d.pages){if(p.parent&&pmap.has(p.parent))p.parent=pmap.get(p.parent);for(const n of p.nodes)if(n.data?.link&&pmap.has(n.data.link))n.data.link=pmap.get(n.data.link);}
   if(d.tagGroups!=null){d.tagGroups=(Array.isArray(d.tagGroups)?d.tagGroups:[]).filter(plainObj).filter(g=>SAFE_ID.test(idStr(g.id))).map(g=>{g.name=cleanText(g.name,200);if(g.kind!=='vlan'&&g.kind!=='tag')g.kind='tag';
       g.tags=(Array.isArray(g.tags)?g.tags:[]).filter(plainObj).filter(t=>SAFE_ID.test(idStr(t.id))).map(t=>{t.name=cleanText(t.name,200);for(const f of['note','subnet','gateway'])if(t[f]!=null)t[f]=cleanText(t[f],400);if(t.color!=null&&!(typeof t.color==='string'&&(t.color===''||SAFE_COLOR.test(t.color)))){t.color='';fixed++;}return t;});return g;});}

@@ -29,4 +29,9 @@ async function openApp(browser, opts = {}) {
   const close = async () => { if (!opts.ctx) await ctx.close(); else await page.close(); if (errors.length) throw new Error('page errors: ' + errors.join(' | ')); };
   return { ctx, page, errors, close };
 }
-module.exports = { root, file, engine, launch, openApp, example: n => fs.readFileSync(path.join(root, 'examples', n), 'utf8') };
+// Change the window size and wait until the page has drawn itself twice at the new size. A fixed time is not enough on a busy machine.
+async function resize(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.evaluate(([w, h]) => new Promise((done, no) => { const t = performance.now(), f = () => { if (innerWidth === w && innerHeight === h) requestAnimationFrame(() => requestAnimationFrame(done)); else if (performance.now() - t > 20000) no(new Error(`still ${innerWidth} × ${innerHeight}, not ${w} × ${h}`)); else requestAnimationFrame(f); }; f(); }), [width, height]);
+}
+module.exports = { resize, root, file, engine, launch, openApp, example: n => fs.readFileSync(path.join(root, 'examples', n), 'utf8') };

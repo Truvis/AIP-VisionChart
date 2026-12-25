@@ -186,6 +186,15 @@ connectors. The search has 2.5 seconds. When the pace so far says that this will
 goal: that is many times faster, but more cables share a line. With several thousand shapes the longest cables can
 still cross shapes.
 
+## Moving things
+
+`movingIds()` in `e_app.js` says what moves along when shapes move: a zone takes its contents, what is locked stays. Dragging, the
+arrow keys, the X and Y fields, Align and Distribute all use it, and `shiftNodes()` moves the bends of connectors whose two
+ends move by the same amount. For Align and Distribute a group is one piece, unless it is all there is in the selection.
+
+Ids are unique across all pages, because reports and tags look shapes up without the page. `freshIds()` gives a copied page its
+own; `sanitizeDoc()` does the same for pages that an older version copied without.
+
 ## Reports
 
 `hlExtract()` turns the document into one model of devices, guests, links, networks and flows. Redaction
