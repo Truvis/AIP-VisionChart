@@ -157,6 +157,13 @@ const inNet6=(ip,net)=>ip.g.every((x,i)=>((x^net.g[i])&mask6(net.p,i))===0);
 const linkLocal=ip=>(ip.g[0]&0xffc0)===0xfe80;
 // The addresses in a field that may hold several.
 const ipList=s=>String(s||'').split(/[\s,;]+/).filter(Boolean);
+// The same with ranges put together: "10.0.0.50 to .77", "10.0.0.50 - 10.0.0.77" and "10.0.0.50-77" are the address 10.0.0.50
+// up to and including to (a number, or null for a single address).
+const IP_RANGE=/(^|[\s,;])(\d+(?:\.\d+){3})(\s*[-–]\s*|\s+to\s+)(\d+(?:\.\d+){3}|\.?\d{1,3})(?=$|[\s,;])/gi;
+function ipParts(s){const last=(a,b)=>/^\d+\.\d/.test(b)?ipv4(b):ipv4(a.replace(/\d+$/,'')+b.replace('.',''));
+  return ipList(String(s||'').replace(IP_RANGE,(m,p,a,sep,b)=>{const x=ipv4(a),y=last(a,b);return!x||!y||y.n<x.n||!b.includes('.')&&/\s/.test(sep)?m:p+a+'\u0001'+y.n;})).map(t=>{const[a,to]=t.split('\u0001');return{t:a,to:to==null?null:+to};});}
+// Every address of an entry of addrsOf() (at most 65,536 of a range).
+const eachIp=(x,f)=>{for(let n=x.ip.n,k=0;n<=(x.to==null?x.ip.n:x.to)&&k<65536;n++,k++)f(n);};
 const looksIPv4=s=>/^\s*\d+\.\d+\.\d+\.\d+(\/\d+)?\s*$/.test(String(s||''));
 // The first CIDR written in a zone's tag or label (for example "VLAN 20 · 10.0.20.0/24").
 function cidrOf(tag){const m=String(tag||'').match(/(\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2})/);return m?ipv4(m[1]):null;}

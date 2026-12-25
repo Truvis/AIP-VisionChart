@@ -230,6 +230,9 @@ While a page is drawn, the answer for a cable is worked out once (`oncePerDrawin
 Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`, extended by
 `n_iface.js` (interfaces), `y_rack.js` (racks) and `x_hl.js` (zones with several VLANs).
 
+An address field may hold several addresses and ranges. `ipParts()` and `addrsOf()` read it for the checks, the Subnets report, the
+search and the IP plan alike, so they cannot disagree about what is in use. `netAssets()` counts devices, not interfaces.
+
 ## Security
 
 - **Escaping.** User text is passed through `esc()` wherever it is interpolated into markup.

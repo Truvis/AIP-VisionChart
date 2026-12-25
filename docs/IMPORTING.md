@@ -288,7 +288,7 @@ devices:
     role: nas
     pools:
       - {name: Pool, used_pct: 56, used: 31 T of 56 T, disks: [{name: disk1, role: Data, used: 4.8T, size: 11T, used_pct: 44}]}
-  - {id: lights, name: Lighting, role: iot, count: 26/28, ip: 10.20.30.50 to .77}   # a group of devices
+  - {id: lights, name: Lighting, role: iot, count: 26/28, ip: 10.20.30.50 to .77}   # a group of devices: every address counts as used
 links:
   - {from: sw, from_port: 3, to: node1, speed: 10G, bond: 2}                        # two cables, LACP
   - {from: ups, to: node1, medium: power}                                           # wan wifi vpn console power logical

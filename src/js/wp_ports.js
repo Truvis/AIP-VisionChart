@@ -91,9 +91,10 @@ function traceEdge(e0,p=pg()){const edges=[e0],seen=new Set([e0.id]),last=[];
       hops.push({n,port:at.port});if(!isPassThrough(n)||!portOf(n,at.port))break;const nxt=edgesAt(n,at.port,p).find(x=>!seen.has(x.id));if(!nxt)break;seen.add(nxt.id);edges.push(nxt);cur=nxt;at=nxt.s.id===n.id&&nxt.s.port===at.port?nxt.t:nxt.s;hops[hops.length-1].through=true;}   // a patch cord may join two ports of one panel
     last.push({e:cur,at});return hops;};
   const left=walk(e0.s).reverse(),right=walk(e0.t);const hops=[...left,...right];
-  return{edges,hops,a:hops[0],b:hops[hops.length-1],ends:last};}
+  const a=hops[0],b=hops[hops.length-1];[a,b].forEach((h,i)=>{h.e=last[i].e;h.end=last[i].at===last[i].e.s?'sif':'tif';});   // the cable that arrives there, and with which of its ends
+  return{edges,hops,a,b,ends:last};}
 function hopText(h){if(!h||h.loose||!h.n)return'(loose end)';const n=h.n;const nm=n.label||kindName(n);if(h.port&&portOf(n,h.port))return`${nm} · ${portLabel(n,h.port)}`;return nm;}
-function endText(h,e,p){if(!h||!h.n)return'(loose end)';let t=hopText(h);if(!(h.port&&portOf(h.n,h.port))){const which=e&&(e.s.id===h.n.id?'sif':'tif');const i=which&&typeof ifById==='function'&&ifById(h.n,e.data?.[which]);if(i)t+=' · '+(i.name||'');}return t;}
+function endText(h,e,p){if(!h||!h.n)return'(loose end)';let t=hopText(h);if(!(h.port&&portOf(h.n,h.port))){if(h.e)e=h.e;const which=h.e?h.end:e&&(e.s.id===h.n.id?'sif':'tif');const i=which&&typeof ifById==='function'&&ifById(h.n,e.data?.[which]);if(i)t+=' · '+(i.name||'');}return t;}
 /* tooltips on each port */
 // Tooltip for a port: interface details or the port name, then what is connected to it.
 function portTip(n,q,p){const es=edgesAt(n,q.id,p);const head=q.iface?`${q.name}${q.iface.mode?' · '+q.iface.mode:''}${q.iface.vlan?' · VLAN '+q.iface.vlan:''}${q.iface.ip?' · '+q.iface.ip:''}`:`${q.sfp?'SFP port':'Port'} ${q.num}${n.portInfo?.[q.id]?.label?` (${n.portInfo[q.id].label})`:''}${q.name!==String(q.num)&&!q.sfp?` · ${q.name}`:''}`;
@@ -271,7 +272,7 @@ const _ocP0=openCtx;openCtx=function(x,y,hit){const sm=showMenu;showMenu=functio
 function cableRows(scope='page'){const out=[];for(const p of scope==='all'?doc.pages:[pg()]){const done=new Set();
     for(const e of p.edges){if(done.has(e.id))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!(a&&portOf(a,e.s.port))&&!(b&&portOf(b,e.t.port)))continue;
       const tr=traceEdge(e,p);tr.edges.forEach(x=>done.add(x.id));const k=edgeNet(tr.edges[0],p);
-      out.push({page:p.name,from:endText(tr.a,tr.edges[0],p),via:tr.hops.slice(1,-1).map(hopText).join(' → '),to:endText(tr.b,tr.edges[tr.edges.length-1],p),cables:tr.edges.map(x=>x.label).filter(Boolean).join(', '),segs:tr.edges.length,vlan:k&&k.text||'',eid:e.id,pid:p.id});}}
+      out.push({page:p.name,from:endText(tr.a,null,p),via:tr.hops.slice(1,-1).map(hopText).join(' → '),to:endText(tr.b,null,p),cables:tr.edges.map(x=>x.label).filter(Boolean).join(', '),segs:tr.edges.length,vlan:k&&k.text||'',eid:e.id,pid:p.id});}}
   return out;}
 let cableScope='page';
 function openCableMap(){const rows=cableRows(cableScope);const cols=[['from','From'],['via','Via'],['to','To'],['cables','Cables'],['vlan','VLAN'],['segs','Segments']];if(cableScope==='all')cols.unshift(['page','Page']);
