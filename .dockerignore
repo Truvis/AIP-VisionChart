@@ -7,3 +7,4 @@
 !THIRD_PARTY_NOTICES.md
 !licenses
 server/*_test.go
+server/testdata

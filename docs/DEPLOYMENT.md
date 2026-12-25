@@ -100,6 +100,26 @@ The brake on password guessing counts per client address. Behind a proxy every c
 address, so eight wrong passwords within ten minutes pause sign-in for everyone. People who are signed in are
 not affected. The server does not trust `X-Forwarded-For`, because it cannot know who set it.
 
+### Updating
+
+Get the new version, then build it and replace the container. The volume with the diagrams stays.
+
+```bash
+git pull
+```
+
+```bash
+docker compose up -d --build
+```
+
+Without Compose, build the image, remove the old container with `docker rm -f visionchart` and run the same
+`docker run` command as before.
+
+- Diagrams, versions, the trash and the password are kept. The tests open a volume written by the first release.
+- Everyone signs in again, because sign-ins live in memory only. A tab that was open meanwhile keeps its changes
+  and stores them after signing in. Reload it to get the new page.
+- Going back works as well: every release so far reads what a later one wrote. Download a backup first anyway.
+
 ### Backup and restore
 
 **Download backup** in the server dialog gives a ZIP of all diagrams, versions and the trash. It is made while it
