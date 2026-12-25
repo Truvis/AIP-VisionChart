@@ -1,0 +1,38 @@
+{
+ "nodes": [
+  {
+   "id": 1,
+   "label": "Büro München"
+  },
+  {
+   "id": 2,
+   "label": "R&D <test>"
+  },
+  {
+   "id": 3,
+   "label": "Zürich 10.0.0.1"
+  },
+  {
+   "id": 4,
+   "label": "東京"
+  }
+ ],
+ "edges": [
+  {
+   "from": 1,
+   "to": 3,
+   "label": "1 Gbit/s",
+   "arrows": "to"
+  },
+  {
+   "from": 2,
+   "to": 4,
+   "arrows": "to"
+  },
+  {
+   "from": 3,
+   "to": 2,
+   "arrows": "to"
+  }
+ ]
+}

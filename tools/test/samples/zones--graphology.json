@@ -1,0 +1,99 @@
+{
+ "options": {
+  "type": "directed",
+  "multi": false,
+  "allowSelfLoops": true
+ },
+ "attributes": {},
+ "nodes": [
+  {
+   "key": "n0",
+   "attributes": {
+    "label": "App",
+    "x": 0,
+    "y": 0,
+    "size": 10,
+    "color": "#4477aa",
+    "zone": "LAN"
+   }
+  },
+  {
+   "key": "n1",
+   "attributes": {
+    "label": "DB01",
+    "x": 180,
+    "y": 0,
+    "size": 10,
+    "color": "#4477aa",
+    "zone": "LAN"
+   }
+  },
+  {
+   "key": "n2",
+   "attributes": {
+    "label": "Internet",
+    "x": 360,
+    "y": 0,
+    "size": 10,
+    "color": "#4477aa"
+   }
+  },
+  {
+   "key": "n3",
+   "attributes": {
+    "label": "Mail",
+    "x": 540,
+    "y": 0,
+    "size": 10,
+    "color": "#4477aa",
+    "zone": "DMZ"
+   }
+  },
+  {
+   "key": "n4",
+   "attributes": {
+    "label": "Proxy",
+    "x": 720,
+    "y": 0,
+    "size": 10,
+    "color": "#4477aa",
+    "zone": "DMZ"
+   }
+  }
+ ],
+ "edges": [
+  {
+   "key": "geid_48_0",
+   "source": "n2",
+   "target": "n4",
+   "attributes": {
+    "weight": 2
+   }
+  },
+  {
+   "key": "geid_48_1",
+   "source": "n4",
+   "target": "n0",
+   "attributes": {
+    "label": "port 8080",
+    "weight": 2
+   }
+  },
+  {
+   "key": "geid_48_2",
+   "source": "n0",
+   "target": "n1",
+   "attributes": {
+    "weight": 2
+   }
+  },
+  {
+   "key": "geid_48_3",
+   "source": "n3",
+   "target": "n0",
+   "attributes": {
+    "weight": 2
+   }
+  }
+ ]
+}

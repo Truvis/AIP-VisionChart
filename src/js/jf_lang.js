@@ -4,7 +4,9 @@
  * understood end up as notes on the page.
  */
 // Tags out, line breaks and entities in: labels in DOT, PlantUML and Mermaid may hold a little HTML.
-const tagless=t=>{const d=new DOMParser().parseFromString(String(t).replace(/<br\s*\/?>|<\/tr>|<\/p>|<hr\s*\/?>/gi,'\n').replace(/<\/t[dh]>/gi,' '),'text/html');return d.body.textContent.split('\n').map(l=>l.replace(/[ \t]+/g,' ').trim()).filter((l,i,a)=>l||i&&i<a.length-1).join('\n').trim();};
+// Only what is really formatting goes: a name such as “db <test>” keeps its brackets.
+const HTML_TAG=/<(?!\/?(?:\w+:)?(?:a|b|big|blockquote|body|br|center|code|del|div|em|font|foreignObject|h[1-6]|head|hr|html|i|iframe|img|ins|kbd|li|mark|ol|p|pre|richcontent|s|samp|script|small|span|strike|strong|style|sub|sup|svg|table|tbody|td|tfoot|th|thead|tr|tt|u|ul)(?=[\s>/])|!--)/gi;
+const tagless=t=>{const d=new DOMParser().parseFromString(String(t).replace(HTML_TAG,'&lt;').replace(/<br\s*\/?>|<\/tr>|<\/p>|<hr\s*\/?>/gi,'\n').replace(/<\/t[dh]>/gi,' '),'text/html');d.querySelectorAll('script,style').forEach(e=>e.remove());return d.body.textContent.split('\n').map(l=>l.replace(/[ \t]+/g,' ').trim()).filter((l,i,a)=>l||i&&i<a.length-1).join('\n').trim();};
 const unq=s=>{s=String(s||'').trim();return/^".*"$/s.test(s)?s.slice(1,-1):s;};
 // Nodes and links collected by name. A name used twice is one node.
 function bag(name,dir){const g={name,dir,nodes:[],edges:[],notes:[]},by=new Map();return{g,by,node(id,x={}){let n=by.get(id);if(!n){n={id,label:id};by.set(id,n);g.nodes.push(n);}for(const k in x)if(x[k]!=null&&x[k]!=='')n[k]=x[k];return n;},link(s,t,x={}){g.edges.push(Object.assign({s,t,start:'none',end:'arrow'},x));}};}
@@ -92,7 +94,7 @@ function readPlantUml(text){const lost=new Map(),pages=[];const parts=[...text.m
     if(kind==='nwdiag'){pages.push(readNwdiag(src,title));continue;}if(!/^(uml|dot|c4)$/.test(kind)){lose(lost,`PlantUML parts of the type ${kind}`);continue;}if(kind==='dot'){pages.push(...readDot(src).pages);continue;}
     if(/^\s*(?:start|:[^:]+;\s*$|if\s*\(|repeat\b|while\s*\(|fork\b)/m.test(src)&&!/^\s*(?:participant|class|state|component|node)\b/m.test(src)){pages.push(puActivity(src,title));continue;}
     const B=bag(title||'PlantUML',/^\s*left to right direction/m.test(src)?'LR':'TB'),alias=new Map(),stack=[];let seq=/^\s*(?:participant|autonumber|activate|alt\b|loop\b|==)/m.test(src),no=0,note=null,block=null;
-    const seqLike=()=>seq,ref=(t)=>{t=t.trim();let shape='',name=t;if(t==='[*]'){const id='[*]'+(stack[stack.length-1]||'');return id;}if(/^\(\)/.test(t)){shape='circle';name=unq(t.slice(2));}else if(/^\[/.test(t)){shape='component';name=t.slice(1,-1);}else if(/^\(/.test(t)){shape='ellipse';name=t.slice(1,-1);}else if(/^:.*:$/.test(t)){shape='actor';name=t.slice(1,-1);}else name=unq(t);
+    const seqLike=()=>seq,ref=(t,end)=>{t=t.trim();let shape='',name=t;if(t==='[*]'){const id='[*]'+(end?'end ':'')+(stack[stack.length-1]||'');return id;}if(/^\(\)/.test(t)){shape='circle';name=unq(t.slice(2));}else if(/^\[/.test(t)){shape='component';name=t.slice(1,-1);}else if(/^\(/.test(t)){shape='ellipse';name=t.slice(1,-1);}else if(/^:.*:$/.test(t)){shape='actor';name=t.slice(1,-1);}else name=unq(t);
       const id=alias.get(name)||name;if(!B.by.has(id)){B.node(id,{label:name.replace(/\\n/g,'\n'),shape,parent:stack[stack.length-1]||null});}else if(shape&&!B.by.get(id).shape)B.by.get(id).shape=shape;return id;};
     const lines=src.split('\n');for(let k=0;k<lines.length;k++){let l=lines[k].trim();if(!l)continue;
       if(note){if(/^end\s*(note|legend|title|header|footer|ref)?$/i.test(l)||note.close&&note.close.test(l)){if(note.keep)B.g.notes.push(note.text.join('\n'));note=null;}else note.text.push(l);continue;}
@@ -112,18 +114,18 @@ function readPlantUml(text){const lost=new Map(),pages=[];const parts=[...text.m
         if(m[8]==='{'&&!m[9]){if(cls){n.rows=n.rows||[];block={n,close:/^\}/};}else stack.push(id);}else if(m[8]==='['){const t=[];while(++k<lines.length&&!/\]\s*$/.test(lines[k]))t.push(lines[k].trim());if(k<lines.length)t.push(lines[k].replace(/\]\s*$/,'').trim());n.label=t.filter(x=>x&&!/^[-=._]{4,}$/.test(x)).join('\n')||n.label;}continue;}
       if(m=l.match(new RegExp(`^(${PU_WORDS})\\s*(#\\S+)?\\s*\\{$`,'i'))){const id='\u0002'+k;B.node(id,{label:m[1],zone:true,parent:stack[stack.length-1]||null});stack.push(id);continue;}
       if(m=l.match(/^(\w[\w.]*)\s*:\s*(.+)$/)&&B.by.has(l.split(/\s*:/)[0].trim())&&l.match(/^(\w[\w.]*)\s*:\s*(.+)$/)){const n=B.by.get(m[1]);n.label+='\n'+m[2].replace(/\\n/g,'\n');continue;}
-      if((m=l.match(PU_LINK))&&/[-.~=]/.test(m[4])){const a=ref(m[1]),b=ref(m[11]),line=m[4]+m[8],opt=(m[5]||'')+','+(m[7]||'')+','+(m[12]||''),L=puHead(m[3]),R=puHead(m[9]),card=[m[2],m[10]].filter(Boolean);if(/hidden/.test(opt))continue;const col=opt.match(/#(?!line)([0-9a-f]{6}\b|[a-z]+)/i),label=[seq&&!/^\s*state\b/m.test(src)?`${++no}. ${m[13]||''}`.trim():(m[13]||'').replace(/^[<>]\s*|\s*[<>]$/g,''),card.length?card.join(' … '):''].filter(Boolean).join('\n').replace(/\\n/g,'\n');
+      if((m=l.match(PU_LINK))&&/[-.~=]/.test(m[4])){const back=/</.test(m[3])&&!/>/.test(m[9]),a=ref(m[1],back),b=ref(m[11],!back),line=m[4]+m[8],opt=(m[5]||'')+','+(m[7]||'')+','+(m[12]||''),L=puHead(m[3]),R=puHead(m[9]),card=[m[2],m[10]].filter(Boolean);if(/hidden/.test(opt))continue;const col=opt.match(/#(?!line)([0-9a-f]{6}\b|[a-z]+)/i),label=[seq&&!/^\s*state\b/m.test(src)?`${++no}. ${m[13]||''}`.trim():(m[13]||'').replace(/^[<>]\s*|\s*[<>]$/g,''),card.length?card.join(' … '):''].filter(Boolean).join('\n').replace(/\\n/g,'\n');
         B.link(a,b,{label,start:L,end:R,dash:/dashed/.test(opt)||/^\.|~|\.\./.test(line)||seq&&/^--/.test(line)?'6 4':/dotted/.test(opt)?'2 4':'',sw:/bold|=/.test(opt.split('#')[0])||/^=/.test(line)?3:0,stroke:col?(/^[0-9a-f]{6}$/i.test(col[1])?'#':'')+col[1]:null});continue;}
       if(m=l.match(new RegExp(`^(${PU_END})(?:\\s+as\\s+(${PU_END}))?\\s*(<<[^>]*>>)?\\s*(#\\w+)?$`))&&/^[[(:]/.test(l)&&l.match(new RegExp(`^(${PU_END})(?:\\s+as\\s+(${PU_END}))?`))){const id=ref(m[1]);if(m[2]){const al=unq(m[2]);alias.set(al,id);}continue;}
       B.g.notes.push(l);}
     for(const n of B.g.nodes){if(/^\[\*\]/.test(n.id)){n.label='';n.shape='circle';n.fill='#1f2937';}if(n.rows&&n.rows.length){n.cells=[[n.label],...n.rows.map(r=>[r])];n.label='';}}
-    for(const id of new Set(B.g.edges.flatMap(e=>[e.s,e.t]).filter(x=>/^\[\*\]/.test(x)&&!B.by.has(x))))B.node(id,{label:'',shape:'circle',fill:'#1f2937',parent:id.slice(3)||null}).label='';
+    for(const id of new Set(B.g.edges.flatMap(e=>[e.s,e.t]).filter(x=>/^\[\*\]/.test(x)&&!B.by.has(x))))B.node(id,{label:'',shape:'circle',fill:/^\[\*\]end /.test(id)?'none':'#1f2937',stroke:'#1f2937',parent:id.slice(3).replace(/^end /,'')||null}).label='';
     for(const n of B.g.nodes)if(B.g.nodes.some(o=>o.parent===n.id))n.zone=true;pages.push(B.g);}
   return{pages,lost};}
 const macroArgs=s=>{const out=[];for(const m of s.matchAll(/\s*(?:"((?:[^"\\]|\\.)*)"|([^,]*))\s*(?:,|$)/g)){if(m.index>=s.length&&s.length)break;out.push(m[1]!=null?m[1].replace(/\\n/g,'\n'):(m[2]||'').trim().replace(/^\$\w+\s*=\s*"?|"$/g,''));}return out;};
 // Activity diagrams (the current syntax): a chain of steps with branches.
 function puActivity(src,title){const B=bag(title||'Activity','TB');let k=0,open=[],lab='';const st=[],add=(label,shape,x)=>{const id='n'+k++;B.node(id,Object.assign({label,shape},x)).label=label;for(const o of open)B.link(o.id,id,{label:o.l||lab});open=[{id}];lab='';return id;};
-  const text=src.replace(/:((?:[^;]|\n)*?);\s*(?=\n|$)/g,(m,t)=>':'+t.replace(/\n/g,'\u0003')+';');for(let l of text.split('\n')){l=l.trim();if(!l)continue;let m;
+  const text=src.replace(/:([^;]{0,4000}?);[ \t]*(?=\n|$)/g,(m,t)=>':'+t.replace(/\n/g,'\u0003')+';');for(let l of text.split('\n')){l=l.trim();if(!l)continue;let m;
     if(/^start$/i.test(l))add('','circle',{fill:'#1f2937'});else if(/^(stop|end)$/i.test(l)){add('','circle',{fill:'#1f2937'});open=[];}else if(/^(detach|kill)$/i.test(l))open=[];
     else if(m=l.match(/^(?:#\w+)?:(.*);$/))add(m[1].replace(/\u0003|\\n/g,'\n').trim(),'rounded');
     else if(m=l.match(/^if\s*\((.*?)\)\s*(?:then|(?:is|equals)\s*\(.*?\)\s*then)?\s*(?:\((.*?)\))?/i)){const id=add(m[1],'diamond');st.push({t:'if',id,ends:[],no:true});open=[{id,l:m[2]||''}];}
@@ -174,8 +176,10 @@ function readMermaidOther(text){const lost=new Map(),lines=mmStart(text).split('
       if(m=l.match(/^([\w-]+)(?:\{group\})?(?::[LRTB])?\s*(<)?--(?:\[(.*?)\]-|-)?-?(>)?\s*(?:[LRTB]:)?([\w-]+)(?:\{group\})?/)){B.link(m[1],m[5],{start:m[2]?'arrow':'none',end:m[4]?'arrow':'none',label:m[3]||''});continue;}if(!/^(title|acc\w+)\b/.test(l))B.g.notes.push(l);}return{pages:[B.g],lost};}
   const r=readPlantUml('@startuml\n'+body.filter(l=>!/^\s*(Update|title)/.test(l)).join('\n')+'\n@enduml');r.pages[0].name=B.g.name==='Mermaid'?'C4':B.g.name;return r;}
 
+// Without the comments before the first word. In one pattern this took forever for a broken file.
+function dotStart(t){for(;;){t=t.trimStart();const block=t.startsWith('/*');if(!block&&!t.startsWith('//')&&t[0]!=='#')return t;const e=t.indexOf(block?'*/':'\n');if(e<0)return'';t=t.slice(e+(block?2:1));}}
 FILE_READERS.push(
-  {id:'dot',name:'Graphviz',test:c=>!!c.text&&/^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|#[^\n]*\n)*(?:strict\s+)?(?:di)?graph\b(?!\s+(?:TB|TD|BT|LR|RL)\b)\s*(?:"[^"]*"|[\w.\u0080-\uffff-]*)\s*\{/i.test(c.head),read:c=>readDot(c.text)},
-  {id:'plantuml',name:'PlantUML',test:c=>!!c.text&&(/^[ \t]*@start\w+/m.test(c.head)||/^(puml|plantuml|iuml|pu|wsd)$/.test(c.ext)),read:c=>readPlantUml(tidyText(c.text))},
+  {id:'dot',name:'Graphviz',test:c=>!!c.text&&/^(?:strict\s+)?(?:di)?graph\b(?!\s+(?:TB|TD|BT|LR|RL)\b)\s*(?:"[^"]*"|[\w.\u0080-\uffff-]*)\s*\{/i.test(dotStart(c.head)),read:c=>readDot(c.text)},
+  {id:'plantuml',name:'PlantUML',test:c=>!!c.text&&(!/^\s*</.test(c.head)&&/^[ \t]*@start\w+/m.test(c.head)||/^(puml|plantuml|iuml|pu|wsd)$/.test(c.ext)),read:c=>readPlantUml(tidyText(c.text))},
   {id:'mermaid2',name:'Mermaid',first:true,test:c=>!!c.text&&MM_OTHER.test(mmStart(c.head)),read:c=>readMermaidOther(c.text)},
   {id:'d2',name:'D2',test:c=>!!c.text&&(c.ext==='d2'||/^[\w "'.-]{1,80}:[^\n{]*\{$/m.test(c.head)&&/^[ \t]*(?:shape|style(?:\.[\w-]+)?|direction) *:/m.test(c.head)&&!/;$/m.test(c.head)),read:c=>readD2(c.text)});

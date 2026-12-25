@@ -93,6 +93,10 @@ test('without a mouse: walk through the shapes, connect, edit, and leave the can
   await page.evaluate(() => { selectOnly([]); svg.focus(); }); await go('sw01'); await page.keyboard.press('Enter'); await page.waitForSelector('#editor:not([hidden])'); await page.keyboard.press('Control+a'); await page.keyboard.type('core'); await page.keyboard.press('Enter'); assert.ok(await page.evaluate(() => pg().nodes.some(n => n.label === 'core')));
   await page.evaluate(() => svg.focus()); await page.keyboard.press('Escape'); await page.keyboard.press('Tab'); assert.notEqual((await now())[1], 'svg', 'Escape, then Tab leaves');
 });
+test('after a dialog opened from a menu, the focus is on the canvas and not lost', async () => {
+  const own = await openApp(browser, { context: {} }), page = own.page; await page.evaluate(() => { blank(); [...document.querySelectorAll('.mbtn')].find(x => /File/.test(x.textContent)).focus(); }); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.activeElement.closest('.menu'));
+  for (let i = 0; i < 40 && !await page.evaluate(() => /Import from a picture/.test(document.activeElement.textContent)); i++) await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForSelector('#imgPick'); await page.keyboard.press('Escape');
+  assert.deepEqual(await page.evaluate(() => [!!document.querySelector('.scrim'), document.activeElement.id]), [false, 'svg']); await own.close(); });
 test('library: one Tab stop per category, arrow keys inside', async () => {
   const r = await page.evaluate(() => { const c = $$('#libList .tiles').find(x => x.querySelectorAll('.tile').length > 6), T = [...c.querySelectorAll('.tile')]; T[0].focus(); return { stops: $$('#libList .tiles').map(x => x.querySelectorAll('.tile[tabindex="0"]').length).filter(n => n > 1).length, n: T.length }; }); assert.equal(r.stops, 0);
   const at = () => page.evaluate(() => { const t = document.activeElement; return [...t.parentElement.children].indexOf(t); }); const pos = () => page.evaluate(() => pg().nodes.map(n => n.x).join()); await page.evaluate(() => selectAll()); const before = await pos();

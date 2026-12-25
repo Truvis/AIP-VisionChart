@@ -76,7 +76,7 @@ try{const ro=new ResizeObserver(()=>requestAnimationFrame(fitBottomBars));['#too
     requestAnimationFrame(()=>{const d=s&&s.querySelector?s.querySelector('.dlg'):topDlg();if(!d||!d.isConnected||d.contains(document.activeElement))return;
       const f=items(d).find(el=>!el.matches('[data-x]'))||d.querySelector('[data-x]');if(f)f.focus({preventScroll:true});else{d.tabIndex=-1;d.focus({preventScroll:true});}});return s;};
   const _cd=closeDialog;closeDialog=function(){const had=!!document.querySelector('.scrim');const r=_cd.apply(this,arguments);
-    if(had&&!document.querySelector('.scrim')&&back){const b=back;back=null;if(b.isConnected&&shown(b)){try{b.focus({preventScroll:true});}catch(_){}}}return r;};
+    if(had&&!document.querySelector('.scrim')){const b=back;back=null;try{if(b&&b.isConnected&&shown(b))b.focus({preventScroll:true});else if(document.activeElement===document.body||!document.activeElement)svg.focus({preventScroll:true});}catch(_){}}return r;};   // opened from a menu that is gone: back to the canvas
   document.addEventListener('keydown',e=>{if(e.key!=='Tab'||e.altKey||e.ctrlKey||e.metaKey)return;const d=topDlg();if(!d)return;const f=items(d);if(!f.length){e.preventDefault();return;}
     const i=f.indexOf(document.activeElement);if(i<0){e.preventDefault();(e.shiftKey?f[f.length-1]:f[0]).focus();return;}
     if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}else if(e.shiftKey&&i===0){e.preventDefault();f[f.length-1].focus();}},true);})();

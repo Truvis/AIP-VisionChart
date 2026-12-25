@@ -1,0 +1,231 @@
+{
+ "elements": {
+  "nodes": [
+   {
+    "data": {
+     "id": "z0",
+     "label": "DMZ"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "nodes",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": false,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "z1",
+     "label": "LAN"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "nodes",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": false,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "n0",
+     "label": "App",
+     "parent": "z1"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "nodes",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": false,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "n1",
+     "label": "DB01",
+     "parent": "z1"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "nodes",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": false,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "n2",
+     "label": "Internet"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "nodes",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": false,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "n3",
+     "label": "Mail",
+     "parent": "z0"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "nodes",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": false,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "n4",
+     "label": "Proxy",
+     "parent": "z0"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "nodes",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": false,
+    "classes": ""
+   }
+  ],
+  "edges": [
+   {
+    "data": {
+     "id": "e0",
+     "source": "n2",
+     "target": "n4"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "edges",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": true,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "e1",
+     "source": "n4",
+     "target": "n0",
+     "label": "port 8080"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "edges",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": true,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "e2",
+     "source": "n0",
+     "target": "n1"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "edges",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": true,
+    "classes": ""
+   },
+   {
+    "data": {
+     "id": "e3",
+     "source": "n3",
+     "target": "n0"
+    },
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "group": "edges",
+    "removed": false,
+    "selected": false,
+    "selectable": true,
+    "locked": false,
+    "grabbable": true,
+    "pannable": true,
+    "classes": ""
+   }
+  ]
+ },
+ "data": {},
+ "zoomingEnabled": true,
+ "userZoomingEnabled": true,
+ "zoom": 1,
+ "minZoom": 1e-50,
+ "maxZoom": 1e+50,
+ "panningEnabled": true,
+ "userPanningEnabled": true,
+ "pan": {
+  "x": 0,
+  "y": 0
+ },
+ "boxSelectionEnabled": true,
+ "renderer": {
+  "name": "null"
+ }
+}
