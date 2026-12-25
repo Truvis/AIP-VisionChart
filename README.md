@@ -115,6 +115,9 @@ goes for exposure: a database in a public container is listed as "on a public ho
 several sheets if you like. The **report builder**
 makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures.
 
+What is hidden on the canvas (a hidden layer, a hidden tag) also stays out of every export and report. The dialog says how
+many shapes that are and can include them. Only the VisionChart file is always complete, unless something is to be hidden before sharing.
+
 **Hide before sharing** is offered by the export dialog (print and file names included), the homelab YAML export,
 the report builder and the visual reports. It hides internet names, public addresses, MACs, Wi-Fi names, owners and
 other people in fields, e-mail addresses, passwords and keys and, if you want, all private addresses. Pictures are left
@@ -124,7 +127,7 @@ stays. The quick **Copy** and **Download** buttons in the network report always 
 
 ### Search and checks
 
-The search box finds labels, hosts, addresses, VLANs, owners, notes, tags and connector labels on every page, best
+The search box finds labels, hosts, addresses, VLANs, owners, notes, tags, apps, services, port labels, custom fields and connector labels on every page, best
 match first, and moves to them; Enter goes on, Shift+Enter back. A subnet such as `10.0.20.0/24` finds the devices in it,
 IPv6 and MAC addresses are found in any notation, and `zurich` finds “Zürich”. **Find & replace** works across all pages, on one field or all, with regular
 expressions and a preview of every change.
@@ -369,7 +372,8 @@ without any library.
 
 **Without a mouse.** A diagram can be made and edited with the keyboard alone. On the canvas, Tab goes from shape to shape and a
 screen reader hears what each one is; C, Tab, Enter connects two of them; Escape and Tab leaves. An automated audit
-(axe-core, WCAG 2.1 A and AA) of 29 views (main window, menus, dialogs) finds no violations in light and dark, and texts have enough contrast in all 50 themes.
+(axe-core, WCAG 2.2 A and AA) of 47 views (main window, menus, dialogs, pop-ups) finds no violations, and texts have enough contrast in all of
+them in all 50 themes. Every control stays within reach in a page zoomed to 400 %, and in high contrast mode palettes keep their colours.
 
 **Look and feel.** 50 themes plus a theme maker that checks contrast, customisable keyboard
 shortcuts (68 commands), touch support (pinch, long-press menus), and a layout that adapts from
@@ -456,7 +460,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 144 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 148 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -588,7 +592,7 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 144 of 144 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 148 of 148 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
@@ -610,6 +614,11 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   STRIDE flags, Mermaid the shapes and connections of one page.
 - **Arranging.** 1,790 random steps (align, distribute, arrow keys, X and Y fields, rotate, lock, match size, order) agree with a
   second calculation, and 304 resizes with the mouse keep the opposite corner in place, also on turned shapes.
+- **Charts.** In 1,920 charts with random numbers, bars, points and slices were measured in the drawing: each has the size of its
+  number, however it is written (`1,234.5`, `1.234,5`, `1’234`, `(5)`), and no text covers another or leaves the chart. What
+  cannot be read as a number or date is named under the data. `1,234` alone can mean two things; it is read as 1234.
+- **Find & replace.** 389 replacements agree with a second calculation, one undo brings everything back, and references between
+  shapes are never touched.
 - **Address checks.** 300 random networks with 2,216 mistakes give exactly the findings that Python's `ipaddress` module gives,
   as do 4,000 IPv4 and 5,000 IPv6 calculations. 1,490 searches find the same as a second, simple search.
 - **VLAN checks and cable tracing.** 7,000 made-up links, with interfaces, port settings and up to three patch panels in

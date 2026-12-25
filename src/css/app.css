@@ -388,6 +388,22 @@ body.tightbar .brand small,body.tightbar .brand .bname{display:none}body.tightba
 /* names for shapes found in a picture */
 .namegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:0 0 10px;max-height:52vh;overflow:auto}.nameitem{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel)}.nameitem img{max-width:100%;max-height:90px;object-fit:contain;margin:0 auto 8px;background:#fff;border-radius:4px}.nameitem input{width:100%}
 
+/* High contrast mode (Windows and others) replaces all colours. What a colour says has to stay: palettes, dots and samples keep
+   theirs, and what is switched on is marked with the system's own highlight colour. */
+@media (forced-colors:active){
+  .sw,.swatch,.dot,.bar,.lgdot,input[type=color]{forced-color-adjust:none}.swatch{border-color:CanvasText}
+  .swatch[aria-pressed=true]{outline:3px solid Highlight;outline-offset:1px}
+  button[aria-pressed=true]:not(.swatch):not(.thcard),.tab[aria-selected=true]{forced-color-adjust:none;background:Highlight!important;color:HighlightText!important;border-color:Highlight}
+  button[aria-pressed=true]:not(.swatch):not(.thcard)>svg{color:HighlightText;stroke:HighlightText}
+  .thcard[aria-pressed=true],.rfmt.on,.rsec.on,.vrstyles button[aria-pressed=true]{outline:3px solid Highlight;outline-offset:-1px}
+}
+/* Very low windows, such as a page zoomed to 400 %: a dialog fills the window and scrolls as a whole, under its title only. */
+@media (max-height:420px){
+  .scrim{padding:0}.dlg{max-height:100vh;border-radius:0;display:block;overflow:auto}.dlg .body{overflow:visible}
+  .dlg header{position:sticky;top:0;z-index:6;background:var(--panel);padding:4px 10px}.dlg .thbar{position:static}
+}
+@media (max-width:400px){.dlg .btn{max-width:100%;height:auto;min-height:32px;white-space:normal}}
+
 /* the canvas shows that it has the focus only to people who use the keyboard */
 #svg:focus{outline:none}.kbd #svg:focus{outline:3px solid var(--accent);outline-offset:-3px}
 

@@ -124,73 +124,101 @@ EDGE_PRESETS.push(['Wire',{stroke:'auto',sw:1.6,dash:'',start:'none',end:'none',
   ['Sequence flow',{stroke:'auto',sw:1.6,dash:'',start:'none',end:'arrow',flow:false,halo:false}],['Message flow',{stroke:'auto',sw:1.4,dash:'6 4',start:'ocircle',end:'open',flow:false,halo:false}]);
 
 /* ---------------- data charts ---------------- */
-// Number from chart cell text: ignores thousands separators, spaces and currency or percent signs,
-// and accepts a k / m / b suffix. NaN for anything else.
-function numOf(v){if(v==null)return NaN;const s=String(v).replace(/[,\s%$€£]/g,'');if(/^[-+]?\d*\.?\d+(e[-+]?\d+)?[kmb]?$/i.test(s)){let x=parseFloat(s);const u=s.slice(-1).toLowerCase();if(u==='k')x*=1e3;if(u==='m')x*=1e6;if(u==='b')x*=1e9;return x;}return NaN;}
-// Round an axis maximum up to 1, 2, 2.5, 5 or 10 × 10^n.
-function niceMax(v){if(!(v>0))return 1;const e=Math.pow(10,Math.floor(Math.log10(v)));const f=v/e;return(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*e;}
-// Short axis numbers: 12.5k, 3M, 1.2B.
-const fmtN=v=>Math.abs(v)>=1e9?(v/1e9).toFixed(1).replace(/\.0$/,'')+'B':Math.abs(v)>=1e6?(v/1e6).toFixed(1).replace(/\.0$/,'')+'M':Math.abs(v)>=1e4?(v/1e3).toFixed(1).replace(/\.0$/,'')+'k':String(Math.round(v*100)/100);
-// Day number from an ISO date (YYYY-MM-DD) or a plain number, for Gantt charts and timelines.
-function dayOf(v){const s=String(v||'').trim();const m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return Date.UTC(+m[1],+m[2]-1,+m[3])/864e5;const n=numOf(s);return isNaN(n)?NaN:n;}
+// Do these cells write numbers with a decimal comma ("1,5", "1.234,56")? One clear cell decides for all of them; when no cell is
+// clear, or they contradict each other, commas separate thousands.
+function decimalComma(cells){let comma=0,point=0;for(const v of cells){const s=String(v??'').replace(/[^\d.,]/g,'');if(/^\d{1,3}(\.\d{3})+,\d+$/.test(s)||/^\d+,(\d{1,2}|\d{4,})$/.test(s)||/^0,\d+$/.test(s))comma++;else if(/^\d{1,3}(,\d{3})+\.\d+$/.test(s)||/^\d*\.(\d{1,2}|\d{4,})$/.test(s)||/^0\.\d+$/.test(s))point++;}return comma>0&&!point;}
+// Number from chart cell text: ignores thousands separators, spaces and currency or percent signs, accepts a k / m / b suffix,
+// a real minus sign and brackets for negative amounts. comma: the decimal sign is a comma. NaN for anything else.
+function numOf(v,comma=false){if(v==null)return NaN;let s=String(v).replace(/[\s%$€£¥₹'’]|CHF|EUR|USD|GBP/g,'').replace(/^[−–]/,'-');const br=/^\((.+)\)$/.exec(s);if(br)s='-'+br[1];s=comma===true?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
+  if(!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?[kmb]?$/i.test(s))return NaN;let x=parseFloat(s);const u=s.slice(-1).toLowerCase();if(u==='k')x*=1e3;if(u==='m')x*=1e6;if(u==='b')x*=1e9;return x;}
+// Short numbers: 0.0042, 12.5k, 3M, 1.2B.
+function fmtN(v){const a=Math.abs(v);for(const[f,u]of[[1e9,'B'],[1e6,'M'],[1e4,'k']]){const by=u==='k'?1e3:f;if(a>=f*(u==='k'?1:.99995))return(v/by).toFixed(1).replace(/\.0$/,'')+u;}return String(a>=1?Math.round(v*100)/100:+v.toPrecision(3));}
+// An axis from lo to hi that includes 0: round steps, and numbers with just enough decimals to tell the steps apart.
+function chartAxis(vals){const lo0=Math.min(0,...vals),hi0=Math.max(0,...vals),raw=((hi0-lo0)||1)/4,e=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/e,step=(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*e;
+  const from=Math.floor(lo0/step+1e-9),to=Math.max(from+1,Math.ceil(hi0/step-1e-9)),at=Array.from({length:to-from+1},(_,i)=>(from+i)*step),top=Math.max(Math.abs(at[0]),Math.abs(at[at.length-1]));
+  const[by,u]=top>=1e9?[1e9,'B']:top>=1e6?[1e6,'M']:top>=1e4?[1e3,'k']:[1,''];let d=0;while(d<12&&at.some(v=>Math.abs(+(v/by).toFixed(d)-v/by)>step/by*1e-6))d++;
+  return{lo:at[0],hi:at[at.length-1],at,say:v=>v===0?'0':(v/by).toFixed(d)+u};}
+const MONTHS='jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+// Day number from a date or a plain number, for Gantt charts. Dates: 2026-01-31, 2026/01/31, 31.01.2026, 31 Jan 2026 and
+// 31/01/2026 or 1/31/2026 (order: 'dmy' or 'mdy', from dayOrder). NaN for days that do not exist.
+function dayOf(v,order){const s=String(v??'').trim(),day=(y,m,d)=>{y=+y<100?2000+ +y:+y;const t=Date.UTC(y,m-1,+d),x=new Date(t);return x.getUTCMonth()===m-1&&x.getUTCDate()===+d?t/864e5:NaN;};let m;
+  if((m=/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/.exec(s)))return day(m[1],+m[2],m[3]);if((m=/^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})$/.exec(s)))return day(m[3],+m[2],m[1]);
+  if((m=/^(\d{1,2})[ \-.]+([a-z]{3})[a-z]*[ \-.,]+(\d{4}|\d{2})$/i.exec(s))||(m=/^([a-z]{3})[a-z]* (\d{1,2}),? (\d{4})$/i.exec(s))){const w=/^\d/.test(s)?[m[1],m[2]]:[m[2],m[1]],k=MONTHS.indexOf(w[1].toLowerCase());return k<0?NaN:day(m[3],k+1,w[0]);}
+  if((m=/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(s)))return order==='dmy'?day(m[3],+m[2],m[1]):order==='mdy'?day(m[3],+m[1],m[2]):NaN;return numOf(s);}
+// 31/01 or 01/31? A day above 12 anywhere decides; without one it stays open (null) and the dates are not guessed.
+function dayOrder(cells){let d=0,m=0;for(const v of cells){const q=/^\s*(\d{1,2})\/(\d{1,2})\/\d/.exec(String(v??''));if(q){if(+q[1]>12)d++;if(+q[2]>12)m++;}}return d&&!m?'dmy':m&&!d?'mdy':null;}
 // Chart node body, drawn from the node's cells (first row = series names, first column =
 // categories). Types: bar, horizontal bar, line, area, pie, donut, Gantt, timeline, KPI tiles and
 // progress bars. Layout adapts to the node size (legend wraps, pie legend moves beside the pie on
-// wide nodes); colours come from the node palette or the colour-by palette. Text is measured with
-// the same canvas metrics as other labels so nothing overflows the card.
+// wide nodes); colours come from the node palette or the colour-by palette. Names are shortened to the room they have. A
+// value is only written where it covers no other text, and with many rows only every second, third… name is shown: the bars
+// and points themselves are always all there.
 function chartMarkup(n){const w=n.w,h=n.h,s=n.style||{};const cells=(n.cells&&n.cells.length?n.cells:CHART_SAMPLES[n.type]||[['','']]);const head=cells[0]||[],rows=cells.slice(1).filter(r=>r&&r.some(c=>String(c??'').trim()!==''));
   const T='var(--d-text)',M='var(--d-muted)',fs=s.fs||12;const pal=i=>s.palette?.[i]||CB_PAL[i%CB_PAL.length];
+  const comma=decimalComma(rows.flatMap(r=>r.slice(1))),num=v=>numOf(v,comma);
   const tx=(t,x,y,o={})=>`<text x="${R1(x)}" y="${R1(y)}" text-anchor="${o.a||'middle'}" style="font:${o.b?600:400} ${o.fs||fs-1}px ${o.mono?'var(--f-mono)':'var(--f-ui)'};fill:${o.c||M}">${esc(String(t))}</text>`;
+  // Monospace is wider than the interface font that measure() knows. fit() shortens a text to a width.
+  const wide=(t,o={})=>o.mono?String(t).length*(o.fs||fs-1)*.61:measure(String(t),o.fs||fs-1,o.b)+1,fit=(t,max,o)=>{t=String(t??'');if(wide(t,o)<=max)return t;while(t.length>1&&wide(t+'…',o)>max)t=t.slice(0,-1);return t.length>1?t.trimEnd()+'…':'';};
+  // Texts already on the chart; put() adds one at the first of its places where it covers nothing, or leaves it out.
+  const taken=[],boxOf=(t,x,y,o)=>{const l=wide(t,o),f=o.fs||fs-1,x0=o.a==='start'?x:o.a==='end'?x-l:x-l/2;return{l:x0,r:x0+l,t:y-f*.95,b:y+f*.25};},hits=q=>q.l<2||q.r>w-2||q.t<2||q.b>h-1||taken.some(p=>p.l<q.r+2&&q.l<p.r+2&&p.t<q.b&&q.t<p.b);
+  const fix=(t,x,y,o={})=>{if(t==='')return'';taken.push(boxOf(t,x,y,o));return tx(t,x,y,o);},put=(t,places,o={})=>{for(const[x,y,a]of places){const q={...o,a:a||o.a};if(!hits(boxOf(t,x,y,q)))return fix(t,x,y,q);}return'';};
   let m=s.card!==false?`<rect width="${w}" height="${h}" rx="8" style="fill:var(--d-fill);stroke:var(--d-stroke);stroke-opacity:.35;stroke-width:1"/>`:`<rect width="${w}" height="${h}" style="fill:transparent"/>`;
   if(!rows.length)return m+tx('No data. Edit it in the inspector.',w/2,h/2);
   const pad=12;let top=pad,bot=h-pad,left=pad,right=w-pad;
-  const series=head.slice(1).map((nm,i)=>({nm:nm||`Series ${i+1}`,i:i+1})).filter(sr=>rows.some(r=>!isNaN(numOf(r[sr.i]))));
-  const legend=(items,y)=>{let x=left,o='';for(const it of items){const tw=measure(it.nm,fs-1)+22;if(x+tw>right&&x>left){y+=fs+4;x=left;}o+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+tx(it.nm,x+14,y,{a:'start'});x+=tw;}return{o,y};};
+  const series=head.slice(1).map((nm,i)=>({nm:nm||`Series ${i+1}`,i:i+1})).filter(sr=>rows.some(r=>!isNaN(num(r[sr.i]))));
+  // A legend in lines from y down to max; what does not fit is counted at the end.
+  const legend=(items,y,max=h)=>{let x=left,o='',k=0;for(const it of items){const nm=fit(it.nm,right-left-18),tw=wide(nm)+22;if(x+tw>right&&x>left){if(y+fs+4>max){o+=tx(`+${items.length-k}`,right,y,{a:'end'});break;}y+=fs+4;x=left;}o+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+fix(nm,x+14,y,{a:'start'});x+=tw;k++;}return{o,y};};
+  // Every how manyth name can be shown when each needs `need` pixels and has `has`.
+  const every=(need,has)=>Math.max(1,Math.ceil(need/Math.max(1,has)));
   const t=n.type;
   if(t==='bar'||t==='line'||t==='area'||t==='hbar'){if(!series.length)return m+tx('Add a numeric column to plot.',w/2,h/2);
-    if(series.length>1&&s.legend!==false){const L=legend(series.map((sr,k)=>({nm:sr.nm,c:pal(k)})),top+fs);m+=L.o;top=L.y+8;}
-    const vals=rows.flatMap(r=>series.map(sr=>numOf(r[sr.i]))).filter(v=>!isNaN(v));const lo=Math.min(0,...vals),hi=niceMax(Math.max(...vals,0));const span=(hi-lo)||1;
-    if(t==='hbar'){const lw=Math.min(w*.38,Math.max(...rows.map(r=>measure(String(r[0]||''),fs-1)))+10);left+=lw;bot-=fs+2;const band=(bot-top)/rows.length,bh=Math.min(28,band*.72/series.length);
-      for(let g=0;g<=4;g++){const x=left+(right-left)*g/4;m+=`<path d="M${R1(x)} ${R1(top)}V${R1(bot)}" style="stroke:${M};stroke-opacity:.2"/>`+tx(fmtN(lo+span*g/4),x,bot+fs+1,{mono:true,fs:fs-2});}
-      rows.forEach((r,ri)=>{const y0=top+band*ri+(band-bh*series.length)/2;m+=tx(r[0]||'',left-6,top+band*ri+band/2+4,{a:'end',c:T});
-        series.forEach((sr,k)=>{const v=numOf(r[sr.i]);if(isNaN(v))return;const x0=left+(0-lo)/span*(right-left),x1=left+(v-lo)/span*(right-left);m+=`<rect x="${R1(Math.min(x0,x1))}" y="${R1(y0+k*bh)}" width="${R1(Math.max(1,Math.abs(x1-x0)))}" height="${R1(bh-1)}" rx="2" style="fill:${pal(series.length>1?k:ri)}"/>`;
-          if(s.values!==false)m+=tx(fmtN(v),x1+4,y0+k*bh+bh/2+4,{a:'start',mono:true,fs:fs-2,c:T});});});return m;}
-    const yl=Math.max(...[0,1,2,3,4].map(g=>measure(fmtN(lo+span*g/4),fs-2)))+8;left+=yl;bot-=fs+4;const Y=v=>bot-(v-lo)/span*(bot-top);
-    for(let g=0;g<=4;g++){const y=top+(bot-top)*(1-g/4);m+=`<path d="M${R1(left)} ${R1(y)}H${R1(right)}" style="stroke:${M};stroke-opacity:${g?.18:.45}"/>`+tx(fmtN(lo+span*g/4),left-5,y+4,{a:'end',mono:true,fs:fs-2});}
-    const band=(right-left)/rows.length;rows.forEach((r,ri)=>m+=tx(String(r[0]||''),left+band*ri+band/2,bot+fs+2,{fs:fs-1}));
-    if(t==='bar'){const bw=Math.min(40,band*.7/series.length);rows.forEach((r,ri)=>series.forEach((sr,k)=>{const v=numOf(r[sr.i]);if(isNaN(v))return;const x=left+band*ri+(band-bw*series.length)/2+k*bw;const y0=Y(0),y1=Y(v);
-      m+=`<rect x="${R1(x)}" y="${R1(Math.min(y0,y1))}" width="${R1(bw-2)}" height="${R1(Math.max(1,Math.abs(y1-y0)))}" rx="2" style="fill:${pal(k)}"/>`;if(s.values!==false&&rows.length*series.length<=24)m+=tx(fmtN(v),x+bw/2-1,Math.min(y0,y1)-4,{mono:true,fs:fs-2,c:T});}));}
-    else series.forEach((sr,k)=>{const pts=rows.map((r,ri)=>({x:left+band*ri+band/2,v:numOf(r[sr.i])})).filter(p=>!isNaN(p.v));if(!pts.length)return;const d=pts.map((p,i)=>(i?'L':'M')+R1(p.x)+' '+R1(Y(p.v))).join('');
-      if(t==='area')m+=`<path d="${d}L${R1(pts[pts.length-1].x)} ${R1(Y(Math.max(0,lo)))}L${R1(pts[0].x)} ${R1(Y(Math.max(0,lo)))}Z" style="fill:${pal(k)};fill-opacity:.18;stroke:none"/>`;
-      m+=`<path d="${d}" style="fill:none;stroke:${pal(k)};stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round"/>`+pts.map(p=>`<circle cx="${R1(p.x)}" cy="${R1(Y(p.v))}" r="3" style="fill:var(--d-fill);stroke:${pal(k)};stroke-width:2"/>`).join('');
-      if(s.values!==false&&pts.length<=12)pts.forEach(p=>m+=tx(fmtN(p.v),p.x,Y(p.v)-8,{mono:true,fs:fs-2,c:T}));});
+    if(series.length>1&&s.legend!==false){const L=legend(series.map((sr,k)=>({nm:sr.nm,c:pal(k)})),top+fs,h*.4);m+=L.o;top=L.y+8;}
+    const vals=rows.flatMap(r=>series.map(sr=>num(r[sr.i]))).filter(v=>!isNaN(v)),{lo,hi,at,say}=chartAxis(vals),span=hi-lo,ax={mono:true,fs:fs-2},vo={mono:true,fs:fs-2,c:T};
+    if(t==='hbar'){const lw=Math.min(w*.38,Math.max(...rows.map(r=>wide(r[0]||'')))+10);left+=lw;bot-=fs+2;if(s.values!==false)right-=Math.max(0,...vals.filter(v=>v>0).map(v=>wide(fmtN(v),vo)))*.8;const band=(bot-top)/rows.length,bh=Math.min(28,band*.72/series.length),nth=every(fs+1,band);
+      const X=v=>left+(v-lo)/span*(right-left),gap=every(Math.max(...at.map(v=>wide(say(v),ax)))+8,(right-left)/(at.length-1));at.forEach((v,g)=>{m+=`<path d="M${R1(X(v))} ${R1(top)}V${R1(bot)}" style="stroke:${M};stroke-opacity:${v?.2:.45}"/>`+(g%gap?'':put(say(v),[[X(v),bot+fs+1],[w-3,bot+fs+1,'end']],ax));});
+      rows.forEach((r,ri)=>{if(ri%nth===0)m+=fix(fit(r[0]||'',lw-8),left-6,top+band*ri+band/2+4,{a:'end',c:T});});
+      rows.forEach((r,ri)=>{const y0=top+band*ri+(band-bh*series.length)/2;
+        series.forEach((sr,k)=>{const v=num(r[sr.i]);if(isNaN(v))return;const x0=X(0),x1=X(v),y=y0+k*bh+bh/2+4;m+=`<rect x="${R1(Math.min(x0,x1))}" y="${R1(y0+k*bh)}" width="${R1(Math.max(1,Math.abs(x1-x0)))}" height="${R1(Math.max(1,bh-1))}" rx="2" style="fill:${pal(series.length>1?k:ri)}"/>`;
+          if(s.values!==false)m+=put(fmtN(v),v<0?[[x1-4,y,'end'],[x0+4,y,'start']]:[[x1+4,y,'start']],vo);});});return m;}
+    const yl=Math.max(...at.map(v=>wide(say(v),ax)))+6;left+=yl;bot-=fs+4;const Y=v=>bot-(v-lo)/span*(bot-top),gy=every(fs+1,(bot-top)/(at.length-1));
+    at.forEach((v,g)=>{const y=Y(v);m+=`<path d="M${R1(left)} ${R1(y)}H${R1(right)}" style="stroke:${M};stroke-opacity:${v?.18:.45}"/>`+(g%gy?'':fix(say(v),left-5,y+4,{...ax,a:'end'}));});
+    const band=(right-left)/rows.length,names=rows.map(r=>String(r[0]||''));
+    // Shortened names under every place, as long as they can still be told apart; otherwise only every second, third… name.
+    const nth=band>=34&&new Set(names.map(q=>fit(q,band-4))).size===new Set(names).size?1:every(Math.min(Math.max(...names.map(q=>wide(q)))+6,64),band);
+    names.forEach((q,ri)=>{if(ri%nth)return;const x=left+band*ri+band/2,c=fit(q,Math.max(band*nth-4,20)),l=wide(c)/2+2,at=clamp(x,l,Math.max(l,w-l));if(Math.abs(at-x)<=Math.max(band/2,l*.8))m+=put(c,[[at,bot+fs+2]]);});
+    if(t==='bar'){const bw=Math.min(40,band*.7/series.length);const labels=[];rows.forEach((r,ri)=>series.forEach((sr,k)=>{const v=num(r[sr.i]);if(isNaN(v))return;const x=left+band*ri+(band-bw*series.length)/2+k*bw;const y0=Y(0),y1=Y(v);
+      m+=`<rect x="${R1(x)}" y="${R1(Math.min(y0,y1))}" width="${R1(Math.max(1,bw-2))}" height="${R1(Math.max(1,Math.abs(y1-y0)))}" rx="2" style="fill:${pal(k)}"/>`;labels.push([v,x+bw/2-1,v<0?y1+fs:y1-4,y0-4]);}));if(s.values!==false)for(const[v,x,y,y0]of labels)m+=put(fmtN(v),v<0?[[x,y],[x,y0]]:[[x,y]],vo);}
+    else{const labels=[];series.forEach((sr,k)=>{const pts=rows.map((r,ri)=>({x:left+band*ri+band/2,v:num(r[sr.i])})).filter(p=>!isNaN(p.v));if(!pts.length)return;const d=pts.map((p,i)=>(i?'L':'M')+R1(p.x)+' '+R1(Y(p.v))).join('');
+      if(t==='area')m+=`<path d="${d}L${R1(pts[pts.length-1].x)} ${R1(Y(0))}L${R1(pts[0].x)} ${R1(Y(0))}Z" style="fill:${pal(k)};fill-opacity:.18;stroke:none"/>`;
+      m+=`<path d="${d}" style="fill:none;stroke:${pal(k)};stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round"/>`+pts.map(p=>`<circle cx="${R1(p.x)}" cy="${R1(Y(p.v))}" r="3" style="fill:var(--d-fill);stroke:${pal(k)};stroke-width:2"/>`).join('');labels.push(...pts);pts.forEach(p=>taken.push({l:p.x-3,r:p.x+3,t:Y(p.v)-4,b:Y(p.v)+4}));});
+      if(s.values!==false)for(const p of labels)m+=put(fmtN(p.v),[[p.x,Y(p.v)-8],[p.x,Y(p.v)+fs+5]],vo);}
     return m;}
-  if(t==='pie'||t==='donut'){const sr=series[0];if(!sr)return m+tx('Add a numeric column.',w/2,h/2);const items=rows.map((r,i)=>({nm:String(r[0]||''),v:Math.max(0,numOf(r[sr.i])||0),c:pal(i)})).filter(x=>x.v>0);const tot=items.reduce((a,b)=>a+b.v,0)||1;
-    const side=w>h*1.25;const lw=side?Math.min(w*.45,Math.max(...items.map(i=>measure(i.nm+' 100%',fs-1)))+30):0;const ph=side?h-2*pad:h-2*pad-(fs+6)*Math.ceil(items.length/2);
+  if(t==='pie'||t==='donut'){const sr=series[0];if(!sr)return m+tx('Add a numeric column.',w/2,h/2);const items=rows.map((r,i)=>({nm:String(r[0]||''),v:Math.max(0,num(r[sr.i])||0),c:pal(i)})).filter(x=>x.v>0);const tot=items.reduce((a,b)=>a+b.v,0)||1;if(!items.length)return m+tx('No positive numbers to share out.',w/2,h/2);
+    const pc=it=>{const p=it.v/tot*100;return(p>0&&p<.5?'<1':Math.round(p))+'%';},side=w>h*1.25;const lw=side?Math.min(w*.45,Math.max(...items.map(i=>wide(i.nm+' 100%')))+30):0,lines=Math.min(Math.ceil(items.length/2),Math.max(1,Math.floor(h*.4/(fs+4)))),ph=side?h-2*pad:h-2*pad-(fs+6)*lines;
     const r=Math.max(10,Math.min((w-2*pad-lw)/2,ph/2)),cx=pad+(side?(w-2*pad-lw)/2:(w-2*pad)/2),cy=pad+(side?(h-2*pad)/2:ph/2);let a=-Math.PI/2;const ri=t==='donut'?r*.58:0;
     for(const it of items){const da=it.v/tot*Math.PI*2;const a2=a+da;const lg=da>Math.PI?1:0;const p=(rr,aa)=>`${R1(cx+rr*Math.cos(aa))} ${R1(cy+rr*Math.sin(aa))}`;
       m+=items.length===1?`<circle cx="${R1(cx)}" cy="${R1(cy)}" r="${R1(r)}" style="fill:${it.c}"/>`:`<path d="M${p(ri,a)}L${p(r,a)}A${R1(r)} ${R1(r)} 0 ${lg} 1 ${p(r,a2)}L${p(ri,a2)}${ri?`A${R1(ri)} ${R1(ri)} 0 ${lg} 0 ${p(ri,a)}`:''}Z" style="fill:${it.c};stroke:var(--d-fill);stroke-width:1.5"/>`;
-      if(s.values!==false&&da>.3){const am=(a+a2)/2,rr=ri?(r+ri)/2:r*.62;m+=tx(Math.round(it.v/tot*100)+'%',cx+rr*Math.cos(am),cy+rr*Math.sin(am)+4,{c:'#fff',b:true,fs:fs-1});}a=a2;}
-    if(t==='donut'){m+=`<circle cx="${R1(cx)}" cy="${R1(cy)}" r="${R1(ri-1)}" style="fill:var(--d-fill)"/>`+tx(fmtN(tot),cx,cy+2,{c:T,b:true,fs:Math.max(12,Math.min(28,ri*.5))})+tx(sr.nm,cx,cy+Math.max(12,ri*.5)*.5+10,{fs:fs-2});}
-    if(side){let y=h/2-items.length*(fs+6)/2+fs;const x=w-pad-lw+8;items.forEach(it=>{m+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+tx(it.nm,x+15,y,{a:'start',c:T})+tx(Math.round(it.v/tot*100)+'%',w-pad,y,{a:'end',mono:true,fs:fs-2});y+=fs+6;});}
-    else{const L=legend(items.map(i=>({nm:`${i.nm} ${Math.round(i.v/tot*100)}%`,c:i.c})),pad+ph+fs+6);m+=L.o;}return m;}
-  if(t==='gantt'){const lw=Math.min(w*.32,Math.max(...rows.map(r=>measure(String(r[0]||''),fs-1)))+12);left+=lw;top+=fs+8;const ds=rows.map(r=>[dayOf(r[1]),dayOf(r[2])]);const ok=ds.filter(d=>!isNaN(d[0])&&!isNaN(d[1]));
-    if(!ok.length)return m+tx('Use Start and End as dates (2026-01-31) or day numbers.',w/2,h/2);const d0=Math.min(...ok.map(d=>d[0])),d1=Math.max(...ok.map(d=>d[1]));const span=Math.max(1,d1-d0);const X=d=>left+(d-d0)/span*(right-left);
-    const isDate=/^\d{4}-/.test(String(rows[0][1]||''));const step=span>200?30:span>60?14:span>20?7:span>8?2:1;
-    for(let d=d0;d<=d1+.01;d+=step){const x=X(d);m+=`<path d="M${R1(x)} ${R1(top-4)}V${R1(bot)}" style="stroke:${M};stroke-opacity:.18"/>`;if(x<right-20){const lab=isDate?new Date(d*864e5).toISOString().slice(5,10):'d'+Math.round(d);m+=tx(lab,x+2,top-8,{a:'start',mono:true,fs:fs-3});}}
-    const groups=[...new Set(rows.map(r=>r[3]||''))];const band=(bot-top)/rows.length,bh=Math.min(22,band*.66);
-    rows.forEach((r,i)=>{const y=top+band*i;m+=tx(r[0]||'',pad,y+band/2+4,{a:'start',c:T});const d=ds[i];if(isNaN(d[0])||isNaN(d[1]))return;const x0=X(Math.min(d[0],d[1])),x1=X(Math.max(d[0],d[1]));const c=pal(groups.indexOf(r[3]||''));
-      m+=`<rect x="${R1(x0)}" y="${R1(y+(band-bh)/2)}" width="${R1(Math.max(4,x1-x0))}" height="${R1(bh)}" rx="4" style="fill:${c}"/>`;const lab=r[3]||'';if(lab&&x1-x0>measure(lab,fs-2)+10)m+=tx(lab,x0+6,y+band/2+4,{a:'start',c:'#fff',fs:fs-2,b:true});});
+      if(s.values!==false&&da>.3){const am=(a+a2)/2,rr=ri?(r+ri)/2:r*.62;m+=put(pc(it),[[cx+rr*Math.cos(am),cy+rr*Math.sin(am)+4]],{c:'#fff',b:true,fs:fs-1});}a=a2;}
+    if(t==='donut'){m+=`<circle cx="${R1(cx)}" cy="${R1(cy)}" r="${R1(ri-1)}" style="fill:var(--d-fill)"/>`+tx(fmtN(tot),cx,cy+2,{c:T,b:true,fs:Math.max(12,Math.min(28,ri*.5))})+tx(fit(sr.nm,ri*1.6,{fs:fs-2}),cx,cy+Math.max(12,ri*.5)*.5+10,{fs:fs-2});}
+    if(side){const gap=Math.min(fs+6,Math.max(fs+2,(h-2*pad)/items.length)),room=Math.max(1,Math.floor((h-2*pad)/gap)),show=items.length>room?items.slice(0,room-1):items;let y=h/2-Math.min(items.length,room)*gap/2+fs;const x=w-pad-lw+8;show.forEach(it=>{m+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+tx(fit(it.nm,lw-28-wide('100%',{mono:true,fs:fs-2})),x+15,y,{a:'start',c:T})+tx(pc(it),w-pad,y,{a:'end',mono:true,fs:fs-2});y+=gap;});if(show.length<items.length)m+=tx(`and ${items.length-show.length} more`,x+15,y,{a:'start'});}
+    else{const L=legend(items.map(i=>({nm:`${i.nm} ${pc(i)}`,c:i.c})),pad+ph+fs+6,h-4);m+=L.o;}return m;}
+  if(t==='gantt'){const lw=Math.min(w*.32,Math.max(...rows.map(r=>wide(r[0]||'')))+12);left+=lw;top+=fs+8;const order=dayOrder(rows.flatMap(r=>[r[1],r[2]])),ds=rows.map(r=>[dayOf(r[1],order),dayOf(r[2],order)]);const ok=ds.filter(d=>!isNaN(d[0])&&!isNaN(d[1]));
+    if(!ok.length)return m+tx('Use Start and End as dates (2026-01-31) or day numbers.',w/2,h/2);const d0=Math.min(...ok.flat()),d1=Math.max(...ok.flat());const span=Math.max(1,d1-d0);const X=d=>left+(d-d0)/span*(right-left);
+    const isDate=ok[0][0]>1e4&&isNaN(numOf(rows[ds.indexOf(ok[0])][1])),so={mono:true,fs:fs-3},long=isDate&&span>330,lab=d=>isDate?new Date(d*864e5).toISOString().slice(long?0:5,long?7:10):'d'+Math.round(d),need=wide(lab(d1),so)+6,step=[1,2,7,14,30,61,91,182,365,730,1826,3652].find(k=>k/span*(right-left)>=need)||span;
+    for(let d=d0;d<=d1+.01;d+=step){const x=X(d);m+=`<path d="M${R1(x)} ${R1(top-4)}V${R1(bot)}" style="stroke:${M};stroke-opacity:.18"/>`;if(x+need-6<w-2)m+=tx(lab(d),x+2,top-8,{...so,a:'start'});}
+    const groups=[...new Set(rows.map(r=>r[3]||''))];const band=(bot-top)/rows.length,bh=Math.min(22,band*.66),nth=every(fs+1,band);
+    rows.forEach((r,i)=>{const y=top+band*i;if(i%nth===0)m+=tx(fit(r[0]||'',lw-8),pad,y+band/2+4,{a:'start',c:T});const d=ds[i];if(isNaN(d[0])||isNaN(d[1])){m+=tx(fit(`not a date: ${isNaN(d[0])?r[1]||'(empty)':r[2]||'(empty)'}`,right-left),left+4,y+band/2+4,{a:'start',fs:fs-2});return;}const x0=X(Math.min(d[0],d[1])),x1=X(Math.max(d[0],d[1]));const c=pal(groups.indexOf(r[3]||''));
+      m+=`<rect x="${R1(x0)}" y="${R1(y+(band-bh)/2)}" width="${R1(Math.max(4,x1-x0))}" height="${R1(bh)}" rx="4" style="fill:${c}"/>`;const lab=r[3]||'';if(lab&&band>fs&&x1-x0>wide(lab,{fs:fs-2,b:true})+10)m+=tx(lab,x0+6,y+band/2+4,{a:'start',c:'#fff',fs:fs-2,b:true});});
     return m;}
   if(t==='timeline'){const y=h/2;m+=`<path d="M${left+4} ${y}H${right-4}" style="stroke:${M};stroke-width:2"/>`;const k=rows.length;rows.forEach((r,i)=>{const x=left+12+(right-left-24)*(k>1?i/(k-1):.5);const up=i%2===0;const c=pal(i);
       m+=`<circle cx="${R1(x)}" cy="${y}" r="6" style="fill:${c};stroke:var(--d-fill);stroke-width:2"/><path d="M${R1(x)} ${up?y-8:y+8}V${up?y-24:y+24}" style="stroke:${c};stroke-width:1.5"/>`;
       const lines=wrap(String(r[1]||''),Math.max(60,(right-left)/Math.max(1,k)*1.8),fs-1,true);const yy=up?y-30-(lines.length-1)*(fs+1):y+30+fs;
       const an=k>1&&i===0?'start':k>1&&i===k-1?'end':'middle',ax=an==='start'?x-6:an==='end'?x+6:x;m+=tx(r[0]||'',ax,up?yy-fs-2:yy-fs-3+(lines.length)*(fs+1)+fs+4,{mono:true,fs:fs-2,c:c,b:true,a:an});lines.forEach((l,j)=>m+=tx(l,ax,yy+j*(fs+1),{c:T,b:true,fs:fs-1,a:an}));});return m;}
-  if(t==='kpi'){const k=rows.length,cw=(right-left)/k;rows.forEach((r,i)=>{const x=left+cw*i;const ch=String(r[2]||'');const good=/^-/.test(ch)?(s.invert?false:null):/^\+/.test(ch)?true:null;
-      m+=(i?`<path d="M${R1(x)} ${top+6}V${bot-6}" style="stroke:${M};stroke-opacity:.25"/>`:'')+tx(r[0]||'',x+cw/2,top+fs+2,{fs:fs-1})+tx(r[1]||'',x+cw/2,top+(bot-top)/2+fs*.9,{c:T,b:true,fs:Math.min(34,(bot-top)*.38,cw/Math.max(3,String(r[1]||'').length)*1.6)})+(ch?tx(ch,x+cw/2,bot-4,{mono:true,fs:fs-1,c:/^-/.test(ch)?'#1f8a5b':/^\+/.test(ch)?'#3b74e0':M}):'');});return m;}
-  if(t==='progress'){const lw=Math.min(w*.4,Math.max(...rows.map(r=>measure(String(r[0]||''),fs-1)))+10);const band=(bot-top)/rows.length,bh=Math.min(14,band*.5);
-    rows.forEach((r,i)=>{const y=top+band*i+band/2;const v=Math.max(0,Math.min(100,numOf(r[1])||0));const x0=left+lw,x1=right-38;
-      m+=tx(r[0]||'',left,y+4,{a:'start',c:T})+`<rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1(x1-x0)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${M};fill-opacity:.18"/><rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1((x1-x0)*v/100)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${pal(i)}"/>`+tx(Math.round(v)+'%',right,y+4,{a:'end',mono:true,fs:fs-2,c:T});});return m;}
+  if(t==='kpi'){const k=rows.length,cw=(right-left)/k;rows.forEach((r,i)=>{const x=left+cw*i;const ch=String(r[2]||'');
+      m+=(i?`<path d="M${R1(x)} ${top+6}V${bot-6}" style="stroke:${M};stroke-opacity:.25"/>`:'')+tx(fit(r[0]||'',cw-8),x+cw/2,top+fs+2,{fs:fs-1})+tx(r[1]||'',x+cw/2,top+(bot-top)/2+fs*.9,{c:T,b:true,fs:Math.min(34,(bot-top)*.38,cw/Math.max(3,String(r[1]||'').length)*1.6)})+(ch?tx(ch,x+cw/2,bot-4,{mono:true,fs:fs-1,c:/^[-−]/.test(ch)?'#1f8a5b':/^\+/.test(ch)?'#3b74e0':M}):'');});return m;}
+  if(t==='progress'){const lw=Math.min(w*.4,Math.max(...rows.map(r=>wide(r[0]||'')))+10),po={mono:true,fs:fs-2,c:T},say=rows.map(r=>{const v=num(r[1]);return isNaN(v)?'–':fmtN(v)+'%';}),rw=Math.max(38,...say.map(t=>wide(t,po)+8));const band=(bot-top)/rows.length,bh=Math.min(14,band*.5),nth=every(fs+1,band);
+    rows.forEach((r,i)=>{const y=top+band*i+band/2;const v=Math.max(0,Math.min(100,num(r[1])||0));const x0=left+lw,x1=Math.max(x0+10,right-rw);   // the bar ends at 100 %, the number says what is there
+      if(i%nth===0)m+=tx(fit(r[0]||'',lw-6),left,y+4,{a:'start',c:T})+tx(say[i],right,y+4,{...po,a:'end'});m+=`<rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1(x1-x0)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${M};fill-opacity:.18"/><rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1((x1-x0)*v/100)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${pal(i)}"/>`;});return m;}
   return m;}
 // Insert the chart body (and its title, drawn above the card) into the node's group.
 const _nmC0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const out=_nmC0(n,p,forExport);if(n.kind!=='chart')return out;
@@ -200,18 +228,23 @@ const _knC0=kindName;kindName=function(n){if(n&&n.kind==="chart")return(CHART_TY
 // Cells <-> CSV text for the chart data box. textToCells also accepts tab-separated text, so data
 // pasted from a spreadsheet works; short rows are padded and empty rows dropped.
 const cellsToText=c=>(c||[]).map(r=>r.map(v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}).join(',')).join('\n');
-function textToCells(t){const sep=t.includes('\t')?'\t':',';const rows=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
+function textToCells(t){const l1=t.split('\n').find(l=>l.trim())||'',count=c=>l1.replace(/"[^"]*"/g,'').split(c).length-1,sep=t.includes('\t')?'\t':count(';')>=Math.max(1,count(','))?';':',';   // Excel writes semicolons where the comma is the decimal sign
+ const rows=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
   if(q){if(ch==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=ch;continue;}if(ch==='"'){q=true;continue;}if(ch===sep){row.push(f.trim());f='';continue;}if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(f.trim());rows.push(row);row=[];f='';continue;}f+=ch;}
   if(f!==''||row.length){row.push(f.trim());rows.push(row);}const out=rows.filter(r=>r.some(c=>c!==''));const W=Math.max(1,...out.map(r=>r.length));return out.map(r=>{while(r.length<W)r.push('');return r;});}
 // What the data should look like for each chart type (shown under the data box).
 const CHART_HELP={bar:'First column: categories. Each further column is a series.',hbar:'First column: categories. Each further column is a series.',line:'First column: x labels. Each further column is a line.',area:'First column: x labels. Each further column is a series.',
   pie:'First column: slice names. Second column: values.',donut:'First column: segment names. Second column: values. The total shows in the middle.',gantt:'Task, Start, End, Group. Dates as 2026-01-31 or plain day numbers.',
   timeline:'When, Event. One row per event, in order.',kpi:'Metric, Value, Change (e.g. -27% or +8%).',progress:'Item, Done % (0–100).'};
+// What the chart could not read, so that a missing bar is no riddle.
+function chartNote(n){const rows=(n.cells||[]).slice(1),bad=[];if(['bar','hbar','line','area','pie','donut','progress'].includes(n.type)){const c=decimalComma(rows.flatMap(r=>r.slice(1)));for(const r of rows)for(const v of['pie','donut','progress'].includes(n.type)?r.slice(1,2):r.slice(1))if(String(v??'').trim()&&isNaN(numOf(v,c)))bad.push(v);}
+  else if(n.type==='gantt'){const o=dayOrder(rows.flatMap(r=>[r[1],r[2]]));for(const r of rows)for(const v of[r[1],r[2]])if(String(v??'').trim()&&isNaN(dayOf(v,o)))bad.push(v);}
+  return bad.length?`<p class="muted" role="status" style="margin:0">Not a ${n.type==='gantt'?'date':'number'}, so not drawn: ${bad.slice(0,4).map(v=>`“${esc(String(v))}”`).join(', ')}${bad.length>4?` and ${bad.length-4} more`:''}</p>`:'';}
 // Inspector: a Chart section for charts (type, card, legend, value labels, the data as CSV, load
 // sample data, copy the data into a table beside the chart).
 const _rpC0=renderProps;renderProps=function(){_rpC0.apply(this,arguments);const body=$('#propBody');const ns=selNodes();if(!body||!ns.length||!ns.every(n=>n.kind==='chart')||propTab.node!=='style')return;const one=ns.length===1&&sel.size===1?ns[0]:null;
   const h=`<div class="sec" id="chartSec"><h4>Chart</h4><div class="row"><span class="lbl">Type</span>${sel_('n','type',ns,CHART_TYPES)}</div>${chk('n','style.card',ns,'Card background')}${chk('n','style.legend',ns,'Legend')}${chk('n','style.values',ns,'Value labels')}
-    ${one?`<div class="fld"><span>Data (CSV, first row is the header)</span><textarea id="chartData" class="mono" rows="${Math.min(14,Math.max(5,(one.cells||[]).length+1))}" spellcheck="false" style="font-size:12px;white-space:pre;overflow-x:auto">${esc(cellsToText(one.cells))}</textarea></div><p class="muted" style="margin:0">${esc(CHART_HELP[one.type]||'')} You can paste straight from a spreadsheet.</p>
+    ${one?`<div class="fld"><span>Data (CSV, first row is the header)</span><textarea id="chartData" class="mono" rows="${Math.min(14,Math.max(5,(one.cells||[]).length+1))}" spellcheck="false" style="font-size:12px;white-space:pre;overflow-x:auto">${esc(cellsToText(one.cells))}</textarea></div><p class="muted" style="margin:0">${esc(CHART_HELP[one.type]||'')} You can paste straight from a spreadsheet.</p>${chartNote(one)}
     <div class="row2"><button class="btn" data-chart="sample">Load sample data</button><button class="btn" data-chart="table">Copy as table</button></div>`:''}</div>`;
   const first=body.querySelector('.sec');first?first.insertAdjacentHTML('afterend',h):body.insertAdjacentHTML('afterbegin',h);};
 // The chart data box is committed on change; keys typed in it never reach the editor shortcuts.
