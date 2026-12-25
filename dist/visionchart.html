@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cXXalRleTbYGp57liKMpLat8EHqFUWrHSK/IPi1OhNs='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-LmiZWXlvkktdv/ClReHPRngUG9j6L7fq0Ot0xR/o6gM='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -412,7 +412,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .dlg.sm{width:min(440px,100%)}
 .dlg header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .dlg header h3{margin:0;font-family:var(--f-cond);font-weight:600;font-size:17px;letter-spacing:.01em;flex:1;text-wrap:balance}
-.dlg .body{padding:14px 16px;overflow:auto;display:grid;gap:14px}
+.dlg .body{padding:14px 16px;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .dlg footer{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
 .tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
 .tcard{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--canvas);display:flex;flex-direction:column}
@@ -500,7 +500,7 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
    stylesheet then shows only that area.
 */
 #printArea{display:none}
-@media print{body.printing>*:not(#printArea){display:none!important}body.printing{overflow:visible;background:#fff}body.printing #printArea{display:block}#printArea,#printArea *{font-variant-ligatures:none}#printArea section{page-break-after:always;break-after:page}#printArea h2{font:600 14px var(--f-ui);font-variant-ligatures:none;margin:0 0 8px}#printArea svg{width:100%;height:auto;max-height:92vh}}
+@media print{body.printing>*:not(#printArea){display:none!important}body.printing{overflow:visible;background:#fff}body.printing #printArea{display:block}#printArea,#printArea *{font-variant-ligatures:none}#printArea section{page-break-after:always;break-after:page}#printArea section:last-child{page-break-after:auto;break-after:auto}#printArea .prdef{position:absolute;width:0;height:0}#printArea h2{font:600 14px var(--f-ui);color:#111;font-variant-ligatures:none;margin:0 0 8px}#printArea section svg{width:100%;height:auto;max-height:calc(100vh - 34px)}}
 @media (max-width:600px){#dataLegend{bottom:calc(70px + env(safe-area-inset-bottom,0px))}}
 
 /* themes & network report */
@@ -514,6 +514,8 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
 /* Below 760 px the menubar collapses into one menu button. */
 #btnMenu{display:none}
 @media (max-width:760px){#menubar{display:none}#btnMenu{display:inline-grid}#topbar{justify-content:space-between}}
+/* Wider, but the menus still do not fit (fitMenubar in f_ui.js): first the name of the app goes, then one button takes over. */
+body.tightbar .brand small,body.tightbar .brand .bname{display:none}body.tightbar #docTitle{width:120px}body.menubtn #menubar{display:none}body.menubtn #btnMenu{display:inline-grid}body.menubtn #topbar{justify-content:space-between}
 #drawerScrim{display:none}
 @media (max-width:1100px){#find{width:120px}}
 @media (max-width:1180px) and (min-width:901px){#main{--libw:216px;--propw:256px}#main.nolib{--libw:0px}#main.noprops{--propw:0px}}
@@ -540,6 +542,8 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #minimap{display:none}
   #zoombox{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
   #tools{left:8px;right:8px;transform:none;max-width:none;justify-content:flex-start}
+  #tools .ibtn{flex:1 1 0;width:auto;min-width:32px}   /* all tools fit; none is hidden beyond the edge */
+  .toast{bottom:calc(136px + env(safe-area-inset-bottom,0px))}
   #hint{display:none}
 }
 
@@ -2826,6 +2830,9 @@ function openPanel(w){const m=$('#main');if(innerWidth<=900){m.classList.remove(
 function closePanel(w){const m=$('#main');if(innerWidth<=900)m.classList.remove(w==='lib'?'libopen':'propopen');else m.classList.add(w==='lib'?'nolib':'noprops');syncPanelBtns();}
 // The canvas changes size when a panel opens or closes, so re-render on the next tick.
 function togglePanel(w){panelOpen(w)?closePanel(w):openPanel(w);setTimeout(()=>requestRender(),0);}
+// Do all menus fit into the bar? If not, the name of the app makes room, and after that one button opens them all.
+function fitMenubar(){const m=$('#menubar'),c=document.body.classList,over=()=>m.clientWidth>0&&m.scrollWidth>m.clientWidth+1;c.remove('tightbar','menubtn');if(over()){c.add('tightbar');if(over())c.add('menubtn');}}
+window.addEventListener('resize',fitMenubar);try{document.fonts.addEventListener('loadingdone',fitMenubar);}catch(_){}
 function syncPanelBtns(){$('#btnLib').setAttribute('aria-pressed',panelOpen('lib'));$('#btnProps').setAttribute('aria-pressed',panelOpen('props'));}
 $('#btnLib').onclick=()=>togglePanel('lib');$('#btnProps').onclick=()=>togglePanel('props');
 $$('[data-close]').forEach(b=>b.onclick=()=>closePanel(b.dataset.close));$('#drawerScrim').onclick=()=>{closePanel('lib');closePanel('props');};
@@ -4099,7 +4106,7 @@ openExport=function(){
     ['json','VisionChart file (.json)','Every page, layer and data field. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
     ['csv','Asset inventory (.csv)','Hostnames, IPs, VLANs, criticality and tags for every page. Imports back with File → Import CSV.',[dl&&B('csv-dl','Download'),B('csv-copy','Copy')]],
     ['mmd','Mermaid flowchart','Paste into Markdown, GitHub, Notion or Confluence. Zones become subgraphs.',[dl&&B('mmd-dl','Download .md'),B('mmd-copy','Copy')]],['md','Markdown report','Inventory, STRIDE flags, ATT&CK list and a Mermaid diagram per page.',[dl&&B('md-dl','Download'),B('md-copy','Copy')]],
-    ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages')]]]:[])];
+    ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages'),B('print-big','Large, on several sheets')]]]:[])];
   openDialog('Export',`<div class="exgrid">${cards.map(([k,t,d,bs])=>`<div class="excard"><b>${t}</b><p>${d}</p><div class="acts">${bs.filter(Boolean).join('')}</div></div>`).join('')}</div>
     <div class="row3" style="max-width:640px"><label class="chk"><input type="checkbox" id="exTrans"> Transparent background</label><label class="chk"><input type="checkbox" id="exSel"${sel.size?'':' disabled'}> Selection only</label><label class="chk"><input type="checkbox" id="exFonts"> Embed fonts in SVG (+170 KB)</label><label class="chk"><input type="checkbox" id="exLight"> Light colours (ignore theme)</label></div>
     ${shareField('exRed')}
@@ -4118,14 +4125,24 @@ openExport=function(){
       else if(a==='csv-dl')offer(title+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
       else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+X(()=>exportMermaid())+'\n```\n');else if(a==='mmd-copy')copyText(X(()=>exportMermaid()),'Mermaid');
       else if(a==='md-dl')offer(title+'-report.md',X(exportMarkdown));else if(a==='md-copy')copyText(X(exportMarkdown),'Markdown report');
-      else if(a==='print-cur'){closeDialog();X(()=>printDiagram(false));}else if(a==='print-all'){closeDialog();X(()=>printDiagram(true));}}
+      else if(a==='print-cur'){closeDialog();X(()=>printDiagram(false));}else if(a==='print-all'){closeDialog();X(()=>printDiagram(true));}else if(a==='print-big'){closeDialog();X(()=>printDiagram(false,true));}}
     catch(err){toast('Export failed: '+(err.message||err));}});
 };
 // Print the current page or all pages through the browser's print dialog ("Save as PDF" there
 // gives a PDF). Each page is printed from its exported SVG in a temporary #printArea that the
-// print stylesheet shows instead of the app.
-function printDiagram(all){const old=document.getElementById('printArea');if(old)old.remove();
-  const area=document.createElement('div');area.id='printArea';const pages=all?doc.pages:[pg()];area.innerHTML=pages.map(p=>`<section><h2>${esc(p.name)}</h2>${exportSVG(p,{transparent:true})}</section>`).join('');document.body.appendChild(area);document.body.classList.add('printing');
+// print stylesheet shows instead of the app. Paper is white, so the light colours are used whatever the theme; the
+// sheet turns with the drawing. sheets: at reading size over as many sheets as that takes, with an overlap for gluing.
+function fillPrintArea(all,sheets){const old=document.getElementById('printArea');if(old)old.remove();const area=document.createElement('div');area.id='printArea';const light=window._exportLight;let html='',wide=0,n=0;
+  window._exportLight=true;try{(all?doc.pages:[pg()]).forEach((p,k)=>{const s=exportSVG(p,{transparent:true}),[x,y,W,H]=s.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number),land=W>H*1.05,add=(t,svg)=>{n++;if(land)wide++;html+=`<section class="${land?'wide':'tall'}"><h2>${esc(t)}</h2>${svg}</section>`;};
+      const over=30,size=land?[970,620]:[680,900],at=f=>{const[a,b]=size.map(v=>v*f);return[a,b,Math.max(1,Math.ceil((W-over)/(a-over))),Math.max(1,Math.ceil((H-over)/(b-over)))];};
+      // A little smaller often saves a whole row, and 40 sheets are enough.
+      let B=at(1);for(let f=1.05;f<=1.3||B[2]*B[3]>40;f*=1.05){const t=at(f);if(t[2]*t[3]<B[2]*B[3])B=t;}const[tw,th,c,r]=B;if(!sheets||c*r===1){add(p.name,s);return;}
+      // Sheets on which nothing is drawn are left out.
+      const things=[...p.nodes.filter(o=>visible(o,p)).map(labelBox),...p.edges.filter(e=>visible(e,p)).flatMap(e=>{const g=edgeGeom(e,p).pts;return g.slice(1).map((q,i)=>({x:Math.min(q.x,g[i].x),y:Math.min(q.y,g[i].y),w:Math.abs(q.x-g[i].x),h:Math.abs(q.y-g[i].y)}));})],x0=x-(c*(tw-over)+over-W)/2,y0=y-(r*(th-over)+over-H)/2,id='prn'+k;
+      html+=`<svg class="prdef" width="0" height="0"><defs><g id="${id}">${s.replace(/^<svg[^>]*>|<\/svg>$/g,'')}</g></defs></svg>`;
+      for(let i=0;i<r;i++)for(let j=0;j<c;j++){const v={x:x0+j*(tw-over),y:y0+i*(th-over),w:tw,h:th};if(things.some(o=>o.x<v.x+v.w&&o.x+o.w>v.x&&o.y<v.y+v.h&&o.y+o.h>v.y))add(`${p.name} · row ${i+1} of ${r}, column ${j+1} of ${c}`,`<svg viewBox="${[v.x,v.y,v.w,v.h].map(r1).join(' ')}" width="${Math.round(tw)}" height="${Math.round(th)}"><use href="#${id}"/></svg>`);}});}finally{window._exportLight=light;}
+  area.innerHTML=(wide?`<style>${wide===n?'@page{size:landscape}':'@page wide{size:landscape}@page tall{size:portrait}#printArea .wide{page:wide}#printArea .tall{page:tall}'}</style>`:'')+html;document.body.appendChild(area);document.body.classList.add('printing');return{area,n};}
+function printDiagram(all,sheets){const{area,n}=fillPrintArea(all,sheets);if(sheets)toast(n===1?'It fits on one sheet':`${n} sheets`);
   // The print layout stays until afterprint (Chrome 63, Firefox 6, Safari 13), or failing that the next press or key in the app.
   // No timer: print() returns before printing ends in some browsers (iOS Safari), and a timed clean-up would print the app instead.
   let gone=false;const done=()=>{if(gone)return;gone=true;area.remove();if(!document.getElementById('printArea'))document.body.classList.remove('printing');
@@ -4133,6 +4150,9 @@ function printDiagram(all){const old=document.getElementById('printArea');if(old
   window.addEventListener('afterprint',done);
   setTimeout(()=>{try{window.print();}catch(_){toast('Printing isn’t available here');done();return;}
     setTimeout(()=>{if(gone)return;window.addEventListener('pointerdown',done,true);window.addEventListener('keydown',done,true);},0);},60);}
+
+// Printing from the browser's own menu: the page as well, not the app around it.
+window.addEventListener('beforeprint',()=>{if(!STANDALONE||document.getElementById('printArea'))return;const{area}=fillPrintArea(false),done=()=>{area.remove();if(!document.getElementById('printArea'))document.body.classList.remove('printing');window.removeEventListener('afterprint',done);};window.addEventListener('afterprint',done);});
 
 /* ---------- menus ---------- */
 // Menubar additions: File (open any supported file, import CSV, saved copies, print), Edit (find
@@ -4369,6 +4389,10 @@ function bendsOf(e,p=pg()){return e.auto!=null&&e.auto!==routeMark(e,p)?[]:e.pts
 function shapesHit(pts,boxes){let n=0;for(const b of boxes){const x1=b.x+1,y1=b.y+1,x2=b.x+b.w-1,y2=b.y+b.h-1;
     for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];if(Math.max(a.x,c.x)>x1&&Math.min(a.x,c.x)<x2&&Math.max(a.y,c.y)>y1&&Math.min(a.y,c.y)<y2){n++;break;}}}return n;}
 
+// The same for many lines: the shapes are sorted into squares, so a line looks only at those beside it.
+function hitCounter(boxes,size=256){const M=new Map(),wide=[],c=v=>Math.floor(v/size);for(const b of boxes){const x0=c(b.x),x1=c(b.x+b.w),y0=c(b.y),y1=c(b.y+b.h);if(!((x1-x0+1)*(y1-y0+1)<=64)){wide.push(b);continue;}for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){const k=x*1e6+y;if(M.has(k))M.get(k).push(b);else M.set(k,[b]);}}
+  return pts=>{const S=new Set();for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],X=Math.max(a.x,b.x),x=Math.min(a.x,b.x),Y=Math.max(a.y,b.y),y=Math.min(a.y,b.y);
+      for(let u=c(x);u<=c(X);u++)for(let v=c(y);v<=c(Y);v++){const l=M.get(u*1e6+v);if(l)for(const o of l)if(X>o.x+1&&x<o.x+o.w-1&&Y>o.y+1&&y<o.y+o.h-1)S.add(o);}}return S.size+(wide.length?shapesHit(pts,wide):0);};}
 // Give every elbow connector in edges that would hit a shape a way around. Returns how many got one.
 function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,ms),t=sideBySide(p,edges).length;if(edges===p.edges)placeLabels(p);return n+t;}
 
@@ -4418,7 +4442,7 @@ function routeCables(p,edges,ms){const end=performance.now()+ms;
   if(solid.length<4000)solid=solid.filter(b=>{let k=0;if(b.w*b.h>40000)for(const o of solid)if(o!==b&&inside(o,b)&&++k>1)return false;return true;});
   // A cable that runs through the name under an icon is worth a better way, too. Those
   // come last: on a large page the time goes to cables that run through a shape first.
-  const under=new Map(solid.map(b=>[b.n.id,nameBox(b.n)])),names=[...under.values()].filter(Boolean).map(b=>({x:b.x+2,y:b.y+2,w:b.w-4,h:b.h-4})),bad=pts=>shapesHit(pts,solid)*10+shapesHit(pts,names),from_=(n,side)=>{const q=portPos(n,side),b=side==='s'&&under.get(n.id);return b?Object.assign(q,{y:b.y+b.h+2}):q;};
+  const under=new Map(solid.map(b=>[b.n.id,nameBox(b.n)])),names=[...under.values()].filter(Boolean).map(b=>({x:b.x+2,y:b.y+2,w:b.w-4,h:b.h-4})),hitS=hitCounter(solid),hitN=hitCounter(names),bad=pts=>hitS(pts)*10+hitN(pts),from_=(n,side)=>{const q=portPos(n,side),b=side==='s'&&under.get(n.id);return b?Object.assign(q,{y:b.y+b.h+2}):q;};
   const todo=[],calm=[];
   for(const e of edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||a.rot||b.rot)continue;
     e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=bad(pts);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
@@ -4446,22 +4470,30 @@ function routeCables(p,edges,ms){const end=performance.now()+ms;
   let cost=new Float32Array(0),from,seen;let run=0,done=0;
   const ends=(n,port)=>(port&&port!=='auto'?[port]:['n','e','s','w']).map(k=>{const q=from_(n,k);if(Math.abs(q.dx)+Math.abs(q.dy)!==1)return null;const x=q.x+q.dx*G,y=q.y+q.dy*G,i=at(X,x),j=at(Y,y);
       return i<W&&j<H&&Math.abs(X[i]-x)<.02&&Math.abs(Y[j]-y)<.02?{q,c:j*W+i,dir:q.dx?0:1}:null;}).filter(Boolean);
-  const find=(A,B,b,reach)=>{const px=l=>l.map(k=>X[k.c%W]),py=l=>l.map(k=>Y[(k.c/W)|0]),I=pick(X,px(A),px(B),reach),J=pick(Y,py(A),py(B),reach),w=I.length,h=J.length;
-    if(cost.length<w*h*2){cost=new Float32Array(w*h*2);from=new Int32Array(w*h*2);seen=new Int32Array(w*h*2);run=0;}run++;const own=k=>J.indexOf((k.c/W)|0)*w+I.indexOf(k.c%W);
-    const goal=new Map(B.map(t=>[own(t),t])),x1=b.x-G,x2=b.x+b.w+G,y1=b.y-G,y2=b.y+b.h+G,rest=c=>{const x=X[I[c%w]],y=Y[J[(c/w)|0]];return Math.max(0,x1-x,x-x2)+Math.max(0,y1-y,y-y2);};
-    const K=[],S=[];const push=(k,s)=>{let i=K.length;K.push(k);S.push(s);while(i){const u=(i-1)>>1;if(K[u]<=k)break;K[i]=K[u];S[i]=S[u];i=u;}K[i]=k;S[i]=s;};
-    const pop=()=>{const s=S[0],k=K.pop(),l=S.pop(),n=K.length;if(n){let i=0;for(;;){let c=2*i+1;if(c>=n)break;if(c+1<n&&K[c+1]<K[c])c++;if(K[c]>=k)break;K[i]=K[c];S[i]=S[c];i=c;}K[i]=k;S[i]=l;}return s;};
-    const visit=(s,g,f)=>{if(seen[s]===run&&cost[s]<=g)return;seen[s]=run;cost[s]=g;from[s]=f;push(g+aim*rest(s>>1),s);};
+  // A* over the crossings of the lines. A state is a crossing and the direction of travel (0: across, 1: down). Ready
+  // states are not looked at again, and the estimate counts the turns that are still needed for certain.
+  let K=new Float64Array(4096),S=new Int32Array(4096),n=0;
+  const push=(k,s)=>{if(n===K.length){const k2=new Float64Array(n*2),s2=new Int32Array(n*2);k2.set(K);s2.set(S);K=k2;S=s2;}let i=n++;while(i){const u=(i-1)>>1;if(K[u]<=k)break;K[i]=K[u];S[i]=S[u];i=u;}K[i]=k;S[i]=s;};
+  const pop=()=>{const top=S[0],k=K[--n],l=S[n];let i=0;for(;;){let c=2*i+1;if(c>=n)break;if(c+1<n&&K[c+1]<K[c])c++;if(K[c]>=k)break;K[i]=K[c];S[i]=S[c];i=c;}K[i]=k;S[i]=l;return top;};
+  const find=(A,B,reach)=>{const px=l=>l.map(k=>X[k.c%W]),py=l=>l.map(k=>Y[(k.c/W)|0]),I=pick(X,px(A),px(B),reach),J=pick(Y,py(A),py(B),reach),w=I.length,h=J.length;
+    if(cost.length<w*h*2){cost=new Float32Array(w*h*2);from=new Int32Array(w*h*2);seen=new Int32Array(w*h*2);run=0;}run+=2;n=0;const own=k=>J.indexOf((k.c/W)|0)*w+I.indexOf(k.c%W);
+    const goal=new Map(B.map(t=>[own(t),t])),x1=Math.min(...px(B)),x2=Math.max(...px(B)),y1=Math.min(...py(B)),y2=Math.max(...py(B)),U=Float64Array.from(I,i=>Math.max(0,x1-X[i],X[i]-x2)),V=Float64Array.from(J,j=>Math.max(0,y1-Y[j],Y[j]-y2));
+    // seen: run = has a cost, run + 1 = ready
+    const visit=(s,g,f)=>{if(seen[s]>run||seen[s]===run&&cost[s]<=g)return;seen[s]=run;cost[s]=g;from[s]=f;const c=s>>1,u=U[c%w],v=V[(c/w)|0];push(g+aim*(u+v+((s&1?u:v)>0?ROUTE.bend:0)),s);};
     for(const a of A)visit(own(a)*2+a.dir,0,-1);
-    while(K.length){const s=pop(),c=s>>1,d=s&1,g=cost[s];const t=goal.get(c);
-      if(t){if(t.dir===d){const path=[];for(let q=s;q>=0;q=from[q])path.push({x:X[I[(q>>1)%w]],y:Y[J[((q>>1)/w)|0]]});return{t,path:path.reverse()};}visit(c*2+t.dir,g+ROUTE.bend,s);}
-      const i=c%w,j=(c/w)|0,x=I[i],y=J[j],step=(to,dir,p,q,cells)=>{if(sums[dir][1][q]!==sums[dir][1][p])return;const label=(sums[dir][0][q]-sums[dir][0][p])/cells,len=dir?Y[(q/W)|0]-Y[(p/W)|0]:X[q%W]-X[p%W];
-        visit(to*2+dir,g+len*(1+ROUTE.label*label+ROUTE.share*Math.min(3,used[dir][p]))+(dir===d?0:ROUTE.bend),s);};
-      if(i+1<w)step(c+1,0,y*W+x,y*W+I[i+1],I[i+1]-x);if(i)step(c-1,0,y*W+I[i-1],y*W+x,x-I[i-1]);if(j+1<h)step(c+w,1,y*W+x,J[j+1]*W+x,J[j+1]-y);if(j)step(c-w,1,J[j-1]*W+x,y*W+x,y-J[j-1]);}
+    while(n){const s=pop();if(seen[s]>run)continue;seen[s]=run+1;const c=s>>1,d=s&1,g=cost[s],i=c%w,j=(c/w)|0;
+      if(!U[i]&&!V[j]){const t=goal.get(c);if(t){if(t.dir===d){const path=[];for(let q=s;q>=0;q=from[q])path.push({x:X[I[(q>>1)%w]],y:Y[J[((q>>1)/w)|0]]});return{t,path:path.reverse()};}visit(c*2+t.dir,g+ROUTE.bend,s);}}
+      const x=I[i],y=J[j],step=(to,dir,p,q,cells,len)=>{const B=sums[dir][1];if(B[q]!==B[p])return;const L=sums[dir][0],u=used[dir][p];
+        visit(to*2+dir,g+len*(1+ROUTE.label*(L[q]-L[p])/cells+ROUTE.share*(u<3?u:3))+(dir===d?0:ROUTE.bend),s);};
+      if(i+1<w)step(c+1,0,y*W+x,y*W+I[i+1],I[i+1]-x,X[I[i+1]]-X[x]);if(i)step(c-1,0,y*W+I[i-1],y*W+x,x-I[i-1],X[x]-X[I[i-1]]);if(j+1<h)step(c+w,1,y*W+x,J[j+1]*W+x,J[j+1]-y,Y[J[j+1]]-Y[y]);if(j)step(c-w,1,J[j-1]*W+x,y*W+x,y-J[j-1],Y[y]-Y[J[j-1]]);}
     return null;};
-  todo.sort((a,b)=>(b.hit>9)-(a.hit>9)||a.far-b.far);const aim=todo.length>600?1.3:1;   // leaning towards the goal is faster, with more bends
-  for(const{e,a,b,hit}of todo){const plain=()=>{e.pts=[];delete e.auto;use(edgeGeom(e,p).pts);};if(performance.now()>end){plain();continue;}
-    const A=ends(a,e.s.port),B=ends(b,e.t.port),box=nodeBox(b),r=A.length&&B.length&&(find(A,B,box,ROUTE.reach)||find(A,B,box,ROUTE.reach*4));if(!r){plain();continue;}
+  todo.sort((a,b)=>(b.hit>9)-(a.hit>9)||a.far-b.far);
+  // Leaning towards the goal (aim) is much faster, but then more cables share a line. So it depends on the time that is
+  // left: every few cables the pace so far tells whether the others would still get their turn.
+  const least=todo.length>600?1.3:1;let aim=least,lap=performance.now(),since=0;const pace=left=>{if(++since<8)return;const now=performance.now(),need=(now-lap)/since*left*1.15,have=end-now;lap=now;since=0;
+      if(need>have)aim=Math.min(6,aim*Math.min(1.5,Math.max(1.12,Math.sqrt(need/Math.max(1,have)))));else if(need<have*.6)aim=Math.max(least,aim*.93);};
+  let turn=0;for(const{e,a,b,hit}of todo){pace(todo.length-turn++);const plain=()=>{e.pts=[];delete e.auto;use(edgeGeom(e,p).pts);};if(performance.now()>end){plain();continue;}
+    const A=ends(a,e.s.port),B=ends(b,e.t.port),r=A.length&&B.length&&(find(A,B,ROUTE.reach)||find(A,B,ROUTE.reach*4));if(!r){plain();continue;}
     const s=r.path[0],q=A.find(k=>Math.abs(X[k.c%W]-s.x)<.02&&Math.abs(Y[(k.c/W)|0]-s.y)<.02).q,all=simplify([q,...r.path,r.t.q]),R=v=>Math.round(v*100)/100;
     e.pts=(all.length>2?all.slice(1,-1):[{x:(all[0].x+all[1].x)/2,y:(all[0].y+all[1].y)/2}]).map(k=>({x:R(k.x),y:R(k.y)}));
     const pts=edgeGeom(e,p).pts;if(bad(pts)<hit){e.auto=routeMark(e,p);use(pts);done++;}else plain();}
@@ -6292,35 +6324,45 @@ function parseVlans(s){const out=new Set();String(s||'').split(/[\s,;]+/).filter
   const m=t.match(/^(\d{1,4})(?:-(\d{1,4}))?$/);if(!m)return;let a=+m[1],b=m[2]!=null?+m[2]:a;if(a>b)[a,b]=[b,a];for(let v=Math.max(1,a);v<=Math.min(4094,b);v++)out.add(String(v));});return out;}
 // Set of ids -> compact text: runs of three or more become ranges ("10-12,20").
 function compactVlans(set){const a=[...set].map(Number).sort((x,y)=>x-y);const r=[];for(let i=0;i<a.length;){let j=i;while(j+1<a.length&&a[j+1]===a[j]+1)j++;r.push(j-i>=2?`${a[i]}-${a[j]}`:j>i?`${a[i]},${a[j]}`:`${a[i]}`);i=j+1;}return r.join(',');}
-// VLANs an interface carries: a trunk's allowed list plus its native VLAN, or the single access
-// VLAN.
-function ifCarries(i){if(!i)return null;if(isTrunkIf(i)){const s=parseVlans(i.vlans);if(i.vlan)s.add(String(i.vlan));return s;}return i.vlan?new Set([String(i.vlan)]):new Set();}
+// Every VLAN there is (0 and 4095 are reserved). Shared, so never changed.
+const ALL_VLANS=new Set(Array.from({length:4094},(_,i)=>String(i+1)));
+// VLANs an interface carries: a trunk's allowed list plus its native VLAN, or the single access VLAN. A trunk without
+// a list allows all, as switches do.
+function ifCarries(i){if(!i)return null;if(!isTrunkIf(i))return parseVlans(i.vlan);const l=String(i.vlans||'').trim();if(!l||/^all$/i.test(l))return ALL_VLANS;const s=parseVlans(l);if(s.size)parseVlans(i.vlan).forEach(v=>s.add(v));return s;}
 // Connectors attached to a given interface.
 function ifUsedBy(n,i,p=pg()){return p.edges.filter(e=>(e.s.id===n.id&&e.data?.sif===i.id)||(e.t.id===n.id&&e.data?.tif===i.id));}
+// A VLAN id as written in the sets: "010" and " 10 " are 10.
+const vid=v=>[...parseVlans(v)][0]||String(v||'');
 function ifLabel(i){if(!i)return'';return i.name||'(unnamed)';}
 
 /* what VLANs one end of a link carries */
-function endInfo(n,iface,p){if(!n)return null;if(iface){const s=ifCarries(iface);return{set:s,trunk:isTrunkIf(iface),src:'if'};}
+// { set, trunk, src: where it comes from, mode, native: the VLAN of untagged frames on a trunk } or null when nothing
+// is known. port: the port the cable is plugged into (hl_model.js looks at the settings of that port first).
+function endInfo(n,iface,p,port){if(!n)return null;if(iface){const s=ifCarries(iface);return{set:s,trunk:isTrunkIf(iface),src:'if',mode:iface.mode,native:isTrunkIf(iface)?[...parseVlans(iface.vlan)][0]||'':''};}
   if(n.kind==='container'){const v=zoneVlan(n);return v?{set:new Set([v]),trunk:false,src:'zone'}:null;}
   if(n.ifaces&&n.ifaces.length)return null;                     // multi-NIC device with no interface picked: unknown
   if(!isAsset(n))return null;const v=netOf(n,p).vlan;if(!v)return null;const set=parseVlans(v);return set.size?{set,trunk:set.size>1,src:'node'}:null;}
+const vlansText=(set,trunk)=>trunk?`trunk ${set.size>=4094?'all':compactVlans(set)}`:`VLAN ${[...set][0]}`;
 // The VLAN picture of one connector:
 //   explicit data.vlan on the connector   wins
-//   trunk to trunk                        VLANs both allow (none in common is a mismatch)
-//   trunk to access / host                the host's VLAN, a mismatch if the trunk lacks it
+//   trunk to trunk                        VLANs both allow; a mismatch if there are none, or if the native VLANs differ
+//   trunk to access / host                the host's VLAN, a mismatch if the trunk lacks it, or if an access port meets
+//                                         a trunk whose untagged frames belong to another VLAN
 //   access to access                      the source VLAN, a mismatch if they differ
 //   only one end known                    that end's VLANs
-// text is the short label drawn on the connector ("VLAN 20", "trunk 10-12,20" or the mismatch).
+// text is the short label drawn on the connector ("VLAN 20", "trunk 10-12,20" or the mismatch). A and B: what is known
+// about the two ends (endInfo).
 function edgeNet(e,p=pg()){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);const sI=ifById(a,e.data?.sif),tI=ifById(b,e.data?.tif);
-  const r={sI,tI,a,b,vlans:null,trunk:false,mismatch:null,explicit:false,text:''};
+  const r={sI,tI,a,b,A:null,B:null,vlans:null,trunk:false,mismatch:null,explicit:false,text:''};
   if(e.data?.vlan){const s=parseVlans(e.data.vlan);if(s.size){r.vlans=s;r.trunk=s.size>1;r.explicit=true;}}
-  else{const A=endInfo(a,sI,p),B=endInfo(b,tI,p);
-    if(A&&B&&A.set.size&&B.set.size){if(A.trunk&&B.trunk){r.vlans=new Set([...A.set].filter(v=>B.set.has(v)));r.trunk=true;if(!r.vlans.size)r.mismatch=`trunks share no VLANs`;}
-      else if(A.trunk||B.trunk){const T=A.trunk?A:B,X=A.trunk?B:A;const v=[...X.set][0];if(T.set.has(v))r.vlans=new Set([v]);else{r.vlans=new Set([v]);r.mismatch=`trunk doesn’t carry VLAN ${v}`;}}
+  else{const A=r.A=endInfo(a,sI,p,e.s.port),B=r.B=endInfo(b,tI,p,e.t.port);
+    if(A&&B&&A.set.size&&B.set.size){if(A.trunk&&B.trunk){r.vlans=new Set([...A.set].filter(v=>B.set.has(v)));r.trunk=true;if(!r.vlans.size)r.mismatch=`trunks share no VLANs`;
+          else if(A.mode==='trunk'&&B.mode==='trunk'&&A.native&&B.native&&A.native!==B.native)r.mismatch=`native VLAN ${A.native} ≠ ${B.native}`;}
+      else if(A.trunk||B.trunk){const T=A.trunk?A:B,X=A.trunk?B:A;const v=[...X.set][0];r.vlans=new Set([v]);if(!T.set.has(v))r.mismatch=`trunk doesn’t carry VLAN ${v}`;
+          else if(T.mode==='trunk'&&X.mode==='access'&&T.native&&T.native!==v)r.mismatch=`access VLAN ${v} on a trunk with native VLAN ${T.native}`;}
       else{const va=[...A.set][0],vb=[...B.set][0];r.vlans=new Set([va]);if(va!==vb)r.mismatch=`VLAN ${va} ≠ ${vb}`;}}
     else if(A&&A.set.size){r.vlans=A.set;r.trunk=A.trunk;}else if(B&&B.set.size){r.vlans=B.set;r.trunk=B.trunk;}}
-  if(r.vlans&&r.vlans.size)r.text=r.mismatch&&!r.trunk?r.mismatch:r.trunk?`trunk ${compactVlans(r.vlans)}`:`VLAN ${[...r.vlans][0]}`;
-  if(r.mismatch&&r.trunk)r.text=r.mismatch;return r;}
+  if(r.vlans&&r.vlans.size)r.text=vlansText(r.vlans,r.trunk);if(r.mismatch)r.text=r.mismatch;return r;}
 const edgeCarries=(e,p,v)=>{const k=edgeNet(e,p);return!!(k.vlans&&k.vlans.has(String(v)));};
 // True when a shape is in VLAN v: a zone with that VLAN, an interface carrying it, or the shape's
 // own (or inherited) VLAN.
@@ -6341,7 +6383,10 @@ function setHlVlan(v){hlVlan=v?String(v):'';requestRender();renderLegend();updat
 
 /* ---- rendering hooks ---- */
 const _rnd0=render;render=function(){_vpal=null;return _rnd0.apply(this,arguments);};
-const _rndS0=renderSome;renderSome=function(){_vpal=null;return _rndS0.apply(this,arguments);};
+// While a page is drawn, the VLANs of a cable are worked out once and not for every place that asks (wp_ports.js).
+let _nets=null;const oncePerDrawing=(p,f)=>{const was=_nets;_nets={p,by:new Map()};try{return f();}finally{_nets=was;}};
+const _rndS0=renderSome;renderSome=function(){_vpal=null;return oncePerDrawing(pg(),()=>_rndS0.apply(this,arguments));};
+const _sci0=sceneItems;sceneItems=function(p){return oncePerDrawing(p,()=>_sci0.apply(this,arguments));};
 // Connector rendering with VLAN information: interface names become the end labels (unless a
 // physical port is drawn), the VLAN text joins the protocol label, and with "colour lines by
 // VLAN" an access link takes its VLAN's colour, a trunk is drawn thicker and a mismatch turns red
@@ -6499,16 +6544,16 @@ const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(se
     for(const n of p.nodes){
       for(const i of n.ifaces||[]){const where=`${nm(n)} ${i.name||'(unnamed interface)'}`;
         if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a){if(!isAsset(n)||!addrsOf(n).bad.some(x=>x.t===String(i.ip).trim()))add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);}else{
-          if(i.vlan&&zv.has(String(i.vlan))){const zn=zoneNet(zv.get(String(i.vlan)));if(zn&&!inNet(a,zn))add('error',`${where}: ${i.ip} is outside VLAN ${i.vlan}’s subnet ${zn.cidr}`,pi,[n.id]);else if(zn&&(a.n===zn.network||a.n===zn.broadcast)&&zn.p<31)add('error',`${where}: ${i.ip} is the network or broadcast address`,pi,[n.id]);}}}
-        if(i.vlan&&!/^\d{1,4}$/.test(String(i.vlan))||(+i.vlan>4094))add('warn',`${where}: VLAN “${i.vlan}” isn’t a VLAN ID (1-4094)`,pi,[n.id]);
+          if(i.vlan&&zv.has(vid(i.vlan))){const zn=zoneNet(zv.get(vid(i.vlan)));if(zn&&!inNet(a,zn))add('error',`${where}: ${i.ip} is outside VLAN ${i.vlan}’s subnet ${zn.cidr}`,pi,[n.id]);else if(zn&&(a.n===zn.network||a.n===zn.broadcast)&&zn.p<31)add('error',`${where}: ${i.ip} is the network or broadcast address`,pi,[n.id]);}}}
+        if(i.vlan&&(!/^\s*\d{1,4}\s*$/.test(String(i.vlan))||+i.vlan>4094||+i.vlan<1))add('warn',`${where}: VLAN “${i.vlan}” isn’t a VLAN ID (1-4094)`,pi,[n.id]);
         if(isTrunkIf(i)&&i.vlans&&!parseVlans(i.vlans).size)add('warn',`${where}: allowed VLANs “${i.vlans}” couldn’t be read`,pi,[n.id]);
         if(i.parent&&!ifById(n,i.parent))add('warn',`${where}: its parent interface no longer exists`,pi,[n.id]);
-        if(i.parent&&i.vlan){const par=ifById(n,i.parent);if(par&&isTrunkIf(par)&&par.vlans&&!ifCarries(par).has(String(i.vlan)))add('warn',`${where}: VLAN ${i.vlan} isn’t allowed on ${par.name}`,pi,[n.id]);}
+        if(i.parent&&i.vlan){const par=ifById(n,i.parent);if(par&&isTrunkIf(par)&&!ifCarries(par).has(vid(i.vlan)))add('warn',`${where}: VLAN ${i.vlan} isn’t allowed on ${par.name}`,pi,[n.id]);}
         if(i.mac&&!MAC_RE.test(String(i.mac).trim()))add('warn',`${where}: “${i.mac}” isn’t a valid MAC address`,pi,[n.id]);
         const u=ifUsedBy(n,i,p);if(u.length>1&&!isTrunkIf(i)&&!i.parent)add('info',`${where} has ${u.length} lines attached`,pi,[n.id,...u.map(e=>e.id)]);}
       const names=Object.create(null);(n.ifaces||[]).forEach(i=>{if(i.name){if(names[i.name])add('warn',`${nm(n)} has two interfaces named ${i.name}`,pi,[n.id]);names[i.name]=1;}});}
-    for(const e of p.edges){const k=edgeNet(e,p);if(k.mismatch){const A=k.a?(k.a.label||kindName(k.a))+(k.sI?' '+k.sI.name:''):'?',B=k.b?(k.b.label||kindName(k.b))+(k.tI?' '+k.tI.name:''):'?';add('warn',`Link ${A} ↔ ${B}: ${k.mismatch}`,pi,[e.id]);}
-      if(e.data?.sif&&!ifById(k.a,e.data.sif)||e.data?.tif&&!ifById(k.b,e.data.tif))add('info','A line points at an interface that no longer exists',pi,[e.id]);}});
+    for(const e of p.edges){const own=edgeNet(e,p),k=own.run||own;if(k.mismatch){const A=k.a?(k.a.label||kindName(k.a))+(k.sI?' '+k.sI.name:''):'?',B=k.b?(k.b.label||kindName(k.b))+(k.tI?' '+k.tI.name:''):'?';add('warn',`Link ${A} ↔ ${B}: ${k.mismatch}`,pi,[e.id]);}
+      if(e.data?.sif&&!ifById(own.a,e.data.sif)||e.data?.tif&&!ifById(own.b,e.data.tif))add('info','A line points at an interface that no longer exists',pi,[e.id]);}});
   return out;};
 
 /* ---- report rows ---- */
@@ -6952,8 +6997,8 @@ function tagText(g,t){if(g.kind==='vlan')return t.name?`VLAN ${t.id} · ${t.name
 // Connector label for its VLAN ("VLAN 20 · IoT" when the VLAN has a name).
 function vlanLabel(k){if(k.text==='routed')return'';if(!k.text||k.mismatch||k.trunk||!k.vlans||k.vlans.size!==1)return k.text;const t=tagOf(vlanGroup(),[...k.vlans][0]);return t&&t.name?`${k.text} · ${t.name}`:k.text;}
 /* which tags of a group an item carries */
-function itemTagIds(item,g,p){if(g.kind==='vlan'){if(item.s&&item.t){const k=edgeNet(item,p);return k.vlans?[...k.vlans]:[];}
-    const s=new Set();if(item.kind==='container'){const v=zoneVlan(item);if(v)s.add(v);}else{(item.ifaces||[]).forEach(i=>ifCarries(i).forEach(v=>s.add(v)));if(isAsset(item)||item.data?.vlan)parseVlans(isAsset(item)?netOf(item,p).vlan:item.data.vlan).forEach(v=>s.add(v));}return[...s];}
+function itemTagIds(item,g,p){if(g.kind==='vlan'){if(item.s&&item.t){const k=edgeNet(item,p);return k.vlans?k.vlans.size<4094?[...k.vlans]:g.tags.map(t=>String(t.id)):[];}
+    const s=new Set();if(item.kind==='container'){const v=zoneVlan(item);if(v)s.add(v);}else{(item.ifaces||[]).forEach(i=>{const c=ifCarries(i);if(c.size<4094)c.forEach(v=>s.add(v));else g.tags.forEach(t=>s.add(String(t.id)));});if(isAsset(item)||item.data?.vlan)parseVlans(isAsset(item)?netOf(item,p).vlan:item.data.vlan).forEach(v=>s.add(v));}return[...s];}
   const ids=new Set(g.tags.map(t=>t.id));return(item.tags||[]).filter(id=>ids.has(id));}
 // VLANs written on the item itself (not inherited), which is what the tag picker toggles.
 function explicitVlans(item){return item.s&&item.t?parseVlans(item.data?.vlan):item.kind==='container'?new Set(zoneVlan(item)?[zoneVlan(item)]:[]):parseVlans(item.data?.vlan);}
@@ -7501,13 +7546,21 @@ const ROUTERISH=new Set(['firewall','ngfw','router','sdwan','hub','vpn','igw','n
 // VLAN, so without a chosen interface the link takes the other end's VLAN and is not a mismatch.
 const SWITCHISH=new Set(['switch','coreswitch','ap','mesh','hypervisor','containers']);
 const isSwitchish=n=>!!n&&((n.kind==='icon'&&SWITCHISH.has(n.type))||['switch','ap'].includes(n.data&&n.data.role));
-// Links marked "routed / logical" (data.routed) carry no VLAN unless one is set explicitly.
-const _eNet0=edgeNet;edgeNet=function(e,p=pg()){if(e.data&&e.data.routed&&!e.data.vlan){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);return{sI:ifById(a,e.data?.sif),tI:ifById(b,e.data?.tif),a,b,vlans:null,trunk:false,mismatch:null,explicit:false,text:'routed'};}
-  const r=_eNet0(e,p);if(r.mismatch&&!r.trunk&&((r.a&&r.a.kind==='icon'&&ROUTERISH.has(r.a.type)&&!r.sI)||(r.b&&r.b.kind==='icon'&&ROUTERISH.has(r.b.type)&&!r.tI))){r.mismatch=null;r.vlans=null;r.text='routed';}
-  if(r.mismatch&&!r.trunk&&!r.sI&&!r.tI&&(isSwitchish(r.a)||isSwitchish(r.b))){const both=isSwitchish(r.a)&&isSwitchish(r.b);const host=isSwitchish(r.a)?r.b:r.a;const v=both?'':[...parseVlans(netOf(host,p).vlan||'')][0]||'';r.mismatch=null;r.vlans=v?new Set([v]):null;r.text=v?`VLAN ${v}`:'';}
-  // Two hosts in different subnets with no interface or port chosen: an application flow that crosses a
-  // router somewhere, not a cable between two access ports.
-  if(r.mismatch&&!r.trunk&&!r.sI&&!r.tI&&r.a&&r.b&&!/^p\d/.test(e.s.port||'')&&!/^p\d/.test(e.t.port||'')){const za=netZoneOf(r.a,p),zb=netZoneOf(r.b,p);if(za&&zb&&za!==zb){r.mismatch=null;r.vlans=null;r.text='routed';}}
+// Links marked "routed / logical" (data.routed) carry no VLAN unless one is set explicitly, and nor do a power cord, a
+// serial cable or a tunnel (data.medium).
+const NO_VLAN=new Set(['power','console','vpn','logical']);
+const _eNet0=edgeNet;edgeNet=function(e,p=pg()){if(e.data&&(e.data.routed||NO_VLAN.has(e.data.medium))&&!e.data.vlan){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);return{sI:ifById(a,e.data?.sif),tI:ifById(b,e.data?.tif),a,b,A:null,B:null,vlans:null,trunk:false,mismatch:null,explicit:false,text:e.data.routed||e.data.medium==='vpn'||e.data.medium==='logical'?'routed':''};}
+  const r=_eNet0(e,p);if(r.explicit)return r;
+  // An interface or a port with settings of its own (set) says what the cable carries; the VLAN of a whole router or
+  // switch does not. So when one end is set and the other one is such a device, the first one counts.
+  const set=x=>!!x&&x.set.size>0&&(x.src==='if'||x.src==='port'),vague=(n,x)=>!!n&&!set(x)&&(n.kind==='icon'&&ROUTERISH.has(n.type)||isSwitchish(n)),known=set(r.A)?r.A:set(r.B)?r.B:null;
+  if(known&&(vague(r.a,r.A)||vague(r.b,r.B))){r.mismatch=null;r.vlans=known.set;r.trunk=known.trunk;r.text=vlansText(known.set,known.trunk);return r;}
+  if(!r.mismatch||r.trunk)return r;
+  if((r.a&&r.a.kind==='icon'&&ROUTERISH.has(r.a.type)&&!r.sI)||(r.b&&r.b.kind==='icon'&&ROUTERISH.has(r.b.type)&&!r.tI)){r.mismatch=null;r.vlans=null;r.text='routed';}
+  if(r.mismatch&&!known&&(isSwitchish(r.a)||isSwitchish(r.b))){const both=isSwitchish(r.a)&&isSwitchish(r.b);const host=isSwitchish(r.a)?r.b:r.a;const v=both?'':[...parseVlans(netOf(host,p).vlan||'')][0]||'';r.mismatch=null;r.vlans=v?new Set([v]):null;r.text=v?`VLAN ${v}`:'';}
+  // Two hosts in different subnets with no interface or port chosen, or a link that names a flow: an application flow
+  // that crosses a router somewhere, not a cable between two access ports.
+  if(r.mismatch&&!known&&r.a&&r.b&&!/^p\d/.test(e.s.port||'')&&!/^p\d/.test(e.t.port||'')){const za=netZoneOf(r.a,p),zb=netZoneOf(r.b,p);if(e.data?.flow||za&&zb&&za!==zb){r.mismatch=null;r.vlans=null;r.text='routed';}}
   return r;};
 // Connector Data tab: a "Routed / logical link" checkbox above the VLAN field.
 const _eis0=edgeIfSection;edgeIfSection=function(e){const h=_eis0(e);return h.replace('</div>\n    <div class="fld"><span>VLANs on this link</span>',`</div><label class="chk"><input type="checkbox" data-eroute ${e.data?.routed?'checked':''}> Routed / logical link (carries no VLAN)</label>\n    <div class="fld"><span>VLANs on this link</span>`);};
@@ -7731,12 +7784,12 @@ const endOf=(e,n)=>e.s.id===n.id?e.s:e.t, farOf=(e,n)=>e.s.id===n.id?e.t:e.s;
 // Follow a cable run from one connector in both directions through pass-through ports (at most 64
 // hops each way, and each connector is visited once, so loops terminate). Returns the connectors,
 // the hops in order and the two ends.
-function traceEdge(e0,p=pg()){const edges=[e0],seen=new Set([e0.id]);
+function traceEdge(e0,p=pg()){const edges=[e0],seen=new Set([e0.id]),last=[];
   const walk=(end)=>{const hops=[];let cur=e0,at=end;for(let guard=0;guard<64;guard++){const n=nodeById(at.id,p);if(!n){hops.push({loose:true});break;}
-      hops.push({n,port:at.port});if(!isPassThrough(n)||!portOf(n,at.port))break;const nxt=edgesAt(n,at.port,p).find(x=>!seen.has(x.id));if(!nxt)break;seen.add(nxt.id);edges.push(nxt);cur=nxt;at=farOf(nxt,n);hops[hops.length-1].through=true;}
-    return hops;};
+      hops.push({n,port:at.port});if(!isPassThrough(n)||!portOf(n,at.port))break;const nxt=edgesAt(n,at.port,p).find(x=>!seen.has(x.id));if(!nxt)break;seen.add(nxt.id);edges.push(nxt);cur=nxt;at=nxt.s.id===n.id&&nxt.s.port===at.port?nxt.t:nxt.s;hops[hops.length-1].through=true;}   // a patch cord may join two ports of one panel
+    last.push({e:cur,at});return hops;};
   const left=walk(e0.s).reverse(),right=walk(e0.t);const hops=[...left,...right];
-  return{edges,hops,a:hops[0],b:hops[hops.length-1]};}
+  return{edges,hops,a:hops[0],b:hops[hops.length-1],ends:last};}
 function hopText(h){if(!h||h.loose||!h.n)return'(loose end)';const n=h.n;const nm=n.label||kindName(n);if(h.port&&portOf(n,h.port))return`${nm} · ${portLabel(n,h.port)}`;return nm;}
 function endText(h,e,p){if(!h||!h.n)return'(loose end)';let t=hopText(h);if(!(h.port&&portOf(h.n,h.port))){const which=e&&(e.s.id===h.n.id?'sif':'tif');const i=which&&typeof ifById==='function'&&ifById(h.n,e.data?.[which]);if(i)t+=' · '+(i.name||'');}return t;}
 /* tooltips on each port */
@@ -7800,7 +7853,12 @@ const _emP0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=nul
 // using that interface, so it gets the interface's VLANs.
 function portIfEdge(e,p){let v=e;for(const[end,f]of[['s','sif'],['t','tif']]){if(e.data?.[f])continue;const n=nodeById(e[end].id,p);const q=n&&n.ifaces&&portOf(n,e[end].port);if(!q)continue;
     const i=n.ifaces.find(x=>x.name===portLabel(n,q.id)||x.name===q.name);if(i){if(v===e)v=Object.assign({},e,{data:Object.assign({},e.data)});v.data[f]=i.id;}}return v;}
-const _enP0=edgeNet;edgeNet=function(e,p=pg()){return _enP0(portIfEdge(e,p),p);};
+// A cable on a patch panel is a piece of a run: what it carries, and whether that fits, is decided by the devices at the
+// two ends of the run (r.run: the same for the whole run).
+const _enP0=edgeNet;function runNet(e,p){const r=_enP0(portIfEdge(e,p),p);if(e.data?.vlan||e.data?.routed)return r;const wire=x=>x.id&&/^p\d/.test(x.port||'')&&isPassThrough(nodeById(x.id,p));if(!wire(e.s)&&!wire(e.t))return r;
+  const tr=traceEdge(e,p);if(tr.edges.length<2)return r;const[S,T]=tr.ends.map(({e,at})=>({at,i:e.s===at?e.data?.sif:e.data?.tif}));
+  const q=_enP0(portIfEdge(Object.assign({},e,{s:S.at,t:T.at,data:Object.assign({},e.data,{sif:S.i,tif:T.i})}),p),p);return Object.assign(r,{vlans:q.vlans,trunk:q.trunk,mismatch:q.mismatch,text:q.text,run:q});}
+edgeNet=function(e,p=pg()){const m=_nets&&_nets.p===p?_nets.by:null;let r=m&&m.get(e.id);if(!r){r=runNet(e,p);if(m)m.set(e.id,r);}return r;};
 
 /* ---- library ---- */
 // Library: the "Patching & ports" category after Rack.
@@ -7998,7 +8056,7 @@ function zoneVlans(z){const s=new Set();if(!z||z.kind!=='container')return s;if(
 zoneVlan=function(z){const s=[...zoneVlans(z)];return s.length?s[0]:'';};
 const _ncX0=nodeCarries;nodeCarries=function(n,p,v){if(n.kind==='container')return zoneVlans(n).has(String(v));return _ncX0(n,p,v);};
 // A zone acts as a trunk when it has several VLANs.
-const _eiX0=endInfo;endInfo=function(n,iface,p){if(n&&!iface&&n.kind==='container'){const s=zoneVlans(n);return s.size?{set:s,trunk:s.size>1,src:'zone'}:null;}return _eiX0(n,iface,p);};
+const _eiX0=endInfo;endInfo=function(n,iface,p,port){if(n&&!iface&&n.kind==='container'){const s=zoneVlans(n);return s.size?{set:s,trunk:s.size>1,src:'zone'}:null;}return _eiX0(n,iface,p,port);};
 const _itX0=itemTagIds;itemTagIds=function(item,g,p){if(g.kind==='vlan'&&item.kind==='container')return[...zoneVlans(item)];return _itX0(item,g,p);};
 const _evX0=explicitVlans;explicitVlans=function(item){if(item.kind==='container')return zoneVlans(item);return _evX0(item);};
 // Store a zone's VLAN set in data.vlan and rewrite the "VLAN(s) …" part of its tag text to match.
@@ -9524,14 +9582,10 @@ const _emH0=edgeMarkup;edgeMarkup=function(e,p){const P=p||pg();const sp=e&&e.da
   if(sp&&P&&P.settings&&P.settings.speedWidth&&HL_SPEED_CANVAS[sp]){const o=e.style.sw;e.style.sw=HL_SPEED_CANVAS[sp];try{return _emH0.apply(this,arguments);}finally{e.style.sw=o;}}return _emH0.apply(this,arguments);};
 // VLANs set on a switch or patch-panel port (portInfo): untagged plus tagged.
 function hlPortVlans(n,port){if(!n||!port||!/^p\d+$/.test(port))return null;const pi=n.portInfo&&n.portInfo[port];if(!pi)return null;const s=new Set();
-  if(pi.untagged)s.add(String(pi.untagged));const tg=parseVlans(pi.tagged||'');tg.forEach(v=>s.add(v));if(!s.size)return null;return{set:s,trunk:tg.size>0,native:pi.untagged||''};}
-/* a switch port's own VLAN setting beats what the device's zone implies; if the two disagree that is a real misconfiguration, so say so */
-const _enH0=edgeNet;edgeNet=function(e,p){const r=_enH0.apply(this,arguments);if(e.data&&e.data.vlan)return r;const P=p||pg();
-  for(const end of['s','t']){const x=e[end];if(!x||!x.id)continue;const v=hlPortVlans(nodeById(x.id,P),x.port);if(!v)continue;
-    const derived=r.vlans&&r.vlans.size?r.vlans:null;r.vlans=v.set;r.trunk=v.trunk;r.explicit=true;r.mismatch=null;r.text=v.trunk?`trunk ${compactVlans(v.set)}`:`VLAN ${[...v.set][0]}`;
-    if(derived&&!v.trunk){const want=[...v.set][0];if(!derived.has(want)){r.mismatch=`port VLAN ${want} ≠ ${compactVlans(derived)}`;r.text=r.mismatch;}}
-    break;}
-  return r;};
+  parseVlans(pi.untagged).forEach(v=>s.add(v));const tg=parseVlans(pi.tagged||'');tg.forEach(v=>s.add(v));if(!s.size)return null;return{set:s,trunk:tg.size>0,native:pi.untagged||''};}
+// What is set on the port itself beats the interfaces, the device and its zone. A patch panel without settings is only
+// wire: nothing is known about it.
+const _eiH0=endInfo;endInfo=function(n,iface,p,port){const v=hlPortVlans(n,port);if(v)return{set:v.set,trunk:v.trunk,src:'port',mode:v.trunk?'trunk':'access',native:v.trunk&&v.native?vid(v.native):''};return n&&!iface&&isPassThrough(n)?null:_eiH0(n,iface,p,port);};
 /* ---------- inspector ---------- */
 let hlOpenLists=new Set(['hw','services','apps','ssids','pools']);
 // Collapsible editor for one repeating list (add, edit and remove rows).
@@ -9685,7 +9739,7 @@ function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=
   const links=[];const seenL=new Set();
   for(const p of scopePages)if(!isFlow(p))for(const e of p.edges){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);if(!a||!b)continue;const A=byNode.get(a.id),B=byNode.get(b.id);if(!A||!B||A===B)continue;
     const k=edgeNet(e,p);const L={from:A,to:B,fromPort:hlPortName(a,e.s.port,e,'s'),toPort:hlPortName(b,e.t.port,e,'t'),fromPid:e.s.port||'',toPid:e.t.port||'',speed:e.data?.speed||'',medium:e.data?.medium||(e.style?.dash&&!A.hostKey&&!B.hostKey?'logical':''),
-      vlans:k.vlans?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
+      vlans:k.vlans&&k.vlans.size<4094?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
     const sig=[A.key,L.fromPort,B.key,L.toPort,p.id,e.id].join('|');if(seenL.has(sig))continue;seenL.add(sig);links.push(L);
     for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=compactVlans(new Set(L.vlans.filter(v=>v!==L.native)));if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
   const vlans=hlVlanInfo();const used=new Map();const bump=v=>{if(v)used.set(String(v),(used.get(String(v))||0)+1);};
@@ -11190,7 +11244,7 @@ for(const t of TEMPLATES){const build=t.build;if(!AS_DRAWN.includes(t.id))t.buil
   let loaded=null,inIdb=false;try{const s=LS.get('patchbay.doc');if(s){const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.idb)inIdb=true;else if(d&&d.app==='patchbay'&&d.pages?.length)loaded=sanitizeDoc(d).doc;}}catch(_){}
   if(!loaded){loaded=newDoc();doc=loaded;loaded.title='Examples: networks, circuits & charts';const T_=id=>TEMPLATES.find(t=>t.id===id).build();loaded.pages=[TEMPLATES[0].build(),T_('office'),T_('sensorboard'),T_('charts'),TEMPLATES[4].build(),TEMPLATES[8].build()];loaded.pages[0].name='Homelab (example)';joined(...loaded.pages);}
   doc=loaded;doc.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};});
-  renderTools();renderMenus();renderLibrary();renderPages();setTool('select');
+  renderTools();renderMenus();fitMenubar();renderLibrary();renderPages();setTool('select');
   if(innerWidth<=900){$('#main').classList.remove('libopen','propopen');}
   if(innerWidth>900&&innerWidth<1180)$('#main').classList.add('noprops');
   syncPanelBtns();hist.cur=hsnap(null);updateUndo();

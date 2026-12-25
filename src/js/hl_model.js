@@ -137,14 +137,10 @@ const _emH0=edgeMarkup;edgeMarkup=function(e,p){const P=p||pg();const sp=e&&e.da
   if(sp&&P&&P.settings&&P.settings.speedWidth&&HL_SPEED_CANVAS[sp]){const o=e.style.sw;e.style.sw=HL_SPEED_CANVAS[sp];try{return _emH0.apply(this,arguments);}finally{e.style.sw=o;}}return _emH0.apply(this,arguments);};
 // VLANs set on a switch or patch-panel port (portInfo): untagged plus tagged.
 function hlPortVlans(n,port){if(!n||!port||!/^p\d+$/.test(port))return null;const pi=n.portInfo&&n.portInfo[port];if(!pi)return null;const s=new Set();
-  if(pi.untagged)s.add(String(pi.untagged));const tg=parseVlans(pi.tagged||'');tg.forEach(v=>s.add(v));if(!s.size)return null;return{set:s,trunk:tg.size>0,native:pi.untagged||''};}
-/* a switch port's own VLAN setting beats what the device's zone implies; if the two disagree that is a real misconfiguration, so say so */
-const _enH0=edgeNet;edgeNet=function(e,p){const r=_enH0.apply(this,arguments);if(e.data&&e.data.vlan)return r;const P=p||pg();
-  for(const end of['s','t']){const x=e[end];if(!x||!x.id)continue;const v=hlPortVlans(nodeById(x.id,P),x.port);if(!v)continue;
-    const derived=r.vlans&&r.vlans.size?r.vlans:null;r.vlans=v.set;r.trunk=v.trunk;r.explicit=true;r.mismatch=null;r.text=v.trunk?`trunk ${compactVlans(v.set)}`:`VLAN ${[...v.set][0]}`;
-    if(derived&&!v.trunk){const want=[...v.set][0];if(!derived.has(want)){r.mismatch=`port VLAN ${want} ≠ ${compactVlans(derived)}`;r.text=r.mismatch;}}
-    break;}
-  return r;};
+  parseVlans(pi.untagged).forEach(v=>s.add(v));const tg=parseVlans(pi.tagged||'');tg.forEach(v=>s.add(v));if(!s.size)return null;return{set:s,trunk:tg.size>0,native:pi.untagged||''};}
+// What is set on the port itself beats the interfaces, the device and its zone. A patch panel without settings is only
+// wire: nothing is known about it.
+const _eiH0=endInfo;endInfo=function(n,iface,p,port){const v=hlPortVlans(n,port);if(v)return{set:v.set,trunk:v.trunk,src:'port',mode:v.trunk?'trunk':'access',native:v.trunk&&v.native?vid(v.native):''};return n&&!iface&&isPassThrough(n)?null:_eiH0(n,iface,p,port);};
 /* ---------- inspector ---------- */
 let hlOpenLists=new Set(['hw','services','apps','ssids','pools']);
 // Collapsible editor for one repeating list (add, edit and remove rows).
@@ -298,7 +294,7 @@ function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=
   const links=[];const seenL=new Set();
   for(const p of scopePages)if(!isFlow(p))for(const e of p.edges){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);if(!a||!b)continue;const A=byNode.get(a.id),B=byNode.get(b.id);if(!A||!B||A===B)continue;
     const k=edgeNet(e,p);const L={from:A,to:B,fromPort:hlPortName(a,e.s.port,e,'s'),toPort:hlPortName(b,e.t.port,e,'t'),fromPid:e.s.port||'',toPid:e.t.port||'',speed:e.data?.speed||'',medium:e.data?.medium||(e.style?.dash&&!A.hostKey&&!B.hostKey?'logical':''),
-      vlans:k.vlans?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
+      vlans:k.vlans&&k.vlans.size<4094?[...k.vlans].sort((x,y)=>+x-+y):[],trunk:!!k.trunk,native:e.data?.native||'',bond:e.data?.bond||'',flow:hlTrim(e.data?.flow),color:/^#[0-9a-f]{6}$/i.test(e.style?.stroke||'')?e.style.stroke:'',dashed:!!e.style?.dash,label:hlTrim(e.label),guest:!!(A.hostKey||B.hostKey),page:p.name};
     const sig=[A.key,L.fromPort,B.key,L.toPort,p.id,e.id].join('|');if(seenL.has(sig))continue;seenL.add(sig);links.push(L);
     for(const[X,pid,Y]of[[A,L.fromPid,B],[B,L.toPid,A]]){if(X.ports&&/^p\d+$/.test(pid)){const q=X.ports.list.find(z=>z.id===pid);if(q){q.to.push(Y.name);if(!q.speed&&L.speed)q.speed=L.speed;if(!q.untagged&&!q.tagged&&L.vlans.length){if(L.trunk){q.tagged=compactVlans(new Set(L.vlans.filter(v=>v!==L.native)));if(L.native)q.untagged=L.native;}else q.untagged=L.vlans[0];}}}}}
   const vlans=hlVlanInfo();const used=new Map();const bump=v=>{if(v)used.set(String(v),(used.get(String(v))||0)+1);};

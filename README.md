@@ -111,7 +111,8 @@ SVG, PNG or PDF:
 A device without a recorded state gets a neutral dot; the board never claims that something runs. The same
 goes for exposure: a database in a public container is listed as "on a public host", not as public.
 
-**File → Export** writes PNG, SVG, draw.io, CSV, Mermaid, Markdown, JSON and print / PDF. The **report builder**
+**File → Export** writes PNG, SVG, draw.io, CSV, Mermaid, Markdown, JSON and print / PDF, which spreads a big drawing over
+several sheets if you like. The **report builder**
 makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures.
 
 **Hide before sharing** is offered by the export dialog (print and file names included), the homelab YAML export,
@@ -129,7 +130,8 @@ IPv6 and MAC addresses are found in any notation, and `zurich` finds “Zürich�
 expressions and a preview of every change.
 
 **Reports → Check diagram** lints the network, IPv4 and IPv6: duplicate addresses and MACs, addresses outside their subnet,
-wrong gateways, static addresses inside the DHCP range, VLAN mismatches, overlapping subnets, loose cables, rack overlaps, flows across a trust boundary
+wrong gateways, static addresses inside the DHCP range, VLANs that do not fit at the two ends of a cable (also through patch
+panels) or native VLANs that differ, overlapping subnets, loose cables, rack overlaps, flows across a trust boundary
 without a protocol. Normal designs are left alone: a switch's management VLAN, a subnet drawn inside its
 supernet, and the same device on an overview and a detail page are not findings.
 
@@ -454,7 +456,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 127 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 133 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -585,7 +587,7 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 127 of 127 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 133 of 133 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
@@ -598,10 +600,18 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   connector is found. In 72 simulated photos that were not used for tuning, all 432 boxes and 315 of 324 lines are
   found, with 9 wrong lines. Real photos were not measured; look the result over.
 - **Readable drawings.** In 48 imported diagrams and the 24 templates that are not drawn line by line no cable runs through a
-  shape or a name, and no label covers a shape, a name or another label, apart from one port name on its own switch. On pages with 800 and more shapes some cables still
-  run through a shape, because the search for a way around stops after 2.5 seconds.
+  shape or a name, and no label covers a shape, a name or another label, apart from one port name on its own switch. In made-up
+  networks of 800, 2,000 and 3,000 hosts every cable finds a way around, too; with 5,000 the search runs out of time (2.5
+  seconds) and a third of the cables still cross shapes.
 - **Address checks.** 300 random networks with 2,216 mistakes give exactly the findings that Python's `ipaddress` module gives,
   as do 4,000 IPv4 and 5,000 IPv6 calculations. 1,490 searches find the same as a second, simple search.
+- **VLAN checks and cable tracing.** 7,000 made-up links, with interfaces, port settings and up to three patch panels in
+  between, give exactly the findings of a second calculation that follows the
+  [rules for VLAN trunks](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-13/configuration_guide/vlan/b_1713_vlan_9300_cg/configuring_vlan_trunks.html),
+  and 11,306 cables lead to the right two ends.
+- **Printing.** 31 templates on A4, A3 and Letter, upright and across: each on one sheet, with every text on the paper.
+- **Fingers.** Moving, panning, pinching, long press, double tap, connecting and adding work with simulated fingers on two phones,
+  a tablet and a phone held sideways. Not on real devices.
 - **Crash.** The whole browser was killed during work. In Chromium, 42 seconds of work were gone before, now it is what was
   not yet saved: less than a second. In Firefox it was 5 seconds, in WebKit less than one second already.
 - **Exported SVG.** 36 drawings were also drawn by [resvg](https://github.com/linebender/resvg), which is not a browser, and

@@ -107,13 +107,21 @@ const ROUTERISH=new Set(['firewall','ngfw','router','sdwan','hub','vpn','igw','n
 // VLAN, so without a chosen interface the link takes the other end's VLAN and is not a mismatch.
 const SWITCHISH=new Set(['switch','coreswitch','ap','mesh','hypervisor','containers']);
 const isSwitchish=n=>!!n&&((n.kind==='icon'&&SWITCHISH.has(n.type))||['switch','ap'].includes(n.data&&n.data.role));
-// Links marked "routed / logical" (data.routed) carry no VLAN unless one is set explicitly.
-const _eNet0=edgeNet;edgeNet=function(e,p=pg()){if(e.data&&e.data.routed&&!e.data.vlan){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);return{sI:ifById(a,e.data?.sif),tI:ifById(b,e.data?.tif),a,b,vlans:null,trunk:false,mismatch:null,explicit:false,text:'routed'};}
-  const r=_eNet0(e,p);if(r.mismatch&&!r.trunk&&((r.a&&r.a.kind==='icon'&&ROUTERISH.has(r.a.type)&&!r.sI)||(r.b&&r.b.kind==='icon'&&ROUTERISH.has(r.b.type)&&!r.tI))){r.mismatch=null;r.vlans=null;r.text='routed';}
-  if(r.mismatch&&!r.trunk&&!r.sI&&!r.tI&&(isSwitchish(r.a)||isSwitchish(r.b))){const both=isSwitchish(r.a)&&isSwitchish(r.b);const host=isSwitchish(r.a)?r.b:r.a;const v=both?'':[...parseVlans(netOf(host,p).vlan||'')][0]||'';r.mismatch=null;r.vlans=v?new Set([v]):null;r.text=v?`VLAN ${v}`:'';}
-  // Two hosts in different subnets with no interface or port chosen: an application flow that crosses a
-  // router somewhere, not a cable between two access ports.
-  if(r.mismatch&&!r.trunk&&!r.sI&&!r.tI&&r.a&&r.b&&!/^p\d/.test(e.s.port||'')&&!/^p\d/.test(e.t.port||'')){const za=netZoneOf(r.a,p),zb=netZoneOf(r.b,p);if(za&&zb&&za!==zb){r.mismatch=null;r.vlans=null;r.text='routed';}}
+// Links marked "routed / logical" (data.routed) carry no VLAN unless one is set explicitly, and nor do a power cord, a
+// serial cable or a tunnel (data.medium).
+const NO_VLAN=new Set(['power','console','vpn','logical']);
+const _eNet0=edgeNet;edgeNet=function(e,p=pg()){if(e.data&&(e.data.routed||NO_VLAN.has(e.data.medium))&&!e.data.vlan){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);return{sI:ifById(a,e.data?.sif),tI:ifById(b,e.data?.tif),a,b,A:null,B:null,vlans:null,trunk:false,mismatch:null,explicit:false,text:e.data.routed||e.data.medium==='vpn'||e.data.medium==='logical'?'routed':''};}
+  const r=_eNet0(e,p);if(r.explicit)return r;
+  // An interface or a port with settings of its own (set) says what the cable carries; the VLAN of a whole router or
+  // switch does not. So when one end is set and the other one is such a device, the first one counts.
+  const set=x=>!!x&&x.set.size>0&&(x.src==='if'||x.src==='port'),vague=(n,x)=>!!n&&!set(x)&&(n.kind==='icon'&&ROUTERISH.has(n.type)||isSwitchish(n)),known=set(r.A)?r.A:set(r.B)?r.B:null;
+  if(known&&(vague(r.a,r.A)||vague(r.b,r.B))){r.mismatch=null;r.vlans=known.set;r.trunk=known.trunk;r.text=vlansText(known.set,known.trunk);return r;}
+  if(!r.mismatch||r.trunk)return r;
+  if((r.a&&r.a.kind==='icon'&&ROUTERISH.has(r.a.type)&&!r.sI)||(r.b&&r.b.kind==='icon'&&ROUTERISH.has(r.b.type)&&!r.tI)){r.mismatch=null;r.vlans=null;r.text='routed';}
+  if(r.mismatch&&!known&&(isSwitchish(r.a)||isSwitchish(r.b))){const both=isSwitchish(r.a)&&isSwitchish(r.b);const host=isSwitchish(r.a)?r.b:r.a;const v=both?'':[...parseVlans(netOf(host,p).vlan||'')][0]||'';r.mismatch=null;r.vlans=v?new Set([v]):null;r.text=v?`VLAN ${v}`:'';}
+  // Two hosts in different subnets with no interface or port chosen, or a link that names a flow: an application flow
+  // that crosses a router somewhere, not a cable between two access ports.
+  if(r.mismatch&&!known&&r.a&&r.b&&!/^p\d/.test(e.s.port||'')&&!/^p\d/.test(e.t.port||'')){const za=netZoneOf(r.a,p),zb=netZoneOf(r.b,p);if(e.data?.flow||za&&zb&&za!==zb){r.mismatch=null;r.vlans=null;r.text='routed';}}
   return r;};
 // Connector Data tab: a "Routed / logical link" checkbox above the VLAN field.
 const _eis0=edgeIfSection;edgeIfSection=function(e){const h=_eis0(e);return h.replace('</div>\n    <div class="fld"><span>VLANs on this link</span>',`</div><label class="chk"><input type="checkbox" data-eroute ${e.data?.routed?'checked':''}> Routed / logical link (carries no VLAN)</label>\n    <div class="fld"><span>VLANs on this link</span>`);};

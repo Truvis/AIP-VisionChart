@@ -182,7 +182,8 @@ bends around it: A* on the lines beside the shapes, with a price for bends, for 
 a lane. The bends are ordinary waypoints with a mark (`edge.auto`), a fingerprint of where both ends were. If an end
 moves, the fingerprint no longer fits: the bends are ignored while dragging and found again when the change is
 recorded. Bends drawn or changed by hand have no mark and are never touched, and opening a diagram never changes its
-connectors. The search stops after 2.5 seconds; on pages with more than about 1000 shapes the longest cables can then
+connectors. The search has 2.5 seconds. When the pace so far says that this will not do, it leans more towards the
+goal: that is many times faster, but more cables share a line. With several thousand shapes the longest cables can
 still cross shapes.
 
 ## Reports
@@ -213,15 +214,18 @@ is left to the browser, so the focus is never caught. In the library, `roveTiles
 
 ## Network model
 
-The VLANs on a link come from `edgeNet(e)`, built up in layers:
+The VLANs on a link come from `edgeNet(e)`. `endInfo()` says what is known about each end, from the first source
+that says anything: the settings of the port (`hl_model.js`), the interface, which for a switch port may be the interface
+of the same name (`wp_ports.js`), the device, or its zone. The rules are those of switches: a trunk without a list allows
+all VLANs, the untagged (native) VLAN has to be the same at both ends, and an access port fits a trunk only in that VLAN.
 
-1. `n_iface.js` uses the interfaces at the two ends (access, trunk, bridge), or the devices' and
-   zones' VLANs. It reports a mismatch when the ends disagree.
-2. `t_more.js` treats links marked routed, and links to routers without a chosen interface, as
-   carrying no VLAN.
-3. `wp_ports.js` maps a cable on a switch port to the switch interface of the same name.
-4. `hl_model.js` lets per-port VLAN settings on switches and patch panels win, and flags a
-   disagreement with the zone.
+1. `n_iface.js` compares the two ends and names the mismatch.
+2. `t_more.js` decides what is no contradiction: the management VLAN of a switch, links to routers without a chosen
+   interface, named flows, and links that carry no VLAN (routed, power, console, tunnels).
+3. `wp_ports.js` follows a cable through patch panels and wall jacks. The devices at the two ends of the whole run
+   decide, for every cable of it.
+
+While a page is drawn, the answer for a cable is worked out once (`oncePerDrawing`).
 
 Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`, extended by
 `n_iface.js` (interfaces), `y_rack.js` (racks) and `x_hl.js` (zones with several VLANs).

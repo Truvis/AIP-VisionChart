@@ -86,12 +86,12 @@ const endOf=(e,n)=>e.s.id===n.id?e.s:e.t, farOf=(e,n)=>e.s.id===n.id?e.t:e.s;
 // Follow a cable run from one connector in both directions through pass-through ports (at most 64
 // hops each way, and each connector is visited once, so loops terminate). Returns the connectors,
 // the hops in order and the two ends.
-function traceEdge(e0,p=pg()){const edges=[e0],seen=new Set([e0.id]);
+function traceEdge(e0,p=pg()){const edges=[e0],seen=new Set([e0.id]),last=[];
   const walk=(end)=>{const hops=[];let cur=e0,at=end;for(let guard=0;guard<64;guard++){const n=nodeById(at.id,p);if(!n){hops.push({loose:true});break;}
-      hops.push({n,port:at.port});if(!isPassThrough(n)||!portOf(n,at.port))break;const nxt=edgesAt(n,at.port,p).find(x=>!seen.has(x.id));if(!nxt)break;seen.add(nxt.id);edges.push(nxt);cur=nxt;at=farOf(nxt,n);hops[hops.length-1].through=true;}
-    return hops;};
+      hops.push({n,port:at.port});if(!isPassThrough(n)||!portOf(n,at.port))break;const nxt=edgesAt(n,at.port,p).find(x=>!seen.has(x.id));if(!nxt)break;seen.add(nxt.id);edges.push(nxt);cur=nxt;at=nxt.s.id===n.id&&nxt.s.port===at.port?nxt.t:nxt.s;hops[hops.length-1].through=true;}   // a patch cord may join two ports of one panel
+    last.push({e:cur,at});return hops;};
   const left=walk(e0.s).reverse(),right=walk(e0.t);const hops=[...left,...right];
-  return{edges,hops,a:hops[0],b:hops[hops.length-1]};}
+  return{edges,hops,a:hops[0],b:hops[hops.length-1],ends:last};}
 function hopText(h){if(!h||h.loose||!h.n)return'(loose end)';const n=h.n;const nm=n.label||kindName(n);if(h.port&&portOf(n,h.port))return`${nm} · ${portLabel(n,h.port)}`;return nm;}
 function endText(h,e,p){if(!h||!h.n)return'(loose end)';let t=hopText(h);if(!(h.port&&portOf(h.n,h.port))){const which=e&&(e.s.id===h.n.id?'sif':'tif');const i=which&&typeof ifById==='function'&&ifById(h.n,e.data?.[which]);if(i)t+=' · '+(i.name||'');}return t;}
 /* tooltips on each port */
@@ -155,7 +155,12 @@ const _emP0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=nul
 // using that interface, so it gets the interface's VLANs.
 function portIfEdge(e,p){let v=e;for(const[end,f]of[['s','sif'],['t','tif']]){if(e.data?.[f])continue;const n=nodeById(e[end].id,p);const q=n&&n.ifaces&&portOf(n,e[end].port);if(!q)continue;
     const i=n.ifaces.find(x=>x.name===portLabel(n,q.id)||x.name===q.name);if(i){if(v===e)v=Object.assign({},e,{data:Object.assign({},e.data)});v.data[f]=i.id;}}return v;}
-const _enP0=edgeNet;edgeNet=function(e,p=pg()){return _enP0(portIfEdge(e,p),p);};
+// A cable on a patch panel is a piece of a run: what it carries, and whether that fits, is decided by the devices at the
+// two ends of the run (r.run: the same for the whole run).
+const _enP0=edgeNet;function runNet(e,p){const r=_enP0(portIfEdge(e,p),p);if(e.data?.vlan||e.data?.routed)return r;const wire=x=>x.id&&/^p\d/.test(x.port||'')&&isPassThrough(nodeById(x.id,p));if(!wire(e.s)&&!wire(e.t))return r;
+  const tr=traceEdge(e,p);if(tr.edges.length<2)return r;const[S,T]=tr.ends.map(({e,at})=>({at,i:e.s===at?e.data?.sif:e.data?.tif}));
+  const q=_enP0(portIfEdge(Object.assign({},e,{s:S.at,t:T.at,data:Object.assign({},e.data,{sif:S.i,tif:T.i})}),p),p);return Object.assign(r,{vlans:q.vlans,trunk:q.trunk,mismatch:q.mismatch,text:q.text,run:q});}
+edgeNet=function(e,p=pg()){const m=_nets&&_nets.p===p?_nets.by:null;let r=m&&m.get(e.id);if(!r){r=runNet(e,p);if(m)m.set(e.id,r);}return r;};
 
 /* ---- library ---- */
 // Library: the "Patching & ports" category after Rack.
