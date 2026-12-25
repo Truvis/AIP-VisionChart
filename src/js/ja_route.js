@@ -22,23 +22,44 @@ function shapesHit(pts,boxes){let n=0;for(const b of boxes){const x1=b.x+1,y1=b.
     for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];if(Math.max(a.x,c.x)>x1&&Math.min(a.x,c.x)<x2&&Math.max(a.y,c.y)>y1&&Math.min(a.y,c.y)<y2){n++;break;}}}return n;}
 
 // Give every elbow connector in edges that would hit a shape a way around. Returns how many got one.
-function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,ms),t=sideBySide(p,edges);if(edges===p.edges)placeLabels(p);return n+t;}
+function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,ms),t=sideBySide(p,edges).length;if(edges===p.edges)placeLabels(p);return n+t;}
 
 // The size of the label on a cable, as edgeMarkup draws it.
 function cableLabel(e,p=pg()){const fs=e.style.fs||11,d=shownData(e,p),L=e.label?String(e.label).split('\n'):[],m=[d.proto,d.attack].filter(Boolean);if(!L.length&&!m.length)return null;return{w:Math.max(...L.map(t=>measure(t,fs,true)),...m.map(t=>t.length*(fs-1)*.6))+12,h:(L.length+m.length)*fs*1.25+6};}
-// Several cables between the same two shapes that face each other: side by side, or they would look like one.
-function sideBySide(p,edges){const twins=new Map(),want=new Set(edges);for(const e of p.edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||[e.s.port,e.t.port].some(q=>q&&q!=='auto')||!visible(e,p))continue;const k=[e.s.id,e.t.id].sort().join(' ');if(!twins.has(k))twins.set(k,[]);twins.get(k).push(e);}
-  let done=0,solid=null;for(const T of twins.values()){if(T.length<2||T.length>12||!T.some(e=>want.has(e)))continue;const a=nodeById(T[0].s.id,p),b=nodeById(T[0].t.id,p);if(!a||!b||a.rot||b.rot)continue;const ca=center(a),cb=center(b),down=Math.abs(cb.y-ca.y)>Math.abs(cb.x-ca.x);if(Math.abs(down?ca.x-cb.x:ca.y-cb.y)>12)continue;
-    const[u,l]=(down?ca.y<cb.y:ca.x<cb.x)?[a,b]:[b,a],under=down&&nameBox(u),from=(down?(under?under.y+under.h+2:u.y+u.h):u.x+u.w)+18,to=(down?l.y:l.x)-18;if(to<from-14)continue;const S=T.map(e=>cableLabel(e,p)),step=Math.max(24,...S.map(q=>q?(down?q.w:q.h)+6:0)),mid=down?(ca.x+cb.x)/2:(ca.y+cb.y)/2;
-    solid=solid||boxIndex(p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).flatMap(n=>[Object.assign({n},nodeBox(n)),...(nameBox(n)?[Object.assign({n},nameBox(n))]:[])]));const lanes=T.map((e,i)=>mid+(i-(T.length-1)/2)*step);if(lanes.some(v=>[from,(from+to)/2,to].some(w=>solid(down?{x:v,y:w}:{x:w,y:v},8).some(o=>o.n!==a&&o.n!==b&&boxNear(down?{x:v,y:w}:{x:w,y:v},o)<8))))continue;
-    T.forEach((e,i)=>{const v=lanes[i],q=[from,Math.max(from,to)].map(w=>down?{x:v,y:w}:{x:w,y:v});if(e.s.id!==u.id)q.reverse();e.pts=Math.abs(v-mid)<1?[{x:(q[0].x+q[1].x)/2,y:(q[0].y+q[1].y)/2}]:q;e.auto=routeMark(e,p);done++;});}
-  return done;}
+// Several cables between the same two shapes that would take the same way get lanes of their own, or they would look
+// like one. Between shapes that are more or less in line the whole cable moves aside, otherwise the leg in the
+// middle. Returns the cables.
+function sideBySide(p,edges){const pairs=new Map(),want=new Set(edges),moved=[];let solid=null;
+  for(const e of p.edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const k=pairOf(e);if(!pairs.has(k))pairs.set(k,[]);pairs.get(k).push(e);}
+  for(const T of pairs.values()){if(T.length<2||!T.some(e=>want.has(e)))continue;const a=nodeById(T[0].s.id,p),b=nodeById(T[0].t.id,p);if(!a||!b||a.rot||b.rot)continue;
+    const ways=new Map();for(const e of T){const{pts,auto}=e;e.pts=[];delete e.auto;const g=edgeGeom(e,p).pts;e.pts=pts;if(auto!=null)e.auto=auto;if(e.s.id!==a.id)g.reverse();const k=g.map(q=>Math.round(q.x)+' '+Math.round(q.y)).join();if(!ways.has(k))ways.set(k,{g,E:[]});ways.get(k).E.push(e);}
+    for(const{g,E}of ways.values()){const n=E.length,q0=g[0],q1=g[g.length-1];if(n<2||n>12||g.length!==2&&g.length!==4)continue;
+      const W=Math.abs(q1.x-q0.x),H=Math.abs(q1.y-q0.y),first=Math.abs(g[1].x-g[0].x)<1,line=g.length===2||(first?W<H/2:H<W/2),down=line?first:!first,x=down?'x':'y',y=down?'y':'x',S=E.map(e=>cableLabel(e,p));   // lanes are apart along x
+      let step=Math.max(24,...S.map(z=>z?(down?z.w:z.h)+6:0)),mid=line?(q0[x]+q1[x])/2:g[1][x],ends;
+      if(line){const s=Math.sign(q1[y]-q0[y])||1,from=q0[y]+18*s,to=q1[y]-18*s;if((to-from)*s<-14)continue;ends=[from,(to-from)*s<0?from:to];}
+      else{const lo=Math.min(q0[x],q1[x])+18,hi=Math.max(q0[x],q1[x])-18;mid=Math.max(lo,Math.min(hi,mid));step=Math.min(step,(hi-lo)/(n-1));if(step<9)continue;mid=Math.max(lo+step*(n-1)/2,Math.min(hi-step*(n-1)/2,mid));ends=[q0[y],q1[y]];}
+      const lanes=E.map((e,i)=>{const v=mid+(i-(n-1)/2)*step;return ends.map(w=>down?{x:v,y:w}:{x:w,y:v});});
+      solid=solid||p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).flatMap(n=>[nodeBox(n),nameBox(n)].filter(Boolean).map(b=>({n,x:b.x-6,y:b.y-6,w:b.w+12,h:b.h+12})));const others=solid.filter(o=>o.n!==a&&o.n!==b&&o.n.type!=='text');if(lanes.some(l=>shapesHit([q0,...l,q1],others)))continue;
+      E.forEach((e,i)=>{const l=lanes[i];if(e.s.id!==a.id)l.reverse();const m=line&&Math.abs(l[0][x]-q0[x])<1&&Math.abs(l[0][x]-q1[x])<1;e.pts=m?[{x:(l[0].x+l[1].x)/2,y:(l[0].y+l[1].y)/2}]:l;e.auto=routeMark(e,p);moved.push(e);});}}
+  return moved;}
+const pairOf=e=>e.s.id<e.t.id?e.s.id+' '+e.t.id:e.t.id+' '+e.s.id;
+// Cables drawn, labelled or deleted by hand: before a change is recorded, those that share their way are put in lanes
+// again. _cables: the cables of a page as they were (their two ends and what is written on them).
+let _cables={doc:null,pages:new Map()};
+function noteCables(p=pg()){if(_cables.doc!==doc)_cables={doc,pages:new Map()};const m=new Map();for(const e of p.edges)m.set(e.id,[e.s.id&&e.t.id?pairOf(e):'',e.route+e.s.port+e.t.port+(e.label||'')+'\n'+(e.data?.proto||'')]);_cables.pages.set(p.id,m);}
+function tidyCables(p=pg()){const old=_cables.doc===doc&&_cables.pages.get(p.id);if(old){const now=new Set(),fresh=[],less=new Set();
+    for(const e of p.edges){now.add(e.id);const o=old.get(e.id);if(!o||e.s.id&&e.t.id&&(o[0]!==pairOf(e)||o[1]!==e.route+e.s.port+e.t.port+(e.label||'')+'\n'+(e.data?.proto||''))){fresh.push(e);if(o&&o[0])less.add(o[0]);}}
+    for(const[id,o]of old)if(!now.has(id)&&o[0])less.add(o[0]);
+    if(less.size){const rest=p.edges.filter(e=>e.auto!=null&&e.s.id&&e.t.id&&less.has(pairOf(e)));for(const e of rest){e.pts=[];delete e.auto;}if(rest.length)routeAround(p,rest,400);}
+    if(fresh.length&&fresh.length<500){const m=sideBySide(p,fresh);if(m.length)placeLabels(p,new Set(m));}}
+  noteCables(p);}
 // A label that would cover a shape, a name or another label moves along its cable. Places chosen by
 // the user stay: labelAuto remembers what was set here.
 // Pages that have just joined the document: the names of their VLANs are known only now, so labels are placed again.
-function joined(...pages){try{syncVlans();}catch(_){}pages.forEach(placeLabels);}
-function placeLabels(p){const S=boxIndex(p.nodes.filter(n=>n.type!=='text'&&visible(n,p)).flatMap(n=>n.kind==='container'?titleBoxes(n):[nodeBox(n),nameBox(n)].filter(Boolean)),120),put=new Map(),key=(x,y)=>Math.floor(x/200)+' '+Math.floor(y/200),near=q=>{const o=[];for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)o.push(...put.get(key(q.x+i*200,q.y+j*200))||[]);return o;},add=b=>{const k=key(b.x+b.w/2,b.y+b.h/2);if(!put.has(k))put.set(k,[]);put.get(k).push(b);};
-  _ends.p=null;const L=[],lines=[];let order=0;for(const e of p.edges){if(!visible(e,p))continue;order++;const g=edgeGeom(e,p).pts;for(let i=1;i<g.length;i++)lines.push({x:Math.min(g[i-1].x,g[i].x),y:Math.min(g[i-1].y,g[i].y),w:Math.abs(g[i].x-g[i-1].x),h:Math.abs(g[i].y-g[i-1].y),a:g[i-1],b:g[i],order});const z=cableLabel(e,p),d=shownData(e,p);for(const[t,end]of[[d.sport,false],[d.tport,true]]){const q=nameSpot(t,e,p,g,end,e.style.sw||1.75);if(q)add({x:q.x-q.w/2,y:q.y-q.h/2,w:q.w,h:q.h});}if(!z)continue;const at=t=>{const q=pointAt(g,t);return{x:q.x-z.w/2,y:q.y-z.h/2,w:z.w,h:z.h};};if(e.labelPos!=null&&e.labelPos!==e.labelAuto)add(at(e.labelPos));else L.push({e,at,order,len:polyLen(g)});}
+function joined(...pages){try{syncVlans();}catch(_){}pages.forEach(p=>placeLabels(p));}
+// only: just the labels of these cables; the others stay where they are.
+function placeLabels(p,only){const S=boxIndex(p.nodes.filter(n=>n.type!=='text'&&visible(n,p)).flatMap(n=>n.kind==='container'?titleBoxes(n):[nodeBox(n),nameBox(n)].filter(Boolean)),120),put=new Map(),key=(x,y)=>Math.floor(x/200)+' '+Math.floor(y/200),near=q=>{const o=[];for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)o.push(...put.get(key(q.x+i*200,q.y+j*200))||[]);return o;},add=b=>{const k=key(b.x+b.w/2,b.y+b.h/2);if(!put.has(k))put.set(k,[]);put.get(k).push(b);};
+  _ends.p=null;const L=[],lines=[];let order=0;for(const e of p.edges){if(!visible(e,p))continue;order++;const g=edgeGeom(e,p).pts;for(let i=1;i<g.length;i++)lines.push({x:Math.min(g[i-1].x,g[i].x),y:Math.min(g[i-1].y,g[i].y),w:Math.abs(g[i].x-g[i-1].x),h:Math.abs(g[i].y-g[i-1].y),a:g[i-1],b:g[i],order});const z=cableLabel(e,p),d=shownData(e,p);for(const[t,end]of[[d.sport,false],[d.tport,true]]){const q=nameSpot(t,e,p,g,end,e.style.sw||1.75);if(q)add({x:q.x-q.w/2,y:q.y-q.h/2,w:q.w,h:q.h});}if(!z)continue;const at=t=>{const q=pointAt(g,t);return{x:q.x-z.w/2,y:q.y-z.h/2,w:z.w,h:z.h};};if(e.labelPos!=null&&e.labelPos!==e.labelAuto||only&&!only.has(e))add(at(e.labelPos??.5));else L.push({e,at,order,len:polyLen(g)});}
   const cover=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));L.sort((a,b)=>a.len-b.len);if(L.length>4000)return;
   const cross=boxIndex(lines,160);   // cables drawn later would cross the label out
   for(const{e,at,order}of L){let best=.5,low=Infinity;for(const t of[.5,.42,.58,.34,.66,.26,.74,.18,.82,.9]){const b=at(t),c={x:b.x+b.w/2,y:b.y+b.h/2},A=b.w*b.h;let v=Math.abs(t-.5)*.4;for(const o of S(c,Math.max(b.w,b.h)/2))v+=cover(b,o)/A*8;for(const o of near(c))v+=cover(b,o)/A*9;if(v<low)for(const o of cross(c,Math.max(b.w,b.h)/2))if(o.order>order&&shapesHit([o.a,o.b],[b])){v+=.6;break;}if(v<low-1e-6){low=v;best=t;}if(low<.02)break;}

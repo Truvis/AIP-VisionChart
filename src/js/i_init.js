@@ -40,4 +40,9 @@ for(const t of TEMPLATES){const build=t.build;if(!AS_DRAWN.includes(t.id))t.buil
     DOCDB.get().then(s=>{const d=s&&JSON.parse(s);if(!(d&&d.app==='patchbay'&&d.pages?.length))throw new Error('empty');const r=sanitizeDoc(d).doc;r.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};});
         doc=r;docInIdb=true;sel.clear();hist.undo.length=0;hist.redo.length=0;hist.cur=hsnap(null);restoring=false;refreshAll();requestAnimationFrame(()=>fit());$('#stSave').textContent='Restored from this browser';})
       .catch(()=>{restoring=false;$('#stSave').textContent='Couldn’t restore the saved diagram';toast('The diagram saved in this browser could not be read back. If you exported it, open the file.',9000);});}
+  // After a crash IndexedDB may hold a newer version than localStorage. Whoever has begun to work by then finds it
+  // among the saved copies. What belongs to a server is fetched from there.
+  else{const at=+LS.get('patchbay.at')||0,seq=saveSeq;DOCDB.at().then(t=>{if(!(t>at))return;return DOCDB.get().then(s=>{const d=s&&JSON.parse(s);if(!(d&&d.app==='patchbay'&&d.pages?.length)||typeof LINKS!=='undefined'&&LINKS[d.uid])return;
+        if(saveSeq!==seq||hist.undo.length||op||ui.editing){DOCDB.keep('crash',s).catch(()=>{});return;}
+        const r=sanitizeDoc(d).doc;r.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};});doc=r;sel.clear();hist.redo.length=0;hist.cur=hsnap(null);refreshAll();saveLocal();requestAnimationFrame(()=>fit());$('#stSave').textContent='Restored from this browser';toast('The last changes before the browser stopped are back');});}).catch(()=>{});}
 })();

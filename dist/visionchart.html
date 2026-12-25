@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MzVeQhhVZBLCFd35WJE970aPa1MJB38WbTm7Kp6nCpU='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-cXXalRleTbYGp57liKMpLat8EHqFUWrHSK/IPi1OhNs='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -1940,7 +1940,7 @@ function patchLayer(g,map,items){const next=new Map(),fresh=[];
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
 function render(){_canvas=null;canvasRect();
-  docRev++;const p=pg();applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
+  docRev++;const p=pg();if(_cables.doc!==doc||!_cables.pages.has(p.id))noteCables(p);applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
   _mmDirty=true;for(const f of[renderOverlay,renderMinimap,updateStatus,typeof renderExtras==='function'?renderExtras:null])try{if(f)f();}catch(err){console.warn(err);}   // the drawing itself stays usable
 }
 // Redraw only the given items and the connectors attached to them. Used while dragging; what depends
@@ -2008,7 +2008,7 @@ function hprune(){if(!HREF.size)return;const live=new Set();const scan=e=>{if(!e
 let hpruneN=0;
 // Record an undo step if the document changed. History keeps the 200 most recent steps; a new
 // change clears the redo stack.
-function commit(){docRev++;freshRoutes();const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
+function commit(){docRev++;tidyCables();freshRoutes();const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
 // Make a history entry the live document, keeping each page's current view (undo should not jump
 // the camera around) and the open page. from: the entry being left; if what changed is on another page,
 // that page is shown, so undo never changes something out of sight.
@@ -2027,17 +2027,24 @@ function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;saveLo
 const flushSave=()=>{if(!saveT)return;clearTimeout(saveT);saveT=0;saveLocal();};
 window.addEventListener('pagehide',flushSave);
 // Work that could not be stored anywhere would be gone without a word: let the browser ask first.
-let nowhere=()=>saveWarned;window.addEventListener('beforeunload',e=>{flushSave();if(nowhere()){e.preventDefault();e.returnValue='';}});
+// The same while a diagram too big for localStorage is still being written: that takes longer than closing the page.
+let writing=0,nowhere=()=>saveWarned||writing>0;window.addEventListener('beforeunload',e=>{flushSave();if(nowhere()){e.preventDefault();e.returnValue='';}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
 /* Autosave. localStorage holds a few MB; a document past that (a traced photo, a big picture) goes to IndexedDB and
    localStorage keeps only a pointer, so it still comes back after a reload. If neither can take it, the status bar says so
-   and a toast says it once, instead of the old quiet "storage unavailable". */
+   and a toast says it once.
+   Smaller documents go to both. localStorage is written at once, which counts when the page is closed, but the browser
+   puts it on the disk late: Chromium at most 60 times an hour, so after a crash the work of minutes was missing.
+   IndexedDB is on the disk within moments. patchbay.at and the entry "at" tell which of the two is newer at the start. */
 // IndexedDB fallback store for diagrams too big for localStorage (one object store, one key).
 // Every call returns a promise; failures reject rather than throw.
 const DOCDB={db:null,open(){return new Promise((res,rej)=>{if(this.db)return res(this.db);let rq;try{rq=indexedDB.open('visionchart-doc',1);}catch(e){return rej(e);}
     rq.onupgradeneeded=()=>{try{rq.result.createObjectStore('doc');}catch(_){}};rq.onsuccess=()=>{this.db=rq.result;res(this.db);};rq.onerror=()=>rej(rq.error||new Error('IndexedDB unavailable'));rq.onblocked=()=>rej(new Error('IndexedDB blocked'));});},
-  async tx(mode,f){const db=await this.open();return new Promise((res,rej)=>{let out;const t=db.transaction('doc',mode);const st=t.objectStore('doc');const r=f(st);if(r)r.onsuccess=()=>{out=r.result;};t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error||new Error('IndexedDB error'));t.onabort=()=>rej(t.error||new Error('IndexedDB aborted'));});},
-  put(s){return this.tx('readwrite',st=>st.put(s,'current'));},get(){return this.tx('readonly',st=>st.get('current'));},clear(){return this.tx('readwrite',st=>st.delete('current'));}};
+  async tx(mode,f){const db=await this.open();return new Promise((res,rej)=>{let out;const t=db.transaction('doc',mode,{durability:'strict'});const st=t.objectStore('doc');const r=f(st);if(r)r.onsuccess=()=>{out=r.result;};t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error||new Error('IndexedDB error'));t.onabort=()=>rej(t.error||new Error('IndexedDB aborted'));});},
+  put(s,at=0){return this.tx('readwrite',st=>{st.put(at,'at');return st.put(s,'current');});},get(){return this.tx('readonly',st=>st.get('current'));},at(){return this.tx('readonly',st=>st.get('at'));},
+  // Versions that another tab has replaced, newest first: { by: the tab, at, s }. s null: take what is stored here.
+  kept(){return this.tx('readonly',st=>st.get('kept')).then(l=>Array.isArray(l)?l:[]);},drop(at){return this.tx('readwrite',st=>{const g=st.get('kept');g.onsuccess=()=>st.put((g.result||[]).filter(k=>k.at!==at),'kept');});},
+  keep(by,s){return this.tx('readwrite',st=>{const add=s=>{if(typeof s!=='string')return;const g=st.get('kept');g.onsuccess=()=>{let room=6e7;const now=Date.now();st.put([{by,at:now,s},...(Array.isArray(g.result)?g.result:[]).filter(k=>k.by!==by&&k.at>now-30*864e5)].slice(0,5).filter((k,i)=>(room-=k.s.length)>0||!i),'kept');};};if(s!=null)add(s);else{const c=st.get('current');c.onsuccess=()=>add(c.result);}});}};
 // docInIdb: the current save lives in IndexedDB. saveSeq makes sure only the newest save reports
 // its result. restoring blocks saves while a big document is being read back at start-up.
 let docInIdb=false,saveWarned=false,saveSeq=0,restoring=false;
@@ -2045,15 +2052,18 @@ let docInIdb=false,saveWarned=false,saveSeq=0,restoring=false;
 // of the quota, store the document in IndexedDB and leave a small pointer in localStorage so the
 // next start knows where to look. If both fail, say so once in a toast.
 // ownDoc: what this tab found at the start or stored last, to recognise what another tab has stored.
-let ownDoc=LS.get('patchbay.doc');
-function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const when=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const seq=++saveSeq;
-  // Fits in localStorage: done, and drop any older copy left in IndexedDB.
-  if(LS.set('patchbay.doc',s)){ownDoc=s;$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;if(docInIdb){docInIdb=false;DOCDB.clear().catch(()=>{});}return;}
+let ownDoc=LS.get('patchbay.doc'),savedAt=0;const TAB=uid();
+function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const at=savedAt=Math.max(Date.now(),savedAt+1,(+LS.get('patchbay.at')||0)+1);
+  // Another tab has stored its version in between: this save replaces it, so it is put aside.
+  const there=LS.get('patchbay.doc');if(there&&there!==ownDoc&&there!==s){let p=null;if(there.length<300)try{p=JSON.parse(there);}catch(_){}DOCDB.keep(LS.get('patchbay.by')||'?',p&&p.idb?null:there).catch(()=>{});}
+  const when=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const seq=++saveSeq;
+  // Fits in localStorage: done, and a copy goes to IndexedDB.
+  if(LS.set('patchbay.doc',s)){LS.set('patchbay.at',String(at));LS.set('patchbay.by',TAB);ownDoc=s;$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;docInIdb=false;DOCDB.put(s,at).catch(()=>{});return;}
   $('#stSave').textContent='Saving…';
   // Too big: write to IndexedDB, then replace the localStorage copy with a pointer
   // { app, idb:1, ts, bytes }.
-  DOCDB.put(s).then(()=>{if(seq!==saveSeq)return;docInIdb=true;try{localStorage.removeItem('patchbay.doc');}catch(_){}
-      ownDoc=JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length});LS.set('patchbay.doc',ownDoc);$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
+  writing++;DOCDB.put(s,at).finally(()=>{writing--;}).then(()=>{if(seq!==saveSeq)return;docInIdb=true;
+      ownDoc=JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length});LS.set('patchbay.doc',ownDoc);LS.set('patchbay.at',String(at));LS.set('patchbay.by',TAB);$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
     .catch(()=>{if(seq!==saveSeq)return;$('#stSave').textContent='Not saved: too big for this browser’s storage';
       if(!saveWarned){saveWarned=true;toast('This diagram is too big to keep in this browser. Use File › Export & download… to keep it as a file.',9000);}});}
 // Two tabs of the same browser share one autosave, so the last one to save wins. When another tab
@@ -2061,7 +2071,7 @@ function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const when=
 // Safari also reports what this very page stored just before it was reloaded, so what counts is what is stored now.
 let otherTabTold=false;
 window.addEventListener('storage',e=>{if(e.key!=='patchbay.doc'||!e.newValue||otherTabTold||restoring||LS.get('patchbay.doc')===ownDoc)return;otherTabTold=true;
-  whenFree(()=>confirmBox('This diagram was changed in another tab','Both tabs save to the same place, so the last change wins. Load the other tab’s version here, or cancel to keep this one. This version stays in Undo.','Load the other version',()=>{otherTabTold=false;const load=s=>{try{const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.pages&&d.pages.length)openDoc(d,true);}catch(_){toast('The other version could not be read');}};let p=null;try{p=JSON.parse(LS.get('patchbay.doc')||'null');}catch(_){}if(p&&p.idb)DOCDB.get().then(load).catch(()=>toast('The other version could not be read'));else load(LS.get('patchbay.doc'));}));});
+  whenFree(()=>confirmBox('This diagram was changed in another tab','Both tabs save to the same place, so the last change wins. Load the other tab’s version here, or cancel to keep this one. This version stays in Undo, and a version that the other tab replaces is kept under File › Open a saved copy.','Load the other version',()=>{otherTabTold=false;const load=s=>{try{const d=JSON.parse(s);ownDoc=LS.get('patchbay.doc');if(d&&d.app==='patchbay'&&d.pages&&d.pages.length)openDoc(d,true);}catch(_){toast('The other version could not be read');}};let p=null;try{p=JSON.parse(LS.get('patchbay.doc')||'null');}catch(_){}if(p&&p.idb)DOCDB.get().then(load).catch(()=>toast('The other version could not be read'));else load(LS.get('patchbay.doc'));}));});
 // Drop selected ids that no longer exist (after undo, delete, page switch).
 function cleanSel(){for(const id of [...sel])if(!nodeById(id)&&!edgeById(id))sel.delete(id);}
 
@@ -2080,7 +2090,15 @@ function setZoom(z,cx,cy){const v=pg().view;const r=svg.getBoundingClientRect();
   const wx=(cx-r.left-v.x)/v.z,wy=(cy-r.top-v.y)/v.z;v.z=z;v.x=cx-r.left-wx*z;v.y=cy-r.top-wy*z;requestView();}
 // Zoom and pan so box (default: everything on the page) fills the canvas with a margin.
 function fit(box){const b=box||pageBounds(pg());const r=svg.getBoundingClientRect();const v=pg().view;if(!b||!r.width){v.x=80;v.y=60;v.z=1;requestRender();return;}
-  const pad=COARSE?40:60,bottomPad=70;const z=clamp(Math.min((r.width-pad*2)/Math.max(b.w,1),(r.height-pad-bottomPad)/Math.max(b.h,1)),.1,2);v.z=z;v.x=(r.width-b.w*z)/2-b.x*z;v.y=(r.height-bottomPad+pad-b.h*z)/2-b.y*z;requestRender();}
+  const pad=COARSE?40:60,bottomPad=70,place=(l,t,R,B)=>{const w=r.width-l-R,h=r.height-t-B,z=clamp(Math.min((w-pad*2)/Math.max(b.w,1),(h-pad-bottomPad)/Math.max(b.h,1)),.1,2);return{z,x:l+(w-b.w*z)/2-b.x*z,y:t+(h-bottomPad+pad-b.h*z)/2-b.y*z};};
+  let best=place(0,0,0,0);
+  // The legend and the overview map lie on the canvas. When a shape would end up behind one of them, the drawing moves
+  // or shrinks a little, as long as it stays readable.
+  const over=['#dataLegend','#minimap'].map(q=>$(q)).filter(e=>e&&!e.hidden&&e.offsetWidth).map(e=>{const q=e.getBoundingClientRect();return{l:q.left-r.left,t:q.top-r.top,r:q.right-r.left,b:q.bottom-r.top};}).filter(q=>q.r>0&&q.b>0&&q.l<r.width&&q.t<r.height&&q.r-q.l<r.width*.6);
+  if(over.length){const p=pg(),S=p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).map(nodeBox).filter(n=>n.x<b.x+b.w&&n.x+n.w>b.x&&n.y<b.y+b.h&&n.y+n.h>b.y),hidden=c=>S.reduce((k,n)=>k+(over.some(q=>c.x+n.x*c.z<q.r+4&&c.x+(n.x+n.w)*c.z>q.l-4&&c.y+n.y*c.z<q.b+4&&c.y+(n.y+n.h)*c.z>q.t-4)?1:0),0);
+    let few=hidden(best);if(few){const top=best.z,side=q=>[[0,0,0,0],q.l+q.r<r.width?[q.r-pad/2,0,0,0]:[0,0,r.width-q.l-pad/2,0],q.t+q.b<r.height?[0,q.b-pad/2,0,0]:[0,0,0,r.height-q.t-bottomPad+10]],tries=over.length>1?side(over[0]).flatMap(a=>side(over[1]).map(c=>a.map((x,i)=>Math.max(x,c[i])))):side(over[0]);
+      for(const t of tries){const c=place(...t.map(x=>Math.max(0,x)));if(c.z<top*.6)continue;const k=hidden(c);if(k<few||k===few&&c.z>best.z+1e-6){few=k;best=c;}}}}
+  Object.assign(v,best);requestRender();}
 function centerOn(n){const r=svg.getBoundingClientRect(),v=pg().view;const c=center(n);v.x=r.width/2-c.x*v.z;v.y=r.height/2-c.y*v.z;requestRender();}
 
 /* ---------- selection helpers ---------- */
@@ -2172,8 +2190,8 @@ let op=null,lpT=0,lastTap={t:0,x:0,y:0,key:''},spaceDown=false;
 function hitTest(t){if(!t||!t.closest)return null;let h=t.closest('[data-h]');if(h)return{type:'handle',h:h.dataset.h,id:h.dataset.id,idx:+h.dataset.idx};
   // Sockets drawn on a device carry no data-id: pressing one is pressing the device (the connect tool then picks
   // the nearest socket).
-  h=t.closest('[data-port]');if(h&&h.dataset.id)return{type:'port',id:h.dataset.id,side:h.dataset.port};h=t.closest('[data-nid]');if(h)return{type:'node',id:h.dataset.nid};
-  h=t.closest('[data-eid]');if(h)return{type:'edge',id:h.dataset.eid};return null;}
+  h=t.closest('[data-port]');if(h&&h.dataset.id&&nodeById(h.dataset.id))return{type:'port',id:h.dataset.id,side:h.dataset.port};h=t.closest('[data-nid]');if(h&&nodeById(h.dataset.nid))return{type:'node',id:h.dataset.nid};
+  h=t.closest('[data-eid]');if(h&&edgeById(h.dataset.eid))return{type:'edge',id:h.dataset.eid};return null;}   // what is still on the screen may be deleted already
 // Topmost node under a screen point (used while dragging, when the target is the dragged item).
 function nodeAtPoint(cx,cy,exclude){const els=document.elementsFromPoint(cx,cy);for(const el of els){const g=el.closest&&el.closest('[data-nid]');if(g&&g.dataset.nid!==exclude){const n=nodeById(g.dataset.nid);if(n&&editable(n))return n;}}
   return null;}
@@ -3043,7 +3061,7 @@ let findIdx=-1;
 function findMatches(q){q=q.trim().toLowerCase();if(!q)return[];return pg().nodes.filter(n=>[n.label,n.data?.host,n.data?.ip,n.data?.vlan,n.data?.os,n.data?.owner,n.data?.notes,n.data?.attack,n.type].some(v=>v&&String(v).toLowerCase().includes(q)));}
 function findNext(q){const m=findMatches(q);if(!m.length){toast('No matches on this page');return;}findIdx=(findIdx+1)%m.length;selectOnly([m[findIdx].id]);centerOn(m[findIdx]);toast(`Match ${findIdx+1} of ${m.length}`);}
 // Toolbar find box: Enter finds the next match; typing restarts from the first.
-$('#find').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')findNext(e.target.value);if(e.key==='Escape')e.target.blur();});$('#find').addEventListener('input',()=>findIdx=-1);
+$('#find').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')findNext(e.target.value,e.shiftKey);if(e.key==='Escape')e.target.blur();});$('#find').addEventListener('input',()=>findIdx=-1);
 function openFind(){const d=openDialog('Find in diagram',`<input id="findD" type="text" placeholder="Hostname, IP, label, ATT&CK ID" aria-label="Find"><p class="muted" style="margin:0">Searches labels, hostnames, IPs, VLANs, owners, notes and technique IDs on this page.</p>`,`<button class="btn" data-x>Close</button><button class="btn primary" id="findGo">Find next</button>`,'sm');
   const i=$('#findD');i.focus();const go=()=>findNext(i.value);$('#findGo').onclick=go;i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter')go();if(e.key==='Escape')closeDialog();};}
 
@@ -3821,9 +3839,20 @@ function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!prese
 // length or null, str }. Returns null for anything else, including octets over 255 and prefixes
 // over 32.
 function ipv4(s){const m=String(s||'').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);if(!m)return null;const o=m.slice(1,5).map(Number);if(o.some(x=>x>255))return null;const p=m[5]!=null?+m[5]:null;if(p!=null&&p>32)return null;return{n:((o[0]*16777216)+(o[1]<<16)+(o[2]<<8)+o[3])>>>0,p,str:o.join('.')};}
-// True for an IPv6 address, with or without zone id and prefix length.
-function isIPv6(s){s=String(s||'').trim().replace(/\/\d{1,3}$/,'').replace(/%[\w.-]+$/,'');const v4=s.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);if(v4){if(!ipv4(v4[2]))return false;s=v4[1]+'0:0';}
-  const half=s.split('::');if(half.length>2)return false;const g=half.flatMap(h=>h?h.split(':'):[]);return g.every(x=>/^[0-9a-f]{1,4}$/i.test(x))&&(half.length===2?g.length<8:g.length===8);}
+// An IPv6 address, with or without zone id and prefix length: { g: its eight groups as numbers, p: prefix length or
+// null, str: the shortest way to write it (RFC 5952) }, or null.
+function ipv6(s){s=String(s||'').trim();let p=null;const m=s.match(/^(.*)\/(\d{1,3})$/);if(m){p=+m[2];if(p>128)return null;s=m[1];}s=s.replace(/%[\w.-]+$/,'');
+  const v4=s.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);if(v4){const q=ipv4(v4[2]);if(!q)return null;s=v4[1]+(q.n>>>16).toString(16)+':'+(q.n&65535).toString(16);}
+  const half=s.split('::');if(half.length>2)return null;const[a,b]=[half[0],half[1]||''].map(h=>h?h.split(':'):[]);if(![...a,...b].every(x=>/^[0-9a-f]{1,4}$/i.test(x)))return null;const n=a.length+b.length;if(half.length===2?n>7:n!==8)return null;
+  const g=[...a,...Array(8-n).fill('0'),...b].map(x=>parseInt(x,16));let at=-1,len=1;for(let i=0;i<8;i++){let k=i;while(k<8&&!g[k])k++;if(k-i>len){at=i;len=k-i;}i=Math.max(i,k-1);}
+  const h=g.map(x=>x.toString(16));return{g,p,str:g[5]===65535&&!g.slice(0,5).some(Boolean)?'::ffff:'+ipStr((g[6]*65536+g[7])>>>0):at<0?h.join(':'):h.slice(0,at).join(':')+'::'+h.slice(at+len).join(':')};}
+const isIPv6=s=>!!ipv6(s);
+// Is this the address of a device, and not the name of a network such as 10.0.0.0/8?
+const hostIP=ip=>ip.p==null||(ip.g?ip.p>=127||ip.g.some((x,i)=>x&~mask6(ip.p,i)&65535):ip.p>=31||(ip.n&~maskOf(ip.p))>>>0!==0);
+// Group i of the mask for an IPv6 prefix length.
+const mask6=(p,i)=>{const k=Math.max(0,Math.min(16,p-i*16));return 65535<<(16-k)&65535;};
+const inNet6=(ip,net)=>ip.g.every((x,i)=>((x^net.g[i])&mask6(net.p,i))===0);
+const linkLocal=ip=>(ip.g[0]&0xffc0)===0xfe80;
 // The addresses in a field that may hold several.
 const ipList=s=>String(s||'').split(/[\s,;]+/).filter(Boolean);
 const looksIPv4=s=>/^\s*\d+\.\d+\.\d+\.\d+(\/\d+)?\s*$/.test(String(s||''));
@@ -3832,21 +3861,15 @@ function cidrOf(tag){const m=String(tag||'').match(/(\d{1,3}(?:\.\d{1,3}){3}\/\d
 // True when ip lies inside net. A /0 prefix is handled separately because JavaScript shift counts
 // are taken modulo 32, so 0xFFFFFFFF << 32 would not be 0.
 function inNet(ip,net){const mask=net.p===0?0:(0xFFFFFFFF<<(32-net.p))>>>0;return((ip.n&mask)>>>0)===((net.n&mask)>>>0);}
-// Lint the whole document. Errors: invalid IPs, duplicate host addresses (an IP with no prefix
-// or /32), connectors to shapes that no longer exist. Warnings: an IP outside the CIDR of the
-// smallest zone it sits in, loose connector ends, links to deleted pages, repeated hostnames, and
+// The same device drawn on an overview page and again on a detail page is not a duplicate.
+const clash=l=>l.length>1&&(new Set(l.map(x=>x.name.trim().toLowerCase())).size>1||new Set(l.map(x=>x.pi)).size<l.length);
+// Lint the whole document. Errors: connectors to shapes that no longer exist. Warnings: loose connector ends, links to deleted pages, repeated hostnames, and
 // connectors that cross a trust-boundary container with no protocol / port recorded. Notes: icons
 // and blocks with no connectors, and high or critical assets without an owner.
 // Each finding carries the page index and the ids involved, so the dialog can select them.
-function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const ipSeen=Object.create(null),hostSeen=Object.create(null);
+function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const hostSeen=Object.create(null);
   doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);const wired=new Set();for(const e of p.edges){wired.add(e.s.id);wired.add(e.t.id);}
     for(const n of p.nodes){const d=n.data||{};
-      {const mine=[];for(const t of ipList(d.ip)){if(!looksIPv4(t))continue;const ip=ipv4(t);if(!ip){add('error',`${nm(n)}: “${t}” is not a valid IPv4 address`,pi,[n.id]);continue;}
-          if(ip.p==null||ip.p===32)(ipSeen[ip.str]=ipSeen[ip.str]||[]).push({pi,id:n.id,name:nm(n)});
-          if(ip.p==null||(ip.n&~maskOf(ip.p))>>>0)mine.push(ip);}   // 10.0.0.0/8 is a network, not the address of a device
-        // A device with several addresses or interfaces belongs in the zone if one of them does.
-        if(mine.length){const c=center(n);const z=zones.filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h)[0];
-          if(z&&![...mine,...(n.ifaces||[]).map(i=>ipv4(i.ip)).filter(Boolean)].some(ip=>inNet(ip,zoneNet(z))))add('warn',`${nm(n)} (${mine.map(i=>i.str).join(', ')}) sits in “${z.label}” but is outside ${zoneNet(z).cidr}`,pi,[n.id,z.id]);}}
       if(d.host){const k=d.host.trim().toLowerCase();(hostSeen[k]=hostSeen[k]||[]).push({pi,id:n.id,name:nm(n)});}
       if((d.crit==='high'||d.crit==='critical')&&!d.owner)add('info',`${nm(n)} is ${d.crit} but has no owner`,pi,[n.id]);
       if(d.link&&!doc.pages.some(q=>q.id===d.link))add('warn',`${nm(n)} links to a page that no longer exists`,pi,[n.id]);
@@ -3856,15 +3879,12 @@ function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,m
       else if(!e.s.id||!e.t.id)add('warn',`Connector ${e.label?`“${e.label}” `:''}has a loose end`,pi,[e.id]);
       else for(const z of bounds){const zb=nodeBox(z),ca=center(a),cb=center(b);const ia=inside({...ca,w:0,h:0},zb),ib=inside({...cb,w:0,h:0},zb);
         if(ia!==ib&&!e.data?.proto)add('warn',`Flow ${nm(a)} → ${nm(b)} crosses “${z.label}” with no protocol/port recorded (check authentication and encryption)`,pi,[e.id]);}}});
-  // The same device drawn on an overview page and again on a detail page is not a duplicate.
-  const clash=l=>l.length>1&&(new Set(l.map(x=>x.name.trim().toLowerCase())).size>1||new Set(l.map(x=>x.pi)).size<l.length);
-  for(const[ip,l]of Object.entries(ipSeen))if(clash(l))l.forEach(x=>add('error',`Duplicate IP ${ip}: ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
   for(const[h,l]of Object.entries(hostSeen))if(clash(l))add('warn',`Hostname “${h}” is used ${l.length} times`,l[0].pi,l.filter(x=>x.pi===l[0].pi).map(x=>x.id));
   const seen=new Set();return out.filter(i=>{const k=i.sev+i.msg+i.pi;if(seen.has(k))return false;seen.add(k);return true;});}
 // Check dialog: counts per severity, then the findings (errors first); clicking a row switches
 // to its page, selects the objects involved and zooms to them.
 function openCheck(){const is=checkDiagram();const c={error:0,warn:0,info:0};is.forEach(i=>c[i.sev]++);const order={error:0,warn:1,info:2};is.sort((a,b)=>order[a.sev]-order[b.sev]||a.pi-b.pi);
-  const d=openDialog('Check diagram',`<div class="exgrid"><div class="excard"><b class="c-critical">${c.error} errors</b><p>Duplicate or invalid IPs, broken links</p></div><div class="excard"><b class="c-medium">${c.warn} warnings</b><p>Loose ends, IPs outside their zone, unlabelled trust-boundary crossings</p></div><div class="excard"><b class="c-low">${c.info} notes</b><p>Unconnected assets, critical assets without owners</p></div></div>
+  const d=openDialog('Check diagram',`<div class="exgrid"><div class="excard"><b class="c-critical">${c.error} error${c.error===1?'':'s'}</b><p>Duplicate or invalid IPs, broken links</p></div><div class="excard"><b class="c-medium">${c.warn} warning${c.warn===1?'':'s'}</b><p>Loose ends, IPs outside their zone, unlabelled trust-boundary crossings</p></div><div class="excard"><b class="c-low">${c.info} note${c.info===1?'':'s'}</b><p>Unconnected assets, critical assets without owners</p></div></div>
     <div class="tbl-wrap"><table><thead><tr><th>Severity</th><th>Finding</th><th>Page</th></tr></thead><tbody>${is.map((x,k)=>`<tr class="click" data-is="${k}"><td><span class="pill ${x.sev==='error'?'c-critical':x.sev==='warn'?'c-medium':'c-low'}">${x.sev==='warn'?'warning':x.sev==='info'?'note':'error'}</span></td><td style="white-space:normal">${esc(x.msg)}</td><td>${esc(doc.pages[x.pi]?.name||'')}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">No problems found.</td></tr>'}</tbody></table></div>`,`<button class="btn" data-x>Close</button>`);
   d.addEventListener('click',e=>{const r=e.target.closest('[data-is]');if(!r)return;const x=is[+r.dataset.is];closeDialog();if(x.pi!==doc.active)switchPage(x.pi);const ids=x.ids.filter(id=>nodeById(id)||edgeById(id));selectOnly(ids);const b=unionBox(ids.map(id=>{const n=nodeById(id);if(n)return nodeBox(n);const g=edgeGeom(edgeById(id));const xs=g.pts.map(q=>q.x),ys=g.pts.map(q=>q.y);return{x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};}));if(b)fit({x:b.x-120,y:b.y-120,w:b.w+240,h:b.h+240});});}
 
@@ -3876,6 +3896,10 @@ function saveCopy(){openDialog('Save a copy in this browser',`<div class="fld"><
   $('#scGo').onclick=()=>{const l=libDocs();if(l.length>=30){toast('There are 30 saved copies, which is the most this browser keeps. Delete one first, or export the file.',7000);openSaved();return;}l.unshift({id:uid(),name:i.value.trim()||'Untitled diagram',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});if(!LS.set('patchbay.library',JSON.stringify(l))){toast('Browser storage is full or unavailable. Export the file instead.');return;}closeDialog();toast('Copy saved in this browser');};}
 // List, open (replaces the diagram on screen; undo brings it back) or delete saved copies.
 function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Saved</th><th>Pages</th><th></th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.name)}</td><td class="mono">${new Date(x.ts).toLocaleString()}</td><td class="mono">${x.pages}</td><td style="text-align:right"><button class="btn primary" data-open="${x.id}">Open</button> <button class="btn danger" data-del="${x.id}">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">No saved copies yet. Use File → Save a copy in this browser.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Opening a copy replaces the diagram on screen. Undo brings it back.</p>`,`<button class="btn" data-x>Close</button>`);
+  // Versions that another tab, or a start after a crash, has replaced (e_app.js): kept for 30 days.
+  DOCDB.kept().then(K=>{const rows=K.map(k=>{let q=null;try{q=JSON.parse(k.s);}catch(_){}return q&&Array.isArray(q.pages)?`<tr><td>${esc(q.title||'Untitled diagram')} <span class="pill">${k.by==='crash'?'before a crash':'from another tab'}</span></td><td class="mono">${new Date(k.at).toLocaleString()}</td><td class="mono">${q.pages.length}</td><td style="text-align:right"><button class="btn primary" data-kopen="${+k.at}">Open</button> <button class="btn danger" data-kdel="${+k.at}">Delete</button></td></tr>`:'';}).join('');
+    if(rows&&d.isConnected){const b=d.querySelector('tbody');if(!l.length)b.innerHTML='';b.insertAdjacentHTML('beforeend',rows);}}).catch(()=>{});
+  d.addEventListener('click',e=>{const o=e.target.closest('[data-kopen]'),x=e.target.closest('[data-kdel]');if(o)DOCDB.kept().then(K=>{const k=K.find(k=>k.at===+o.dataset.kopen);closeDialog();if(k&&openDoc(JSON.parse(k.s))!==false)toast('Opened the kept version');}).catch(()=>toast('That copy could not be read'));if(x)DOCDB.drop(+x.dataset.kdel).then(()=>{openSaved();toast('Copy deleted');}).catch(()=>{});});
   d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{if(openDoc(JSON.parse(it.doc))!==false)toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
     if(x){LS.set('patchbay.library',JSON.stringify(libDocs().filter(q=>q.id!==x.dataset.del)));openSaved();toast('Copy deleted');}});}
 
@@ -4272,7 +4296,7 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40,level=layout
     const A=chain(e.s.id),B=chain(e.t.id),inB=new Map(B.map((id,i)=>[id,i]));let i=0;while(i<A.length&&!inB.has(A[i]))i++;
     const j=i<A.length?inB.get(A[i]):B.length;if(i===0||j===0)continue;linksAt.get(i<A.length?A[i]:null).push([A[i-1],B[j-1]]);
     if(e.label)labelW=Math.max(labelW,Math.min(110,measure(String(e.label).split('\n')[0],11,true)));}
-  const rankGap=LAY.rank+(dir==='LR'||dir==='RL'?Math.max(0,labelW-30):0);
+  let rankGap=LAY.rank+(dir==='LR'||dir==='RL'?Math.max(0,labelW-30):0);
   const box=new Map(nodes.map(n=>{const b=labelBox(n);return[n.id,{id:n.id,w:b.w,h:b.h,dx:n.x-b.x,dy:n.y-b.y}];}));
   const placed=new Map();let column=4;
   const solve=zid=>{for(const o of kids.get(zid))if(zoneIds.has(o.id)&&kids.get(o.id).length)solve(o.id);
@@ -4282,6 +4306,8 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40,level=layout
   solve(null);
   // Several zones of a few items each would make one very tall strip: use small grids inside them instead.
   if((dir==='LR'||dir==='RL')&&placed.get(null).h>placed.get(null).w*1.2){column=1;solve(null);}
+  // From top to bottom, a long chain gets very tall: closer rows then, still with room for a label and an arrow.
+  if((dir==='TB'||dir==='BT')&&placed.get(null).h>placed.get(null).w*2){rankGap=60;solve(null);}
   const put=(zid,ox,oy)=>{const r=placed.get(zid);if(!r)return;for(const o of kids.get(zid)){const q=r.pos.get(o.id),b=box.get(o.id)||{dx:0,dy:0};o.x=Math.round(ox+q.x+b.dx);o.y=Math.round(oy+q.y+b.dy);
       if(zoneIds.has(o.id)&&placed.has(o.id)){o.w=Math.round(b.w);o.h=Math.round(b.h);put(o.id,o.x+b.inset,o.y+LAY.padTop);}}};
   put(null,x0,y0);
@@ -4344,23 +4370,44 @@ function shapesHit(pts,boxes){let n=0;for(const b of boxes){const x1=b.x+1,y1=b.
     for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];if(Math.max(a.x,c.x)>x1&&Math.min(a.x,c.x)<x2&&Math.max(a.y,c.y)>y1&&Math.min(a.y,c.y)<y2){n++;break;}}}return n;}
 
 // Give every elbow connector in edges that would hit a shape a way around. Returns how many got one.
-function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,ms),t=sideBySide(p,edges);if(edges===p.edges)placeLabels(p);return n+t;}
+function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,ms),t=sideBySide(p,edges).length;if(edges===p.edges)placeLabels(p);return n+t;}
 
 // The size of the label on a cable, as edgeMarkup draws it.
 function cableLabel(e,p=pg()){const fs=e.style.fs||11,d=shownData(e,p),L=e.label?String(e.label).split('\n'):[],m=[d.proto,d.attack].filter(Boolean);if(!L.length&&!m.length)return null;return{w:Math.max(...L.map(t=>measure(t,fs,true)),...m.map(t=>t.length*(fs-1)*.6))+12,h:(L.length+m.length)*fs*1.25+6};}
-// Several cables between the same two shapes that face each other: side by side, or they would look like one.
-function sideBySide(p,edges){const twins=new Map(),want=new Set(edges);for(const e of p.edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||[e.s.port,e.t.port].some(q=>q&&q!=='auto')||!visible(e,p))continue;const k=[e.s.id,e.t.id].sort().join(' ');if(!twins.has(k))twins.set(k,[]);twins.get(k).push(e);}
-  let done=0,solid=null;for(const T of twins.values()){if(T.length<2||T.length>12||!T.some(e=>want.has(e)))continue;const a=nodeById(T[0].s.id,p),b=nodeById(T[0].t.id,p);if(!a||!b||a.rot||b.rot)continue;const ca=center(a),cb=center(b),down=Math.abs(cb.y-ca.y)>Math.abs(cb.x-ca.x);if(Math.abs(down?ca.x-cb.x:ca.y-cb.y)>12)continue;
-    const[u,l]=(down?ca.y<cb.y:ca.x<cb.x)?[a,b]:[b,a],under=down&&nameBox(u),from=(down?(under?under.y+under.h+2:u.y+u.h):u.x+u.w)+18,to=(down?l.y:l.x)-18;if(to<from-14)continue;const S=T.map(e=>cableLabel(e,p)),step=Math.max(24,...S.map(q=>q?(down?q.w:q.h)+6:0)),mid=down?(ca.x+cb.x)/2:(ca.y+cb.y)/2;
-    solid=solid||boxIndex(p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).flatMap(n=>[Object.assign({n},nodeBox(n)),...(nameBox(n)?[Object.assign({n},nameBox(n))]:[])]));const lanes=T.map((e,i)=>mid+(i-(T.length-1)/2)*step);if(lanes.some(v=>[from,(from+to)/2,to].some(w=>solid(down?{x:v,y:w}:{x:w,y:v},8).some(o=>o.n!==a&&o.n!==b&&boxNear(down?{x:v,y:w}:{x:w,y:v},o)<8))))continue;
-    T.forEach((e,i)=>{const v=lanes[i],q=[from,Math.max(from,to)].map(w=>down?{x:v,y:w}:{x:w,y:v});if(e.s.id!==u.id)q.reverse();e.pts=Math.abs(v-mid)<1?[{x:(q[0].x+q[1].x)/2,y:(q[0].y+q[1].y)/2}]:q;e.auto=routeMark(e,p);done++;});}
-  return done;}
+// Several cables between the same two shapes that would take the same way get lanes of their own, or they would look
+// like one. Between shapes that are more or less in line the whole cable moves aside, otherwise the leg in the
+// middle. Returns the cables.
+function sideBySide(p,edges){const pairs=new Map(),want=new Set(edges),moved=[];let solid=null;
+  for(const e of p.edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const k=pairOf(e);if(!pairs.has(k))pairs.set(k,[]);pairs.get(k).push(e);}
+  for(const T of pairs.values()){if(T.length<2||!T.some(e=>want.has(e)))continue;const a=nodeById(T[0].s.id,p),b=nodeById(T[0].t.id,p);if(!a||!b||a.rot||b.rot)continue;
+    const ways=new Map();for(const e of T){const{pts,auto}=e;e.pts=[];delete e.auto;const g=edgeGeom(e,p).pts;e.pts=pts;if(auto!=null)e.auto=auto;if(e.s.id!==a.id)g.reverse();const k=g.map(q=>Math.round(q.x)+' '+Math.round(q.y)).join();if(!ways.has(k))ways.set(k,{g,E:[]});ways.get(k).E.push(e);}
+    for(const{g,E}of ways.values()){const n=E.length,q0=g[0],q1=g[g.length-1];if(n<2||n>12||g.length!==2&&g.length!==4)continue;
+      const W=Math.abs(q1.x-q0.x),H=Math.abs(q1.y-q0.y),first=Math.abs(g[1].x-g[0].x)<1,line=g.length===2||(first?W<H/2:H<W/2),down=line?first:!first,x=down?'x':'y',y=down?'y':'x',S=E.map(e=>cableLabel(e,p));   // lanes are apart along x
+      let step=Math.max(24,...S.map(z=>z?(down?z.w:z.h)+6:0)),mid=line?(q0[x]+q1[x])/2:g[1][x],ends;
+      if(line){const s=Math.sign(q1[y]-q0[y])||1,from=q0[y]+18*s,to=q1[y]-18*s;if((to-from)*s<-14)continue;ends=[from,(to-from)*s<0?from:to];}
+      else{const lo=Math.min(q0[x],q1[x])+18,hi=Math.max(q0[x],q1[x])-18;mid=Math.max(lo,Math.min(hi,mid));step=Math.min(step,(hi-lo)/(n-1));if(step<9)continue;mid=Math.max(lo+step*(n-1)/2,Math.min(hi-step*(n-1)/2,mid));ends=[q0[y],q1[y]];}
+      const lanes=E.map((e,i)=>{const v=mid+(i-(n-1)/2)*step;return ends.map(w=>down?{x:v,y:w}:{x:w,y:v});});
+      solid=solid||p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).flatMap(n=>[nodeBox(n),nameBox(n)].filter(Boolean).map(b=>({n,x:b.x-6,y:b.y-6,w:b.w+12,h:b.h+12})));const others=solid.filter(o=>o.n!==a&&o.n!==b&&o.n.type!=='text');if(lanes.some(l=>shapesHit([q0,...l,q1],others)))continue;
+      E.forEach((e,i)=>{const l=lanes[i];if(e.s.id!==a.id)l.reverse();const m=line&&Math.abs(l[0][x]-q0[x])<1&&Math.abs(l[0][x]-q1[x])<1;e.pts=m?[{x:(l[0].x+l[1].x)/2,y:(l[0].y+l[1].y)/2}]:l;e.auto=routeMark(e,p);moved.push(e);});}}
+  return moved;}
+const pairOf=e=>e.s.id<e.t.id?e.s.id+' '+e.t.id:e.t.id+' '+e.s.id;
+// Cables drawn, labelled or deleted by hand: before a change is recorded, those that share their way are put in lanes
+// again. _cables: the cables of a page as they were (their two ends and what is written on them).
+let _cables={doc:null,pages:new Map()};
+function noteCables(p=pg()){if(_cables.doc!==doc)_cables={doc,pages:new Map()};const m=new Map();for(const e of p.edges)m.set(e.id,[e.s.id&&e.t.id?pairOf(e):'',e.route+e.s.port+e.t.port+(e.label||'')+'\n'+(e.data?.proto||'')]);_cables.pages.set(p.id,m);}
+function tidyCables(p=pg()){const old=_cables.doc===doc&&_cables.pages.get(p.id);if(old){const now=new Set(),fresh=[],less=new Set();
+    for(const e of p.edges){now.add(e.id);const o=old.get(e.id);if(!o||e.s.id&&e.t.id&&(o[0]!==pairOf(e)||o[1]!==e.route+e.s.port+e.t.port+(e.label||'')+'\n'+(e.data?.proto||''))){fresh.push(e);if(o&&o[0])less.add(o[0]);}}
+    for(const[id,o]of old)if(!now.has(id)&&o[0])less.add(o[0]);
+    if(less.size){const rest=p.edges.filter(e=>e.auto!=null&&e.s.id&&e.t.id&&less.has(pairOf(e)));for(const e of rest){e.pts=[];delete e.auto;}if(rest.length)routeAround(p,rest,400);}
+    if(fresh.length&&fresh.length<500){const m=sideBySide(p,fresh);if(m.length)placeLabels(p,new Set(m));}}
+  noteCables(p);}
 // A label that would cover a shape, a name or another label moves along its cable. Places chosen by
 // the user stay: labelAuto remembers what was set here.
 // Pages that have just joined the document: the names of their VLANs are known only now, so labels are placed again.
-function joined(...pages){try{syncVlans();}catch(_){}pages.forEach(placeLabels);}
-function placeLabels(p){const S=boxIndex(p.nodes.filter(n=>n.type!=='text'&&visible(n,p)).flatMap(n=>n.kind==='container'?titleBoxes(n):[nodeBox(n),nameBox(n)].filter(Boolean)),120),put=new Map(),key=(x,y)=>Math.floor(x/200)+' '+Math.floor(y/200),near=q=>{const o=[];for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)o.push(...put.get(key(q.x+i*200,q.y+j*200))||[]);return o;},add=b=>{const k=key(b.x+b.w/2,b.y+b.h/2);if(!put.has(k))put.set(k,[]);put.get(k).push(b);};
-  _ends.p=null;const L=[],lines=[];let order=0;for(const e of p.edges){if(!visible(e,p))continue;order++;const g=edgeGeom(e,p).pts;for(let i=1;i<g.length;i++)lines.push({x:Math.min(g[i-1].x,g[i].x),y:Math.min(g[i-1].y,g[i].y),w:Math.abs(g[i].x-g[i-1].x),h:Math.abs(g[i].y-g[i-1].y),a:g[i-1],b:g[i],order});const z=cableLabel(e,p),d=shownData(e,p);for(const[t,end]of[[d.sport,false],[d.tport,true]]){const q=nameSpot(t,e,p,g,end,e.style.sw||1.75);if(q)add({x:q.x-q.w/2,y:q.y-q.h/2,w:q.w,h:q.h});}if(!z)continue;const at=t=>{const q=pointAt(g,t);return{x:q.x-z.w/2,y:q.y-z.h/2,w:z.w,h:z.h};};if(e.labelPos!=null&&e.labelPos!==e.labelAuto)add(at(e.labelPos));else L.push({e,at,order,len:polyLen(g)});}
+function joined(...pages){try{syncVlans();}catch(_){}pages.forEach(p=>placeLabels(p));}
+// only: just the labels of these cables; the others stay where they are.
+function placeLabels(p,only){const S=boxIndex(p.nodes.filter(n=>n.type!=='text'&&visible(n,p)).flatMap(n=>n.kind==='container'?titleBoxes(n):[nodeBox(n),nameBox(n)].filter(Boolean)),120),put=new Map(),key=(x,y)=>Math.floor(x/200)+' '+Math.floor(y/200),near=q=>{const o=[];for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)o.push(...put.get(key(q.x+i*200,q.y+j*200))||[]);return o;},add=b=>{const k=key(b.x+b.w/2,b.y+b.h/2);if(!put.has(k))put.set(k,[]);put.get(k).push(b);};
+  _ends.p=null;const L=[],lines=[];let order=0;for(const e of p.edges){if(!visible(e,p))continue;order++;const g=edgeGeom(e,p).pts;for(let i=1;i<g.length;i++)lines.push({x:Math.min(g[i-1].x,g[i].x),y:Math.min(g[i-1].y,g[i].y),w:Math.abs(g[i].x-g[i-1].x),h:Math.abs(g[i].y-g[i-1].y),a:g[i-1],b:g[i],order});const z=cableLabel(e,p),d=shownData(e,p);for(const[t,end]of[[d.sport,false],[d.tport,true]]){const q=nameSpot(t,e,p,g,end,e.style.sw||1.75);if(q)add({x:q.x-q.w/2,y:q.y-q.h/2,w:q.w,h:q.h});}if(!z)continue;const at=t=>{const q=pointAt(g,t);return{x:q.x-z.w/2,y:q.y-z.h/2,w:z.w,h:z.h};};if(e.labelPos!=null&&e.labelPos!==e.labelAuto||only&&!only.has(e))add(at(e.labelPos??.5));else L.push({e,at,order,len:polyLen(g)});}
   const cover=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));L.sort((a,b)=>a.len-b.len);if(L.length>4000)return;
   const cross=boxIndex(lines,160);   // cables drawn later would cross the label out
   for(const{e,at,order}of L){let best=.5,low=Infinity;for(const t of[.5,.42,.58,.34,.66,.26,.74,.18,.82,.9]){const b=at(t),c={x:b.x+b.w/2,y:b.y+b.h/2},A=b.w*b.h;let v=Math.abs(t-.5)*.4;for(const o of S(c,Math.max(b.w,b.h)/2))v+=cover(b,o)/A*8;for(const o of near(c))v+=cover(b,o)/A*9;if(v<low)for(const o of cross(c,Math.max(b.w,b.h)/2))if(o.order>order&&shapesHit([o.a,o.b],[b])){v+=.6;break;}if(v<low-1e-6){low=v;best=t;}if(low<.02)break;}
@@ -5953,6 +6000,12 @@ function subnetInfo(net){const m=maskOf(net.p);const network=(net.n&m)>>>0;const
   return{network,broadcast:bc,mask:ipStr(m),first:small?network:network+1,last:small?bc:bc-1,usable:small?size:size-2,size,cidr:ipStr(network)+'/'+net.p,p:net.p};}
 // The subnet a zone describes (from data.cidr, else the tag), or null.
 function zoneNet(z){if(!z||z.kind!=='container')return null;const src=(z.data&&z.data.cidr)||z.style.tag||'';const c=cidrOf(src);if(!c)return null;const si=subnetInfo(c);return Object.assign({n:si.network,p:c.p},si);}
+// The IPv6 subnet of a zone, which may stand beside the IPv4 one ("10.0.20.0/24, 2001:db8:20::/64"), or null.
+function zoneNet6(z){if(!z||z.kind!=='container')return null;for(const t of((z.data&&z.data.cidr||'')+' '+(z.style.tag||'')).split(/[\s,;·|()]+/)){const q=t.includes(':')&&t.includes('/')&&ipv6(t);if(q){const g=q.g.map((x,i)=>x&mask6(q.p,i));return{g,p:q.p,cidr:ipv6(g.map(x=>x.toString(16)).join(':')).str+'/'+q.p};}}return null;}
+// Every address of a device itself: from its IP field, which may hold several, and from its interfaces. Each is
+// listed once, with where it stands. bad: what looks like an address and is none.
+function addrsOf(n){const ok=[],bad=[],seen=new Set(),take=(t,where,own)=>{const ip=ipv4(t)||ipv6(t);if(!ip){if(looksIPv4(t)||(t.match(/:/g)||[]).length>1)bad.push({t,where,own});return;}if(!hostIP(ip)||seen.has(ip.str))return;seen.add(ip.str);ok.push({ip,where,own});};
+  const nm=n.label||kindName(n);for(const t of ipList(n.data?.ip))take(t,nm,true);for(const i of n.ifaces||[])if(i.ip)take(String(i.ip).trim(),`${nm} ${i.name||'(unnamed interface)'}`,false);return{ok,bad};}
 // A zone's VLAN id: data.vlan, else "VLAN n" in its tag or label.
 function zoneVlan(z){if(!z)return'';if(z.data?.vlan)return String(z.data.vlan);const m=String(z.style.tag||'').match(/VLAN\s*(\d+)/i)||String(z.label||'').match(/VLAN\s*(\d+)/i);return m?m[1]:'';}
 // The smallest zone (any container except racks) that contains a shape's centre.
@@ -5964,7 +6017,7 @@ function netZoneOf(n,p){const c=center(n);return containersOf(p).filter(z=>z!==n
 const isAsset=n=>n.kind!=='container'&&n.kind!=='table'&&n.kind!=='chart'&&!(n.kind==='shape'&&NON_ASSET_TYPES.has(n.type))&&!(n.kind==='image'&&!n.data?.ip);
 // Effective network settings of a shape: its own values first, then the zone's (the *Inherited
 // flags record which values came from the zone, shown as ↑ in the report).
-function netOf(n,p){const d=n.data||{};const z=netZoneOf(n,p)||zoneOf(n,p);const zn=zoneNet(z);const ip=looksIPv4(d.ip)?ipv4(d.ip):null;
+function netOf(n,p){const d=n.data||{};const z=netZoneOf(n,p)||zoneOf(n,p);const zn=zoneNet(z);const ip=ipList(d.ip).map(ipv4).find(Boolean)||null;
   const prefix=ip&&ip.p!=null?ip.p:zn?zn.p:null;const gwOwn=d.gateway||'',gwZone=z?.data?.gateway||'';const dnsOwn=d.dns||'',dnsZone=z?.data?.dns||'';
   return{ip,ipText:d.ip||'',prefix,mask:prefix!=null?ipStr(maskOf(prefix)):'',gateway:gwOwn||gwZone,gwInherited:!gwOwn&&!!gwZone,dns:dnsOwn||dnsZone,dnsInherited:!dnsOwn&&!!dnsZone,
     vlan:d.vlan||zoneVlan(z),vlanInherited:!d.vlan&&!!zoneVlan(z),zone:z?z.label:'',zoneObj:z,zoneNet:zn,mac:d.mac||'',mode:d.addr||'',nat:d.nat||'',ports:d.ports||'',iface:d.iface||'',host:d.host||''};}
@@ -5974,29 +6027,46 @@ const MAC_RE=/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){2}[0-9a-f]{4}$/
 //   zones     gateway or DHCP range without a subnet, gateway invalid / outside the subnet / the
 //             network or broadcast address, DHCP range malformed / outside the subnet / reversed,
 //             overlapping subnets
-//   shapes    IP equal to the network or broadcast address, invalid gateway or gateway off the
+//   shapes    invalid address, address outside the zone or equal to its network or broadcast address, a static
+//             address inside the DHCP range, invalid gateway or gateway off the
 //             subnet, a shape that is its own gateway, no gateway anywhere (note), invalid MAC,
 //             VLAN tag that differs from the zone's VLANs, invalid NAT or DNS address
-//   document  duplicate MAC addresses
-function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const macs=Object.create(null);const nets=[];
+//   document  duplicate IP and MAC addresses
+function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const macs=Object.create(null),ips=Object.create(null);const nets=[];
   doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);
-    for(const z of p.nodes){if(z.kind!=='container')continue;const zn=zoneNet(z);const d=z.data||{};if(!zn){if(d.gateway||d.dhcp)add('warn',`Zone “${z.label}” has a gateway or DHCP range but no subnet`,pi,[z.id]);continue;}
+    for(const z of p.nodes){if(z.kind!=='container')continue;const zn=zoneNet(z),z6=zoneNet6(z);const d=z.data||{};
+      if(z6){nets.push({pi,z,z6});const g=d.gateway&&ipv6(d.gateway);if(g&&!linkLocal(g)&&!inNet6(g,z6))add('error',`Zone “${z.label}”: gateway ${d.gateway} is outside ${z6.cidr}`,pi,[z.id]);}
+      if(!zn){if(!z6&&(d.gateway||d.dhcp))add('warn',`Zone “${z.label}” has a gateway or DHCP range but no subnet`,pi,[z.id]);continue;}
       nets.push({pi,z,zn});
-      if(d.gateway&&!isIPv6(d.gateway)){const g=ipv4(d.gateway);if(!g)add('error',`Zone “${z.label}”: gateway “${d.gateway}” is not a valid IP address`,pi,[z.id]);else if(!inNet(g,zn))add('error',`Zone “${z.label}”: gateway ${d.gateway} is outside ${zn.cidr}`,pi,[z.id]);else if(g.n===zn.network||g.n===zn.broadcast)add('error',`Zone “${z.label}”: gateway ${d.gateway} is the network or broadcast address`,pi,[z.id]);}
-      if(d.dhcp){const m=String(d.dhcp).match(/(\d+\.\d+\.\d+\.\d+)\s*[-–]\s*(\d+\.\d+\.\d+\.\d+)/);if(!m)add('warn',`Zone “${z.label}”: DHCP range “${d.dhcp}” isn’t in “start - end” form`,pi,[z.id]);else{const a=ipv4(m[1]),b=ipv4(m[2]);if(!a||!b||!inNet(a,zn)||!inNet(b,zn))add('error',`Zone “${z.label}”: DHCP range ${d.dhcp} is outside ${zn.cidr}`,pi,[z.id]);else if(a.n>b.n)add('warn',`Zone “${z.label}”: DHCP range starts after it ends`,pi,[z.id]);}}}
-    for(const n of p.nodes){if(!isAsset(n))continue;const d=n.data||{};const k=netOf(n,p);
-      if(k.ip&&k.zoneNet){const host=k.ip.n;if(inNet(k.ip,k.zoneNet)&&(host===k.zoneNet.network||host===k.zoneNet.broadcast)&&k.zoneNet.p<31)add('error',`${nm(n)}: ${k.ip.str} is the ${host===k.zoneNet.network?'network':'broadcast'} address of ${k.zoneNet.cidr}`,pi,[n.id]);}
+      if(d.gateway&&!isIPv6(d.gateway)){const g=ipv4(d.gateway);if(!g)add('error',`Zone “${z.label}”: gateway “${d.gateway}” is not a valid IP address`,pi,[z.id]);else if(!inNet(g,zn))add('error',`Zone “${z.label}”: gateway ${d.gateway} is outside ${zn.cidr}`,pi,[z.id]);else if(zn.p<31&&(g.n===zn.network||g.n===zn.broadcast))add('error',`Zone “${z.label}”: gateway ${d.gateway} is the network or broadcast address`,pi,[z.id]);}
+      if(d.dhcp){const m=String(d.dhcp).match(/(\d+\.\d+\.\d+\.\d+)\s*[-–]\s*(\d+\.\d+\.\d+\.\d+)/);if(!m)add('warn',`Zone “${z.label}”: DHCP range “${d.dhcp}” isn’t in “start - end” form`,pi,[z.id]);else{const a=ipv4(m[1]),b=ipv4(m[2]);if(!a||!b||!inNet(a,zn)||!inNet(b,zn))add('error',`Zone “${z.label}”: DHCP range ${d.dhcp} is outside ${zn.cidr}`,pi,[z.id]);else if(a.n>b.n)add('warn',`Zone “${z.label}”: DHCP range starts after it ends`,pi,[z.id]);else{const g=ipv4(d.gateway);if(g&&g.n>=a.n&&g.n<=b.n)add('warn',`Zone “${z.label}”: gateway ${d.gateway} is inside the DHCP range`,pi,[z.id]);}}}}
+    // The zones with a subnet, the smallest first, looked up once for the page.
+    const Z=containersOf(p).map(z=>({z,b:nodeBox(z),four:zoneNet(z),six:zoneNet6(z)})).filter(q=>q.four||q.six).sort((a,b)=>a.z.w*a.z.h-b.z.w*b.z.h);
+    for(const n of p.nodes){if(!isAsset(n))continue;const d=n.data||{};const k=netOf(n,p),A=addrsOf(n);
+      for(const x of A.bad)add('error',x.own?`${nm(n)}: “${x.t}” is not a valid ${x.t.includes(':')?'IP':'IPv4'} address`:`${x.where}: “${x.t}” is not a valid IP address`,pi,[n.id]);
+      for(const x of A.ok)if(!x.ip.g||!linkLocal(x.ip))(ips[x.ip.str]=ips[x.ip.str]||[]).push({pi,id:n.id,name:nm(n),where:x.where});
+      // A device with several addresses or interfaces belongs in the zone if one of them does.
+      const c=center(n),at={x:c.x,y:c.y,w:0,h:0};
+      for(const[six,f,within]of[[false,'four',inNet],[true,'six',inNet6]]){const all=A.ok.filter(x=>!!x.ip.g===six&&!(six&&linkLocal(x.ip))),own=all.filter(x=>x.own),q=own.length&&Z.find(q=>q[f]&&inside(at,q.b));if(q&&!all.some(x=>within(x.ip,q[f])))add('warn',`${nm(n)} (${own.map(x=>x.ip.str).join(', ')}) sits in “${q.z.label}” but is outside ${q[f].cidr}`,pi,[n.id,q.z.id]);}
+      const zn=k.zoneNet;if(zn&&zn.p<31)for(const{ip,own}of A.ok)if(own&&!ip.g&&(ip.n===zn.network||ip.n===zn.broadcast))add('error',`${nm(n)}: ${ip.str} is the ${ip.n===zn.network?'network':'broadcast'} address of ${zn.cidr}`,pi,[n.id]);
+      if(d.addr==='static'&&k.zoneObj){const m=String(k.zoneObj.data?.dhcp||'').match(/(\d+\.\d+\.\d+\.\d+)\s*[-–]\s*(\d+\.\d+\.\d+\.\d+)/),a=m&&ipv4(m[1]),b=m&&ipv4(m[2]);if(a&&b)for(const{ip,own}of A.ok)if(own&&!ip.g&&ip.n>=a.n&&ip.n<=b.n)add('warn',`${nm(n)} has the static address ${ip.str}, which is inside the DHCP range of “${k.zoneObj.label}”`,pi,[n.id,k.zoneObj.id]);}
       if(d.gateway&&!isIPv6(d.gateway)){const g=ipv4(d.gateway);if(!g)add('error',`${nm(n)}: gateway “${d.gateway}” is not a valid IP address`,pi,[n.id]);else{const net=k.ip&&k.prefix!=null?{n:k.ip.n,p:k.prefix}:null;if(net&&!inNet(g,net))add('error',`${nm(n)}: gateway ${d.gateway} is not on its subnet (${ipStr((k.ip.n&maskOf(k.prefix))>>>0)}/${k.prefix})`,pi,[n.id]);if(k.ip&&g.n===k.ip.n)add('warn',`${nm(n)} uses itself as its gateway`,pi,[n.id]);}}
-      if(k.ip&&!k.gateway&&d.addr!=='dhcp')add('info',`${nm(n)} (${k.ip.str}) has no gateway recorded, and its zone has none to inherit`,pi,[n.id]);
+      if(k.ip&&hostIP(k.ip)&&!k.gateway&&d.addr!=='dhcp')add('info',`${nm(n)} (${k.ip.str}) has no gateway recorded, and its zone has none to inherit`,pi,[n.id]);
       if(d.mac){if(!MAC_RE.test(d.mac.trim()))add('warn',`${nm(n)}: “${d.mac}” isn’t a valid MAC address`,pi,[n.id]);else{const key=d.mac.toLowerCase().replace(/[^0-9a-f]/g,'');(macs[key]=macs[key]||[]).push({pi,id:n.id,name:nm(n)});}}
       if(d.vlan&&k.zoneObj&&zoneVlans(k.zoneObj).size&&![...parseVlans(d.vlan)].some(v=>zoneVlans(k.zoneObj).has(v)))add('warn',`${nm(n)} is tagged VLAN ${d.vlan} but sits in “${k.zoneObj.label}” (VLAN ${[...zoneVlans(k.zoneObj)].join(',')})`,pi,[n.id,k.zoneObj.id]);
       if(ipList(d.nat).some(x=>!ipv4(x)&&!isIPv6(x)))add('warn',`${nm(n)}: public/NAT address “${d.nat}” is not a valid IP address`,pi,[n.id]);
       if(d.dns)String(d.dns).split(/[\s,;]+/).filter(Boolean).forEach(x=>{if(!ipv4(x)&&!isIPv6(x))add('warn',`${nm(n)}: DNS server “${x}” is not a valid IP address`,pi,[n.id]);});}});
-  for(const l of Object.values(macs))if(l.length>1)l.forEach(x=>add('error',`Duplicate MAC on ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
-  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){const a=nets[i],b=nets[j];const p=Math.min(a.zn.p,b.zn.p);
-    // A subnet drawn inside the zone of its own supernet is the normal way to show a site or VPC.
-    if(a.pi===b.pi&&a.zn.p!==b.zn.p){const[big,small]=a.zn.p<b.zn.p?[a.z,b.z]:[b.z,a.z];if(inside(nodeBox(small),nodeBox(big)))continue;}
-    if(((a.zn.network&maskOf(p))>>>0)===((b.zn.network&maskOf(p))>>>0)&&a.z.id!==b.z.id)add('warn',`Zones “${a.z.label}” (${a.zn.cidr}) and “${b.z.label}” (${b.zn.cidr}) overlap`,a.pi,[a.z.id]);}
+  // One finding for each page, which leads to all the devices on it.
+  const twice=(l,msg)=>{if(clash(l))for(const pi of new Set(l.map(x=>x.pi)))add('error',msg,pi,l.filter(x=>x.pi===pi).map(x=>x.id));};
+  for(const[ip,l]of Object.entries(ips))twice(l,`Duplicate IP ${ip}: ${l.map(x=>x.where).join(', ')}`);
+  for(const l of Object.values(macs))twice(l,`Duplicate MAC on ${l.map(x=>x.name).join(', ')}`);
+  // Two subnets are either apart, or one holds the other. On one page that is right for a zone drawn inside its
+  // supernet. On different pages it is a plan and its details, unless two zones with different names claim the same net.
+  const same=(a,b)=>a.z.label.trim().toLowerCase()===b.z.label.trim().toLowerCase();
+  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){let a=nets[i],b=nets[j];if(!a.z6!==!b.z6||a.z.id===b.z.id)continue;const na=a.z6||a.zn,nb=b.z6||b.zn,p=Math.min(na.p,nb.p);
+    if(a.pi!==b.pi&&(na.p!==nb.p||same(a,b)))continue;if(!(a.z6?inNet6(na,{g:nb.g,p}):((na.network&maskOf(p))>>>0)===((nb.network&maskOf(p))>>>0)))continue;
+    if(a.pi===b.pi&&na.p!==nb.p){const[big,small]=na.p<nb.p?[a.z,b.z]:[b.z,a.z];if(inside(nodeBox(small),nodeBox(big)))continue;}
+    add('warn',`Zones “${a.z.label}” (${na.cidr}) and “${b.z.label}” (${nb.cidr}) overlap`,a.pi,a.pi===b.pi?[a.z.id,b.z.id]:[a.z.id]);}
   return out;}
 // Check diagram now includes the network checks; findings with the same severity, message and
 // page are reported once.
@@ -6034,9 +6104,9 @@ $('#propBody').addEventListener('click',e=>{const b=e.target.closest('[data-net]
 let netTab='addr';
 // Addressing rows: every asset with any network data, plus every icon, block and rack device.
 function netRows(){const rows=[];doc.pages.forEach((p,pi)=>p.nodes.forEach(n=>{if(!isAsset(n))return;const k=netOf(n,p);if(!(k.ip||k.ipText||k.host||k.mac||k.gateway||n.kind==='icon'||n.kind==='iso'||n.kind==='rackdev'))return;rows.push({pi,id:n.id,name:n.label||kindName(n),...k});}));return rows;}
-// One row per zone subnet: usable range, gateway, DHCP, VLANs, and how many addressed assets fall
-// inside it (hosts, free addresses, utilisation).
-function subnetRows(){const rows=[];const all=netRows();doc.pages.forEach((p,pi)=>p.nodes.forEach(z=>{const zn=zoneNet(z);if(!zn)return;const used=all.filter(r=>r.pi===pi&&r.ip&&inNet(r.ip,zn));rows.push({pi,id:z.id,zone:z.label,...zn,gateway:z.data?.gateway||'',dhcp:z.data?.dhcp||'',dns:z.data?.dns||'',vlan:[...zoneVlans(z)].join(','),hosts:used.length,util:zn.usable?used.length/zn.usable:0,free:Math.max(0,zn.usable-used.length)});}));return rows;}
+// One row per zone subnet: usable range, gateway, DHCP, VLANs, how many devices have an address in it, and
+// how many addresses are free (the gateway counts as taken, an address given twice counts once).
+function subnetRows(){const rows=[];doc.pages.forEach((p,pi)=>p.nodes.forEach(z=>{const zn=zoneNet(z);if(!zn)return;const used=new Set(),hosts=p.nodes.filter(n=>{if(!isAsset(n))return false;const a=addrsOf(n).ok.filter(x=>!x.ip.g&&inNet(x.ip,zn));a.forEach(x=>used.add(x.ip.n));return a.length;}).length,gw=ipv4(z.data?.gateway);if(gw&&inNet(gw,zn))used.add(gw.n);rows.push({pi,id:z.id,zone:z.label,...zn,gateway:z.data?.gateway||'',dhcp:z.data?.dhcp||'',dns:z.data?.dns||'',vlan:[...zoneVlans(z)].join(','),hosts,util:zn.usable?Math.min(1,used.size/zn.usable):0,free:Math.max(0,zn.usable-used.size)});}));return rows;}
 // One row per connector: both ends (with IPs), interface names, protocol and direction.
 function linkRows(){const rows=[];doc.pages.forEach((p,pi)=>p.edges.forEach(e=>{const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);const lab=n=>n?(n.label||kindName(n))+(n.data?.ip?' ('+n.data.ip+')':''):'(loose end)';
   rows.push({pi,id:e.id,from:lab(a),sport:e.data?.sport||'',to:lab(b),tport:e.data?.tport||'',proto:e.data?.proto||'',label:e.label||'',dir:e.style.end!=='none'&&e.style.start!=='none'?'both':e.style.end!=='none'?'→':e.style.start!=='none'?'←':'—'});}));return rows;}
@@ -6125,8 +6195,8 @@ function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[]
 // Readable name for a preview row (connectors show "source → target").
 function itemName(it,isEdge,p){if(isEdge){const nm=id=>{const n=p.nodes.find(x=>x.id===id);return n?(n.label||n.data?.host||kindName(n)):'·';};return `${nm(it.s.id)} → ${nm(it.t.id)}`;}
   return it.label||it.data?.host||kindName(it);}
-// True when an address field (or any entry in a DNS list) would no longer parse as IPv4.
-function badAddr(f,v){v=String(v).trim();if(!v)return false;if(f==='dns')return v.split(/[,\s]+/).filter(Boolean).some(x=>!ipv4(x));if(NET_ADDR.has(f))return!ipv4(v);return false;}
+// True when an entry of an address field would no longer be an IPv4 or IPv6 address.
+function badAddr(f,v){return(f==='dns'||NET_ADDR.has(f))&&ipList(v).some(x=>!ipv4(x)&&!isIPv6(x));}
 // Show a match: switch page, select it, centre on it (connectors on their midpoint), and open the
 // Data tab when the match is in a data field.
 function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.id]);
@@ -6134,18 +6204,28 @@ function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.i
   else centerOn(r.item);
   if(!r.fld.lab&&typeof propTab!=='undefined'){propTab[r.isEdge?'edge':'node']='data';openPanel('props');renderProps();}}
 
-/* toolbar search box: every label, table cell, zone tag and data value on this page */
-// Toolbar search box: matches any field of shapes and connectors on this page (or the shape type).
-findMatches=function(q){q=String(q||'').trim();if(!q)return[];const re=findRegex(q,{cs:false});const out=[],seen=new Set();
-  const p=pg();for(const[list,isEdge]of[[p.nodes,false],[p.edges,true]])for(const it of list){if(seen.has(it.id))continue;
-    const fs=itemFields(it,isEdge);const ql=q.toLowerCase();
-    if(fs.some(f=>{re.lastIndex=0;return re.test(String(f.v));})||(!isEdge&&it.type&&String(it.type).toLowerCase().includes(ql))){seen.add(it.id);
+/* toolbar search box: every label, table cell, zone tag and data value */
+// Upper and lower case and accents make no difference: "zurich" finds "Zürich".
+const foldText=s=>{s=String(s).toLowerCase();return/[^\x00-\x7f]/.test(s)?s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase():s;};
+// Ways to ask for an address: a subnet finds the devices in it, an IPv6 address or a MAC is found in any notation.
+function addrQuery(q){const mac=/^([0-9a-f]{2}[:-]){2,5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){1,2}[0-9a-f]{4}$/i.test(q)&&q.replace(/[^0-9a-f]/gi,'').toLowerCase(),a=ipv4(q)||ipv6(q),net=a&&a.p!=null&&a.p<(a.g?128:32)?a:null,six=a&&a.g&&!net?a.str:'';if(!mac&&!net&&!six)return null;
+  return(n,fs)=>{if(mac&&fs.some(f=>(f.f==='mac'||f.f==='if_mac')&&String(f.v).replace(/[^0-9a-f]/gi,'').toLowerCase().includes(mac)))return true;if(!net&&!six||n.kind==='container')return false;
+    return addrsOf(n).ok.some(({ip})=>six?ip.str===six:!ip.g===!net.g&&(net.g?inNet6(ip,net):inNet(ip,net)));};}
+// Everything on page p that matches: any field of shapes and connectors, the shape type, or an address. The best
+// match comes first. byWord: also items that have all the words, wherever they stand.
+findMatches=function(q,p=pg(),byWord=false){q=foldText(String(q||'').trim());if(!q)return[];const out=[],loose=[],words=q.split(/\s+/),addr=addrQuery(q);
+  for(const[list,isEdge]of[[p.nodes,false],[p.edges,true]])for(const it of list){const fs=itemFields(it,isEdge),T=fs.map(f=>foldText(f.v));if(!isEdge&&it.type)T.push(foldText(it.type));
+      const text=T.some(t=>t.includes(q)),net=!isEdge&&addr&&addr(it,fs);if(!text&&!net){if(byWord&&words.every(w=>T.some(t=>t.includes(w))))loose.push(it);continue;}
       /* rank: exact value on the item's own address/host/label first, then other exact values, then partial matches; zones and lines after shapes */
-      const own=fs.find(f=>['ip','host','label','if_ip','if_name'].includes(f.f)&&String(f.v).toLowerCase().split('/')[0]===ql.split('/')[0]);const ex=fs.some(f=>String(f.v).toLowerCase()===ql);
-      out.push({it,score:(own?0:ex?1:2)+(isEdge?.6:it.kind==='container'?.5:0)});}}
-  return out.sort((a,b)=>a.score-b.score).map(x=>x.it);};
-findNext=function(q){const m=findMatches(q);if(!m.length){toast('No matches on this page');return;}findIdx=(findIdx+1)%m.length;const it=m[findIdx];const isEdge=!!it.s;
-  focusItem({pi:doc.active,item:it,isEdge,fld:{lab:true}});toast(`Match ${findIdx+1} of ${m.length}`);};
+      const own=fs.some((f,k)=>['ip','host','label','if_ip','if_name'].includes(f.f)&&T[k].split('/')[0]===q.split('/')[0]),ex=T.includes(q);
+      out.push({it,score:(own?0:ex||net&&!text?1:2)+(isEdge?.6:it.kind==='container'?.5:0)});}
+  return[...out.sort((a,b)=>a.score-b.score).map(x=>x.it),...loose];};
+// The page the search began on comes first, then the pages after it. When the text as a whole is nowhere, items with
+// all of its words count. back: the previous match.
+let findHome=0;
+function findPages(q,byWord=false){const n=doc.pages.length,rows=[];for(let k=0;k<n;k++){const pi=(findHome+k)%n;for(const item of findMatches(q,doc.pages[pi],byWord))rows.push({pi,item});}return rows.length||byWord||!/\S\s+\S/.test(q)?rows:findPages(q,true);}
+findNext=function(q,back){if(findIdx<0||findHome>=doc.pages.length)findHome=doc.active;const m=findPages(q);if(!m.length){toast('No matches');return;}findIdx=findIdx<0?(back?m.length-1:0):((findIdx+(back?-1:1))%m.length+m.length)%m.length;const{pi,item}=m[findIdx],other=pi!==doc.active;
+  focusItem({pi,item,isEdge:!!item.s,fld:{lab:true}});toast(`Match ${findIdx+1} of ${m.length}`+(other||pi!==findHome?` · on “${doc.pages[pi].name}”`:''));};
 
 // Find & replace dialog. Options persist between sessions (localStorage patchbay.find). Preview
 // lists every change (up to 500 rows) with a checkbox to exclude it and highlights replacements
@@ -6412,13 +6492,13 @@ document.addEventListener('pointerdown',e=>{if(ifConnect&&!svg.contains(e.target
 /* ---- network checks for interfaces & links ---- */
 // Interface checks added to the network checks: invalid IP, IP outside its VLAN's subnet or on
 // the network / broadcast address, invalid VLAN ids or allowed lists, orphaned or disallowed
-// sub-interfaces, invalid MAC, an interface with several links, duplicate interface names,
-// duplicate IPs across interfaces, and VLAN mismatches on links.
+// sub-interfaces, invalid MAC, an interface with several links, duplicate interface names, and
+// VLAN mismatches on links. (Duplicate addresses: l_net.js.)
 const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});
-  doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);const zv=new Map(zoneVlanList(p));const ips=Object.create(null);
-    for(const n of p.nodes){if(isAsset(n))for(const t of ipList(n.data?.ip)){const a=ipv4(t);if(a)(ips[a.n]=ips[a.n]||[]).push(nm(n));}
+  doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);const zv=new Map(zoneVlanList(p));
+    for(const n of p.nodes){
       for(const i of n.ifaces||[]){const where=`${nm(n)} ${i.name||'(unnamed interface)'}`;
-        if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a)add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);else{if(!ipList(n.data?.ip).some(t=>t.split('/')[0]===a.str))(ips[a.n]=ips[a.n]||[]).push(where);
+        if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a){if(!isAsset(n)||!addrsOf(n).bad.some(x=>x.t===String(i.ip).trim()))add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);}else{
           if(i.vlan&&zv.has(String(i.vlan))){const zn=zoneNet(zv.get(String(i.vlan)));if(zn&&!inNet(a,zn))add('error',`${where}: ${i.ip} is outside VLAN ${i.vlan}’s subnet ${zn.cidr}`,pi,[n.id]);else if(zn&&(a.n===zn.network||a.n===zn.broadcast)&&zn.p<31)add('error',`${where}: ${i.ip} is the network or broadcast address`,pi,[n.id]);}}}
         if(i.vlan&&!/^\d{1,4}$/.test(String(i.vlan))||(+i.vlan>4094))add('warn',`${where}: VLAN “${i.vlan}” isn’t a VLAN ID (1-4094)`,pi,[n.id]);
         if(isTrunkIf(i)&&i.vlans&&!parseVlans(i.vlans).size)add('warn',`${where}: allowed VLANs “${i.vlans}” couldn’t be read`,pi,[n.id]);
@@ -6427,7 +6507,6 @@ const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(se
         if(i.mac&&!MAC_RE.test(String(i.mac).trim()))add('warn',`${where}: “${i.mac}” isn’t a valid MAC address`,pi,[n.id]);
         const u=ifUsedBy(n,i,p);if(u.length>1&&!isTrunkIf(i)&&!i.parent)add('info',`${where} has ${u.length} lines attached`,pi,[n.id,...u.map(e=>e.id)]);}
       const names=Object.create(null);(n.ifaces||[]).forEach(i=>{if(i.name){if(names[i.name])add('warn',`${nm(n)} has two interfaces named ${i.name}`,pi,[n.id]);names[i.name]=1;}});}
-    Object.values(ips).forEach(l=>{if(l.length>1)add('error',`Duplicate IP: ${[...new Set(l)].join(', ')} share an address`,pi,[]);});
     for(const e of p.edges){const k=edgeNet(e,p);if(k.mismatch){const A=k.a?(k.a.label||kindName(k.a))+(k.sI?' '+k.sI.name:''):'?',B=k.b?(k.b.label||kindName(k.b))+(k.tI?' '+k.tI.name:''):'?';add('warn',`Link ${A} ↔ ${B}: ${k.mismatch}`,pi,[e.id]);}
       if(e.data?.sif&&!ifById(k.a,e.data.sif)||e.data?.tif&&!ifById(k.b,e.data.tif))add('info','A line points at an interface that no longer exists',pi,[e.id]);}});
   return out;};
@@ -7060,9 +7139,9 @@ $('#propBody').addEventListener('click',e=>{const h=e.target.closest('.sec>h4.fo
 
 /* ---- toolbar search finds tag names too; inventory gets a Tags column ---- */
 // Toolbar search also finds items by tag name.
-const _fmT0=findMatches;findMatches=function(q){const out=_fmT0(q);const ql=String(q||'').trim().toLowerCase();if(!ql)return out;const p=pg();const seen=new Set(out.map(x=>x.id));
+const _fmT0=findMatches;findMatches=function(q,p=pg(),byWord=false){const out=_fmT0(q,p,byWord);const ql=foldText(String(q||'').trim());if(!ql)return out;const seen=new Set(out.map(x=>x.id));
   // Which tags match the text first: usually none, and then no item has to be looked at.
-  const hit=TG().map(g=>[g,new Set(g.tags.filter(t=>tagText(g,t).toLowerCase().includes(ql)).map(t=>String(t.id)))]).filter(x=>x[1].size);if(!hit.length)return out;
+  const hit=TG().map(g=>[g,new Set(g.tags.filter(t=>foldText(tagText(g,t)).includes(ql)).map(t=>String(t.id)))]).filter(x=>x[1].size);if(!hit.length)return out;
   for(const it of[...p.nodes,...p.edges]){if(seen.has(it.id))continue;for(const[g,ids]of hit){if(itemTagIds(it,g,p).some(id=>ids.has(String(id)))){out.push(it);seen.add(it.id);break;}}}return out;};
 // Inventory rows gain a Tags column (non-VLAN groups).
 const _irT0=invRows;invRows=function(){const rows=_irT0();const by=new Map();doc.pages.forEach(p=>p.nodes.forEach(n=>by.set(n.id,{n,p})));
@@ -11126,6 +11205,11 @@ for(const t of TEMPLATES){const build=t.build;if(!AS_DRAWN.includes(t.id))t.buil
     DOCDB.get().then(s=>{const d=s&&JSON.parse(s);if(!(d&&d.app==='patchbay'&&d.pages?.length))throw new Error('empty');const r=sanitizeDoc(d).doc;r.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};});
         doc=r;docInIdb=true;sel.clear();hist.undo.length=0;hist.redo.length=0;hist.cur=hsnap(null);restoring=false;refreshAll();requestAnimationFrame(()=>fit());$('#stSave').textContent='Restored from this browser';})
       .catch(()=>{restoring=false;$('#stSave').textContent='Couldn’t restore the saved diagram';toast('The diagram saved in this browser could not be read back. If you exported it, open the file.',9000);});}
+  // After a crash IndexedDB may hold a newer version than localStorage. Whoever has begun to work by then finds it
+  // among the saved copies. What belongs to a server is fetched from there.
+  else{const at=+LS.get('patchbay.at')||0,seq=saveSeq;DOCDB.at().then(t=>{if(!(t>at))return;return DOCDB.get().then(s=>{const d=s&&JSON.parse(s);if(!(d&&d.app==='patchbay'&&d.pages?.length)||typeof LINKS!=='undefined'&&LINKS[d.uid])return;
+        if(saveSeq!==seq||hist.undo.length||op||ui.editing){DOCDB.keep('crash',s).catch(()=>{});return;}
+        const r=sanitizeDoc(d).doc;r.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};});doc=r;sel.clear();hist.redo.length=0;hist.cur=hsnap(null);refreshAll();saveLocal();requestAnimationFrame(()=>fit());$('#stSave').textContent='Restored from this browser';toast('The last changes before the browser stopped are back');});}).catch(()=>{});}
 })();
 document.getElementById('tooOld').remove();   // see body.html
 </script>

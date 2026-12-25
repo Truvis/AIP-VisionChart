@@ -145,11 +145,16 @@ strings for anything unchanged. Strings over 32 KB (image data URIs) are stored 
 by tokens, and `hprune()` forgets big strings no entry references any more. View state (pan and
 zoom) is not part of history.
 
-Autosave runs half a second after the last change. It writes to localStorage (`patchbay.doc`). If
-the document is too big for the quota, it writes to IndexedDB (`visionchart-doc`) and leaves a
-pointer in localStorage. Start-up (`i_init.js`) restores from either, sanitising the document like
-an opened file. Hiding or leaving the page saves at once. Tabs of one browser share the autosave, so a
-`storage` event from another tab brings up a question instead of the last one silently winning.
+Autosave runs half a second after the last change. It writes to localStorage (`patchbay.doc`)
+and to IndexedDB (`visionchart-doc`), each with the time (`patchbay.at`, `at`). localStorage is written at once, but the
+browser puts it on the disk late (Chromium at most 60 times an hour), so after a crash IndexedDB may be newer. Start-up
+(`i_init.js`) shows what localStorage holds and then takes the newer one, sanitising the document like an opened file;
+whoever has begun to work by then finds it among the saved copies. A document too big for localStorage goes to IndexedDB
+alone, with a pointer in localStorage, and the browser asks before it closes the page while that is being written. What
+belongs to a server is compared with the server instead (`srv_store.js`).
+
+Hiding or leaving the page saves at once. Tabs of one browser share the autosave, so a `storage` event from another tab
+brings up a question. A save that replaces the version of another tab puts that one aside first (`DOCDB.keep`).
 
 ## Import and layout
 

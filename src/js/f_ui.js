@@ -471,7 +471,7 @@ let findIdx=-1;
 function findMatches(q){q=q.trim().toLowerCase();if(!q)return[];return pg().nodes.filter(n=>[n.label,n.data?.host,n.data?.ip,n.data?.vlan,n.data?.os,n.data?.owner,n.data?.notes,n.data?.attack,n.type].some(v=>v&&String(v).toLowerCase().includes(q)));}
 function findNext(q){const m=findMatches(q);if(!m.length){toast('No matches on this page');return;}findIdx=(findIdx+1)%m.length;selectOnly([m[findIdx].id]);centerOn(m[findIdx]);toast(`Match ${findIdx+1} of ${m.length}`);}
 // Toolbar find box: Enter finds the next match; typing restarts from the first.
-$('#find').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')findNext(e.target.value);if(e.key==='Escape')e.target.blur();});$('#find').addEventListener('input',()=>findIdx=-1);
+$('#find').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')findNext(e.target.value,e.shiftKey);if(e.key==='Escape')e.target.blur();});$('#find').addEventListener('input',()=>findIdx=-1);
 function openFind(){const d=openDialog('Find in diagram',`<input id="findD" type="text" placeholder="Hostname, IP, label, ATT&CK ID" aria-label="Find"><p class="muted" style="margin:0">Searches labels, hostnames, IPs, VLANs, owners, notes and technique IDs on this page.</p>`,`<button class="btn" data-x>Close</button><button class="btn primary" id="findGo">Find next</button>`,'sm');
   const i=$('#findD');i.focus();const go=()=>findNext(i.value);$('#findGo').onclick=go;i.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter')go();if(e.key==='Escape')closeDialog();};}
 
