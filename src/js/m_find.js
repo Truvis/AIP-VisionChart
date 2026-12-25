@@ -54,8 +54,8 @@ function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[]
 // Readable name for a preview row (connectors show "source → target").
 function itemName(it,isEdge,p){if(isEdge){const nm=id=>{const n=p.nodes.find(x=>x.id===id);return n?(n.label||n.data?.host||kindName(n)):'·';};return `${nm(it.s.id)} → ${nm(it.t.id)}`;}
   return it.label||it.data?.host||kindName(it);}
-// True when an address field (or any entry in a DNS list) would no longer parse as IPv4.
-function badAddr(f,v){v=String(v).trim();if(!v)return false;if(f==='dns')return v.split(/[,\s]+/).filter(Boolean).some(x=>!ipv4(x));if(NET_ADDR.has(f))return!ipv4(v);return false;}
+// True when an entry of an address field would no longer be an IPv4 or IPv6 address.
+function badAddr(f,v){return(f==='dns'||NET_ADDR.has(f))&&ipList(v).some(x=>!ipv4(x)&&!isIPv6(x));}
 // Show a match: switch page, select it, centre on it (connectors on their midpoint), and open the
 // Data tab when the match is in a data field.
 function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.id]);
@@ -63,18 +63,28 @@ function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.i
   else centerOn(r.item);
   if(!r.fld.lab&&typeof propTab!=='undefined'){propTab[r.isEdge?'edge':'node']='data';openPanel('props');renderProps();}}
 
-/* toolbar search box: every label, table cell, zone tag and data value on this page */
-// Toolbar search box: matches any field of shapes and connectors on this page (or the shape type).
-findMatches=function(q){q=String(q||'').trim();if(!q)return[];const re=findRegex(q,{cs:false});const out=[],seen=new Set();
-  const p=pg();for(const[list,isEdge]of[[p.nodes,false],[p.edges,true]])for(const it of list){if(seen.has(it.id))continue;
-    const fs=itemFields(it,isEdge);const ql=q.toLowerCase();
-    if(fs.some(f=>{re.lastIndex=0;return re.test(String(f.v));})||(!isEdge&&it.type&&String(it.type).toLowerCase().includes(ql))){seen.add(it.id);
+/* toolbar search box: every label, table cell, zone tag and data value */
+// Upper and lower case and accents make no difference: "zurich" finds "Zürich".
+const foldText=s=>{s=String(s).toLowerCase();return/[^\x00-\x7f]/.test(s)?s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase():s;};
+// Ways to ask for an address: a subnet finds the devices in it, an IPv6 address or a MAC is found in any notation.
+function addrQuery(q){const mac=/^([0-9a-f]{2}[:-]){2,5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){1,2}[0-9a-f]{4}$/i.test(q)&&q.replace(/[^0-9a-f]/gi,'').toLowerCase(),a=ipv4(q)||ipv6(q),net=a&&a.p!=null&&a.p<(a.g?128:32)?a:null,six=a&&a.g&&!net?a.str:'';if(!mac&&!net&&!six)return null;
+  return(n,fs)=>{if(mac&&fs.some(f=>(f.f==='mac'||f.f==='if_mac')&&String(f.v).replace(/[^0-9a-f]/gi,'').toLowerCase().includes(mac)))return true;if(!net&&!six||n.kind==='container')return false;
+    return addrsOf(n).ok.some(({ip})=>six?ip.str===six:!ip.g===!net.g&&(net.g?inNet6(ip,net):inNet(ip,net)));};}
+// Everything on page p that matches: any field of shapes and connectors, the shape type, or an address. The best
+// match comes first. byWord: also items that have all the words, wherever they stand.
+findMatches=function(q,p=pg(),byWord=false){q=foldText(String(q||'').trim());if(!q)return[];const out=[],loose=[],words=q.split(/\s+/),addr=addrQuery(q);
+  for(const[list,isEdge]of[[p.nodes,false],[p.edges,true]])for(const it of list){const fs=itemFields(it,isEdge),T=fs.map(f=>foldText(f.v));if(!isEdge&&it.type)T.push(foldText(it.type));
+      const text=T.some(t=>t.includes(q)),net=!isEdge&&addr&&addr(it,fs);if(!text&&!net){if(byWord&&words.every(w=>T.some(t=>t.includes(w))))loose.push(it);continue;}
       /* rank: exact value on the item's own address/host/label first, then other exact values, then partial matches; zones and lines after shapes */
-      const own=fs.find(f=>['ip','host','label','if_ip','if_name'].includes(f.f)&&String(f.v).toLowerCase().split('/')[0]===ql.split('/')[0]);const ex=fs.some(f=>String(f.v).toLowerCase()===ql);
-      out.push({it,score:(own?0:ex?1:2)+(isEdge?.6:it.kind==='container'?.5:0)});}}
-  return out.sort((a,b)=>a.score-b.score).map(x=>x.it);};
-findNext=function(q){const m=findMatches(q);if(!m.length){toast('No matches on this page');return;}findIdx=(findIdx+1)%m.length;const it=m[findIdx];const isEdge=!!it.s;
-  focusItem({pi:doc.active,item:it,isEdge,fld:{lab:true}});toast(`Match ${findIdx+1} of ${m.length}`);};
+      const own=fs.some((f,k)=>['ip','host','label','if_ip','if_name'].includes(f.f)&&T[k].split('/')[0]===q.split('/')[0]),ex=T.includes(q);
+      out.push({it,score:(own?0:ex||net&&!text?1:2)+(isEdge?.6:it.kind==='container'?.5:0)});}
+  return[...out.sort((a,b)=>a.score-b.score).map(x=>x.it),...loose];};
+// The page the search began on comes first, then the pages after it. When the text as a whole is nowhere, items with
+// all of its words count. back: the previous match.
+let findHome=0;
+function findPages(q,byWord=false){const n=doc.pages.length,rows=[];for(let k=0;k<n;k++){const pi=(findHome+k)%n;for(const item of findMatches(q,doc.pages[pi],byWord))rows.push({pi,item});}return rows.length||byWord||!/\S\s+\S/.test(q)?rows:findPages(q,true);}
+findNext=function(q,back){if(findIdx<0||findHome>=doc.pages.length)findHome=doc.active;const m=findPages(q);if(!m.length){toast('No matches');return;}findIdx=findIdx<0?(back?m.length-1:0):((findIdx+(back?-1:1))%m.length+m.length)%m.length;const{pi,item}=m[findIdx],other=pi!==doc.active;
+  focusItem({pi,item,isEdge:!!item.s,fld:{lab:true}});toast(`Match ${findIdx+1} of ${m.length}`+(other||pi!==findHome?` · on “${doc.pages[pi].name}”`:''));};
 
 // Find & replace dialog. Options persist between sessions (localStorage patchbay.find). Preview
 // lists every change (up to 500 rows) with a checkbox to exclude it and highlights replacements

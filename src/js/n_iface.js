@@ -222,13 +222,13 @@ document.addEventListener('pointerdown',e=>{if(ifConnect&&!svg.contains(e.target
 /* ---- network checks for interfaces & links ---- */
 // Interface checks added to the network checks: invalid IP, IP outside its VLAN's subnet or on
 // the network / broadcast address, invalid VLAN ids or allowed lists, orphaned or disallowed
-// sub-interfaces, invalid MAC, an interface with several links, duplicate interface names,
-// duplicate IPs across interfaces, and VLAN mismatches on links.
+// sub-interfaces, invalid MAC, an interface with several links, duplicate interface names, and
+// VLAN mismatches on links. (Duplicate addresses: l_net.js.)
 const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});
-  doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);const zv=new Map(zoneVlanList(p));const ips=Object.create(null);
-    for(const n of p.nodes){if(isAsset(n))for(const t of ipList(n.data?.ip)){const a=ipv4(t);if(a)(ips[a.n]=ips[a.n]||[]).push(nm(n));}
+  doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);const zv=new Map(zoneVlanList(p));
+    for(const n of p.nodes){
       for(const i of n.ifaces||[]){const where=`${nm(n)} ${i.name||'(unnamed interface)'}`;
-        if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a)add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);else{if(!ipList(n.data?.ip).some(t=>t.split('/')[0]===a.str))(ips[a.n]=ips[a.n]||[]).push(where);
+        if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a){if(!isAsset(n)||!addrsOf(n).bad.some(x=>x.t===String(i.ip).trim()))add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);}else{
           if(i.vlan&&zv.has(String(i.vlan))){const zn=zoneNet(zv.get(String(i.vlan)));if(zn&&!inNet(a,zn))add('error',`${where}: ${i.ip} is outside VLAN ${i.vlan}’s subnet ${zn.cidr}`,pi,[n.id]);else if(zn&&(a.n===zn.network||a.n===zn.broadcast)&&zn.p<31)add('error',`${where}: ${i.ip} is the network or broadcast address`,pi,[n.id]);}}}
         if(i.vlan&&!/^\d{1,4}$/.test(String(i.vlan))||(+i.vlan>4094))add('warn',`${where}: VLAN “${i.vlan}” isn’t a VLAN ID (1-4094)`,pi,[n.id]);
         if(isTrunkIf(i)&&i.vlans&&!parseVlans(i.vlans).size)add('warn',`${where}: allowed VLANs “${i.vlans}” couldn’t be read`,pi,[n.id]);
@@ -237,7 +237,6 @@ const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(se
         if(i.mac&&!MAC_RE.test(String(i.mac).trim()))add('warn',`${where}: “${i.mac}” isn’t a valid MAC address`,pi,[n.id]);
         const u=ifUsedBy(n,i,p);if(u.length>1&&!isTrunkIf(i)&&!i.parent)add('info',`${where} has ${u.length} lines attached`,pi,[n.id,...u.map(e=>e.id)]);}
       const names=Object.create(null);(n.ifaces||[]).forEach(i=>{if(i.name){if(names[i.name])add('warn',`${nm(n)} has two interfaces named ${i.name}`,pi,[n.id]);names[i.name]=1;}});}
-    Object.values(ips).forEach(l=>{if(l.length>1)add('error',`Duplicate IP: ${[...new Set(l)].join(', ')} share an address`,pi,[]);});
     for(const e of p.edges){const k=edgeNet(e,p);if(k.mismatch){const A=k.a?(k.a.label||kindName(k.a))+(k.sI?' '+k.sI.name:''):'?',B=k.b?(k.b.label||kindName(k.b))+(k.tI?' '+k.tI.name:''):'?';add('warn',`Link ${A} ↔ ${B}: ${k.mismatch}`,pi,[e.id]);}
       if(e.data?.sif&&!ifById(k.a,e.data.sif)||e.data?.tif&&!ifById(k.b,e.data.tif))add('info','A line points at an interface that no longer exists',pi,[e.id]);}});
   return out;};

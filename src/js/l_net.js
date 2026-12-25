@@ -20,6 +20,12 @@ function subnetInfo(net){const m=maskOf(net.p);const network=(net.n&m)>>>0;const
   return{network,broadcast:bc,mask:ipStr(m),first:small?network:network+1,last:small?bc:bc-1,usable:small?size:size-2,size,cidr:ipStr(network)+'/'+net.p,p:net.p};}
 // The subnet a zone describes (from data.cidr, else the tag), or null.
 function zoneNet(z){if(!z||z.kind!=='container')return null;const src=(z.data&&z.data.cidr)||z.style.tag||'';const c=cidrOf(src);if(!c)return null;const si=subnetInfo(c);return Object.assign({n:si.network,p:c.p},si);}
+// The IPv6 subnet of a zone, which may stand beside the IPv4 one ("10.0.20.0/24, 2001:db8:20::/64"), or null.
+function zoneNet6(z){if(!z||z.kind!=='container')return null;for(const t of((z.data&&z.data.cidr||'')+' '+(z.style.tag||'')).split(/[\s,;·|()]+/)){const q=t.includes(':')&&t.includes('/')&&ipv6(t);if(q){const g=q.g.map((x,i)=>x&mask6(q.p,i));return{g,p:q.p,cidr:ipv6(g.map(x=>x.toString(16)).join(':')).str+'/'+q.p};}}return null;}
+// Every address of a device itself: from its IP field, which may hold several, and from its interfaces. Each is
+// listed once, with where it stands. bad: what looks like an address and is none.
+function addrsOf(n){const ok=[],bad=[],seen=new Set(),take=(t,where,own)=>{const ip=ipv4(t)||ipv6(t);if(!ip){if(looksIPv4(t)||(t.match(/:/g)||[]).length>1)bad.push({t,where,own});return;}if(!hostIP(ip)||seen.has(ip.str))return;seen.add(ip.str);ok.push({ip,where,own});};
+  const nm=n.label||kindName(n);for(const t of ipList(n.data?.ip))take(t,nm,true);for(const i of n.ifaces||[])if(i.ip)take(String(i.ip).trim(),`${nm} ${i.name||'(unnamed interface)'}`,false);return{ok,bad};}
 // A zone's VLAN id: data.vlan, else "VLAN n" in its tag or label.
 function zoneVlan(z){if(!z)return'';if(z.data?.vlan)return String(z.data.vlan);const m=String(z.style.tag||'').match(/VLAN\s*(\d+)/i)||String(z.label||'').match(/VLAN\s*(\d+)/i);return m?m[1]:'';}
 // The smallest zone (any container except racks) that contains a shape's centre.
@@ -31,7 +37,7 @@ function netZoneOf(n,p){const c=center(n);return containersOf(p).filter(z=>z!==n
 const isAsset=n=>n.kind!=='container'&&n.kind!=='table'&&n.kind!=='chart'&&!(n.kind==='shape'&&NON_ASSET_TYPES.has(n.type))&&!(n.kind==='image'&&!n.data?.ip);
 // Effective network settings of a shape: its own values first, then the zone's (the *Inherited
 // flags record which values came from the zone, shown as ↑ in the report).
-function netOf(n,p){const d=n.data||{};const z=netZoneOf(n,p)||zoneOf(n,p);const zn=zoneNet(z);const ip=looksIPv4(d.ip)?ipv4(d.ip):null;
+function netOf(n,p){const d=n.data||{};const z=netZoneOf(n,p)||zoneOf(n,p);const zn=zoneNet(z);const ip=ipList(d.ip).map(ipv4).find(Boolean)||null;
   const prefix=ip&&ip.p!=null?ip.p:zn?zn.p:null;const gwOwn=d.gateway||'',gwZone=z?.data?.gateway||'';const dnsOwn=d.dns||'',dnsZone=z?.data?.dns||'';
   return{ip,ipText:d.ip||'',prefix,mask:prefix!=null?ipStr(maskOf(prefix)):'',gateway:gwOwn||gwZone,gwInherited:!gwOwn&&!!gwZone,dns:dnsOwn||dnsZone,dnsInherited:!dnsOwn&&!!dnsZone,
     vlan:d.vlan||zoneVlan(z),vlanInherited:!d.vlan&&!!zoneVlan(z),zone:z?z.label:'',zoneObj:z,zoneNet:zn,mac:d.mac||'',mode:d.addr||'',nat:d.nat||'',ports:d.ports||'',iface:d.iface||'',host:d.host||''};}
@@ -41,29 +47,46 @@ const MAC_RE=/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){2}[0-9a-f]{4}$/
 //   zones     gateway or DHCP range without a subnet, gateway invalid / outside the subnet / the
 //             network or broadcast address, DHCP range malformed / outside the subnet / reversed,
 //             overlapping subnets
-//   shapes    IP equal to the network or broadcast address, invalid gateway or gateway off the
+//   shapes    invalid address, address outside the zone or equal to its network or broadcast address, a static
+//             address inside the DHCP range, invalid gateway or gateway off the
 //             subnet, a shape that is its own gateway, no gateway anywhere (note), invalid MAC,
 //             VLAN tag that differs from the zone's VLANs, invalid NAT or DNS address
-//   document  duplicate MAC addresses
-function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const macs=Object.create(null);const nets=[];
+//   document  duplicate IP and MAC addresses
+function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const macs=Object.create(null),ips=Object.create(null);const nets=[];
   doc.pages.forEach((p,pi)=>{const nm=n=>n.label||kindName(n);
-    for(const z of p.nodes){if(z.kind!=='container')continue;const zn=zoneNet(z);const d=z.data||{};if(!zn){if(d.gateway||d.dhcp)add('warn',`Zone “${z.label}” has a gateway or DHCP range but no subnet`,pi,[z.id]);continue;}
+    for(const z of p.nodes){if(z.kind!=='container')continue;const zn=zoneNet(z),z6=zoneNet6(z);const d=z.data||{};
+      if(z6){nets.push({pi,z,z6});const g=d.gateway&&ipv6(d.gateway);if(g&&!linkLocal(g)&&!inNet6(g,z6))add('error',`Zone “${z.label}”: gateway ${d.gateway} is outside ${z6.cidr}`,pi,[z.id]);}
+      if(!zn){if(!z6&&(d.gateway||d.dhcp))add('warn',`Zone “${z.label}” has a gateway or DHCP range but no subnet`,pi,[z.id]);continue;}
       nets.push({pi,z,zn});
-      if(d.gateway&&!isIPv6(d.gateway)){const g=ipv4(d.gateway);if(!g)add('error',`Zone “${z.label}”: gateway “${d.gateway}” is not a valid IP address`,pi,[z.id]);else if(!inNet(g,zn))add('error',`Zone “${z.label}”: gateway ${d.gateway} is outside ${zn.cidr}`,pi,[z.id]);else if(g.n===zn.network||g.n===zn.broadcast)add('error',`Zone “${z.label}”: gateway ${d.gateway} is the network or broadcast address`,pi,[z.id]);}
-      if(d.dhcp){const m=String(d.dhcp).match(/(\d+\.\d+\.\d+\.\d+)\s*[-–]\s*(\d+\.\d+\.\d+\.\d+)/);if(!m)add('warn',`Zone “${z.label}”: DHCP range “${d.dhcp}” isn’t in “start - end” form`,pi,[z.id]);else{const a=ipv4(m[1]),b=ipv4(m[2]);if(!a||!b||!inNet(a,zn)||!inNet(b,zn))add('error',`Zone “${z.label}”: DHCP range ${d.dhcp} is outside ${zn.cidr}`,pi,[z.id]);else if(a.n>b.n)add('warn',`Zone “${z.label}”: DHCP range starts after it ends`,pi,[z.id]);}}}
-    for(const n of p.nodes){if(!isAsset(n))continue;const d=n.data||{};const k=netOf(n,p);
-      if(k.ip&&k.zoneNet){const host=k.ip.n;if(inNet(k.ip,k.zoneNet)&&(host===k.zoneNet.network||host===k.zoneNet.broadcast)&&k.zoneNet.p<31)add('error',`${nm(n)}: ${k.ip.str} is the ${host===k.zoneNet.network?'network':'broadcast'} address of ${k.zoneNet.cidr}`,pi,[n.id]);}
+      if(d.gateway&&!isIPv6(d.gateway)){const g=ipv4(d.gateway);if(!g)add('error',`Zone “${z.label}”: gateway “${d.gateway}” is not a valid IP address`,pi,[z.id]);else if(!inNet(g,zn))add('error',`Zone “${z.label}”: gateway ${d.gateway} is outside ${zn.cidr}`,pi,[z.id]);else if(zn.p<31&&(g.n===zn.network||g.n===zn.broadcast))add('error',`Zone “${z.label}”: gateway ${d.gateway} is the network or broadcast address`,pi,[z.id]);}
+      if(d.dhcp){const m=String(d.dhcp).match(/(\d+\.\d+\.\d+\.\d+)\s*[-–]\s*(\d+\.\d+\.\d+\.\d+)/);if(!m)add('warn',`Zone “${z.label}”: DHCP range “${d.dhcp}” isn’t in “start - end” form`,pi,[z.id]);else{const a=ipv4(m[1]),b=ipv4(m[2]);if(!a||!b||!inNet(a,zn)||!inNet(b,zn))add('error',`Zone “${z.label}”: DHCP range ${d.dhcp} is outside ${zn.cidr}`,pi,[z.id]);else if(a.n>b.n)add('warn',`Zone “${z.label}”: DHCP range starts after it ends`,pi,[z.id]);else{const g=ipv4(d.gateway);if(g&&g.n>=a.n&&g.n<=b.n)add('warn',`Zone “${z.label}”: gateway ${d.gateway} is inside the DHCP range`,pi,[z.id]);}}}}
+    // The zones with a subnet, the smallest first, looked up once for the page.
+    const Z=containersOf(p).map(z=>({z,b:nodeBox(z),four:zoneNet(z),six:zoneNet6(z)})).filter(q=>q.four||q.six).sort((a,b)=>a.z.w*a.z.h-b.z.w*b.z.h);
+    for(const n of p.nodes){if(!isAsset(n))continue;const d=n.data||{};const k=netOf(n,p),A=addrsOf(n);
+      for(const x of A.bad)add('error',x.own?`${nm(n)}: “${x.t}” is not a valid ${x.t.includes(':')?'IP':'IPv4'} address`:`${x.where}: “${x.t}” is not a valid IP address`,pi,[n.id]);
+      for(const x of A.ok)if(!x.ip.g||!linkLocal(x.ip))(ips[x.ip.str]=ips[x.ip.str]||[]).push({pi,id:n.id,name:nm(n),where:x.where});
+      // A device with several addresses or interfaces belongs in the zone if one of them does.
+      const c=center(n),at={x:c.x,y:c.y,w:0,h:0};
+      for(const[six,f,within]of[[false,'four',inNet],[true,'six',inNet6]]){const all=A.ok.filter(x=>!!x.ip.g===six&&!(six&&linkLocal(x.ip))),own=all.filter(x=>x.own),q=own.length&&Z.find(q=>q[f]&&inside(at,q.b));if(q&&!all.some(x=>within(x.ip,q[f])))add('warn',`${nm(n)} (${own.map(x=>x.ip.str).join(', ')}) sits in “${q.z.label}” but is outside ${q[f].cidr}`,pi,[n.id,q.z.id]);}
+      const zn=k.zoneNet;if(zn&&zn.p<31)for(const{ip,own}of A.ok)if(own&&!ip.g&&(ip.n===zn.network||ip.n===zn.broadcast))add('error',`${nm(n)}: ${ip.str} is the ${ip.n===zn.network?'network':'broadcast'} address of ${zn.cidr}`,pi,[n.id]);
+      if(d.addr==='static'&&k.zoneObj){const m=String(k.zoneObj.data?.dhcp||'').match(/(\d+\.\d+\.\d+\.\d+)\s*[-–]\s*(\d+\.\d+\.\d+\.\d+)/),a=m&&ipv4(m[1]),b=m&&ipv4(m[2]);if(a&&b)for(const{ip,own}of A.ok)if(own&&!ip.g&&ip.n>=a.n&&ip.n<=b.n)add('warn',`${nm(n)} has the static address ${ip.str}, which is inside the DHCP range of “${k.zoneObj.label}”`,pi,[n.id,k.zoneObj.id]);}
       if(d.gateway&&!isIPv6(d.gateway)){const g=ipv4(d.gateway);if(!g)add('error',`${nm(n)}: gateway “${d.gateway}” is not a valid IP address`,pi,[n.id]);else{const net=k.ip&&k.prefix!=null?{n:k.ip.n,p:k.prefix}:null;if(net&&!inNet(g,net))add('error',`${nm(n)}: gateway ${d.gateway} is not on its subnet (${ipStr((k.ip.n&maskOf(k.prefix))>>>0)}/${k.prefix})`,pi,[n.id]);if(k.ip&&g.n===k.ip.n)add('warn',`${nm(n)} uses itself as its gateway`,pi,[n.id]);}}
-      if(k.ip&&!k.gateway&&d.addr!=='dhcp')add('info',`${nm(n)} (${k.ip.str}) has no gateway recorded, and its zone has none to inherit`,pi,[n.id]);
+      if(k.ip&&hostIP(k.ip)&&!k.gateway&&d.addr!=='dhcp')add('info',`${nm(n)} (${k.ip.str}) has no gateway recorded, and its zone has none to inherit`,pi,[n.id]);
       if(d.mac){if(!MAC_RE.test(d.mac.trim()))add('warn',`${nm(n)}: “${d.mac}” isn’t a valid MAC address`,pi,[n.id]);else{const key=d.mac.toLowerCase().replace(/[^0-9a-f]/g,'');(macs[key]=macs[key]||[]).push({pi,id:n.id,name:nm(n)});}}
       if(d.vlan&&k.zoneObj&&zoneVlans(k.zoneObj).size&&![...parseVlans(d.vlan)].some(v=>zoneVlans(k.zoneObj).has(v)))add('warn',`${nm(n)} is tagged VLAN ${d.vlan} but sits in “${k.zoneObj.label}” (VLAN ${[...zoneVlans(k.zoneObj)].join(',')})`,pi,[n.id,k.zoneObj.id]);
       if(ipList(d.nat).some(x=>!ipv4(x)&&!isIPv6(x)))add('warn',`${nm(n)}: public/NAT address “${d.nat}” is not a valid IP address`,pi,[n.id]);
       if(d.dns)String(d.dns).split(/[\s,;]+/).filter(Boolean).forEach(x=>{if(!ipv4(x)&&!isIPv6(x))add('warn',`${nm(n)}: DNS server “${x}” is not a valid IP address`,pi,[n.id]);});}});
-  for(const l of Object.values(macs))if(l.length>1)l.forEach(x=>add('error',`Duplicate MAC on ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
-  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){const a=nets[i],b=nets[j];const p=Math.min(a.zn.p,b.zn.p);
-    // A subnet drawn inside the zone of its own supernet is the normal way to show a site or VPC.
-    if(a.pi===b.pi&&a.zn.p!==b.zn.p){const[big,small]=a.zn.p<b.zn.p?[a.z,b.z]:[b.z,a.z];if(inside(nodeBox(small),nodeBox(big)))continue;}
-    if(((a.zn.network&maskOf(p))>>>0)===((b.zn.network&maskOf(p))>>>0)&&a.z.id!==b.z.id)add('warn',`Zones “${a.z.label}” (${a.zn.cidr}) and “${b.z.label}” (${b.zn.cidr}) overlap`,a.pi,[a.z.id]);}
+  // One finding for each page, which leads to all the devices on it.
+  const twice=(l,msg)=>{if(clash(l))for(const pi of new Set(l.map(x=>x.pi)))add('error',msg,pi,l.filter(x=>x.pi===pi).map(x=>x.id));};
+  for(const[ip,l]of Object.entries(ips))twice(l,`Duplicate IP ${ip}: ${l.map(x=>x.where).join(', ')}`);
+  for(const l of Object.values(macs))twice(l,`Duplicate MAC on ${l.map(x=>x.name).join(', ')}`);
+  // Two subnets are either apart, or one holds the other. On one page that is right for a zone drawn inside its
+  // supernet. On different pages it is a plan and its details, unless two zones with different names claim the same net.
+  const same=(a,b)=>a.z.label.trim().toLowerCase()===b.z.label.trim().toLowerCase();
+  for(let i=0;i<nets.length;i++)for(let j=i+1;j<nets.length;j++){let a=nets[i],b=nets[j];if(!a.z6!==!b.z6||a.z.id===b.z.id)continue;const na=a.z6||a.zn,nb=b.z6||b.zn,p=Math.min(na.p,nb.p);
+    if(a.pi!==b.pi&&(na.p!==nb.p||same(a,b)))continue;if(!(a.z6?inNet6(na,{g:nb.g,p}):((na.network&maskOf(p))>>>0)===((nb.network&maskOf(p))>>>0)))continue;
+    if(a.pi===b.pi&&na.p!==nb.p){const[big,small]=na.p<nb.p?[a.z,b.z]:[b.z,a.z];if(inside(nodeBox(small),nodeBox(big)))continue;}
+    add('warn',`Zones “${a.z.label}” (${na.cidr}) and “${b.z.label}” (${nb.cidr}) overlap`,a.pi,a.pi===b.pi?[a.z.id,b.z.id]:[a.z.id]);}
   return out;}
 // Check diagram now includes the network checks; findings with the same severity, message and
 // page are reported once.
@@ -101,9 +124,9 @@ $('#propBody').addEventListener('click',e=>{const b=e.target.closest('[data-net]
 let netTab='addr';
 // Addressing rows: every asset with any network data, plus every icon, block and rack device.
 function netRows(){const rows=[];doc.pages.forEach((p,pi)=>p.nodes.forEach(n=>{if(!isAsset(n))return;const k=netOf(n,p);if(!(k.ip||k.ipText||k.host||k.mac||k.gateway||n.kind==='icon'||n.kind==='iso'||n.kind==='rackdev'))return;rows.push({pi,id:n.id,name:n.label||kindName(n),...k});}));return rows;}
-// One row per zone subnet: usable range, gateway, DHCP, VLANs, and how many addressed assets fall
-// inside it (hosts, free addresses, utilisation).
-function subnetRows(){const rows=[];const all=netRows();doc.pages.forEach((p,pi)=>p.nodes.forEach(z=>{const zn=zoneNet(z);if(!zn)return;const used=all.filter(r=>r.pi===pi&&r.ip&&inNet(r.ip,zn));rows.push({pi,id:z.id,zone:z.label,...zn,gateway:z.data?.gateway||'',dhcp:z.data?.dhcp||'',dns:z.data?.dns||'',vlan:[...zoneVlans(z)].join(','),hosts:used.length,util:zn.usable?used.length/zn.usable:0,free:Math.max(0,zn.usable-used.length)});}));return rows;}
+// One row per zone subnet: usable range, gateway, DHCP, VLANs, how many devices have an address in it, and
+// how many addresses are free (the gateway counts as taken, an address given twice counts once).
+function subnetRows(){const rows=[];doc.pages.forEach((p,pi)=>p.nodes.forEach(z=>{const zn=zoneNet(z);if(!zn)return;const used=new Set(),hosts=p.nodes.filter(n=>{if(!isAsset(n))return false;const a=addrsOf(n).ok.filter(x=>!x.ip.g&&inNet(x.ip,zn));a.forEach(x=>used.add(x.ip.n));return a.length;}).length,gw=ipv4(z.data?.gateway);if(gw&&inNet(gw,zn))used.add(gw.n);rows.push({pi,id:z.id,zone:z.label,...zn,gateway:z.data?.gateway||'',dhcp:z.data?.dhcp||'',dns:z.data?.dns||'',vlan:[...zoneVlans(z)].join(','),hosts,util:zn.usable?Math.min(1,used.size/zn.usable):0,free:Math.max(0,zn.usable-used.size)});}));return rows;}
 // One row per connector: both ends (with IPs), interface names, protocol and direction.
 function linkRows(){const rows=[];doc.pages.forEach((p,pi)=>p.edges.forEach(e=>{const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);const lab=n=>n?(n.label||kindName(n))+(n.data?.ip?' ('+n.data.ip+')':''):'(loose end)';
   rows.push({pi,id:e.id,from:lab(a),sport:e.data?.sport||'',to:lab(b),tport:e.data?.tport||'',proto:e.data?.proto||'',label:e.label||'',dir:e.style.end!=='none'&&e.style.start!=='none'?'both':e.style.end!=='none'?'→':e.style.start!=='none'?'←':'—'});}));return rows;}

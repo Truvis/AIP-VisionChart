@@ -86,7 +86,7 @@ async function srvSend(j){const link=LINKS[j.key],here=()=>doc.uid===j.key;if(!l
 // open diagram as it is now.
 function srvRetry(){clearTimeout(SRV.retry);if(!SRV.signedIn)return;for(const j of SRV.unsent.splice(0))if(!j.auto||j.key!==doc.uid)srvQueue({key:j.key,body:j.body,auto:j.auto,note:j.note,title:j.title});if(srvLink())srvSave(true);}
 // Leaving is safe when the server has the diagram as it is now.
-nowhere=()=>saveWarned&&!(srvLink()&&SRV.sent.get(doc.uid)===srvBody());
+nowhere=()=>(saveWarned||writing>0)&&!(srvLink()&&SRV.sent.get(doc.uid)===srvBody());
 function srvLater(ms=2000){if(!srvLink()||!SRV.signedIn||SRV.asking)return;clearTimeout(SRV.timer);SRV.timer=setTimeout(()=>srvSave(true),ms);}
 // Every local autosave is followed by one to the server. Beside it stands the revision it is based on:
 // written by the tab that made the autosave, and raised only by that tab's own saves.

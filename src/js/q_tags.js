@@ -222,9 +222,9 @@ $('#propBody').addEventListener('click',e=>{const h=e.target.closest('.sec>h4.fo
 
 /* ---- toolbar search finds tag names too; inventory gets a Tags column ---- */
 // Toolbar search also finds items by tag name.
-const _fmT0=findMatches;findMatches=function(q){const out=_fmT0(q);const ql=String(q||'').trim().toLowerCase();if(!ql)return out;const p=pg();const seen=new Set(out.map(x=>x.id));
+const _fmT0=findMatches;findMatches=function(q,p=pg(),byWord=false){const out=_fmT0(q,p,byWord);const ql=foldText(String(q||'').trim());if(!ql)return out;const seen=new Set(out.map(x=>x.id));
   // Which tags match the text first: usually none, and then no item has to be looked at.
-  const hit=TG().map(g=>[g,new Set(g.tags.filter(t=>tagText(g,t).toLowerCase().includes(ql)).map(t=>String(t.id)))]).filter(x=>x[1].size);if(!hit.length)return out;
+  const hit=TG().map(g=>[g,new Set(g.tags.filter(t=>foldText(tagText(g,t)).includes(ql)).map(t=>String(t.id)))]).filter(x=>x[1].size);if(!hit.length)return out;
   for(const it of[...p.nodes,...p.edges]){if(seen.has(it.id))continue;for(const[g,ids]of hit){if(itemTagIds(it,g,p).some(id=>ids.has(String(id)))){out.push(it);seen.add(it.id);break;}}}return out;};
 // Inventory rows gain a Tags column (non-VLAN groups).
 const _irT0=invRows;invRows=function(){const rows=_irT0();const by=new Map();doc.pages.forEach(p=>p.nodes.forEach(n=>by.set(n.id,{n,p})));

@@ -123,12 +123,13 @@ stays. The quick **Copy** and **Download** buttons in the network report always 
 
 ### Search and checks
 
-The search box finds labels, hosts, addresses, VLANs, owners, notes, tags and connector labels, best match
-first, and moves to them. **Find & replace** works across all pages, on one field or all, with regular
+The search box finds labels, hosts, addresses, VLANs, owners, notes, tags and connector labels on every page, best
+match first, and moves to them; Enter goes on, Shift+Enter back. A subnet such as `10.0.20.0/24` finds the devices in it,
+IPv6 and MAC addresses are found in any notation, and `zurich` finds “Zürich”. **Find & replace** works across all pages, on one field or all, with regular
 expressions and a preview of every change.
 
-**Reports → Check diagram** lints the network: duplicate addresses and MACs, addresses outside their subnet,
-wrong gateways, VLAN mismatches, overlapping subnets, loose cables, rack overlaps, flows across a trust boundary
+**Reports → Check diagram** lints the network, IPv4 and IPv6: duplicate addresses and MACs, addresses outside their subnet,
+wrong gateways, static addresses inside the DHCP range, VLAN mismatches, overlapping subnets, loose cables, rack overlaps, flows across a trust boundary
 without a protocol. Normal designs are left alone: a switch's management VLAN, a subnet drawn inside its
 supernet, and the same device on an overview and a detail page are not findings.
 
@@ -192,7 +193,7 @@ DNS and VLAN from the zone they sit in.
 
 ### Diagram checks
 
-![The Check diagram dialog listing 2 errors, 4 warnings and 19 notes for the Homelab template](docs/screenshots/checks.png)
+![The Check diagram dialog listing 1 error, 4 warnings and 19 notes for the Homelab template](docs/screenshots/checks.png)
 
 **Reports → Check diagram** on the *Homelab network* template, after three mistakes were added
 for this picture: a copy-pasted IP, an IoT device given an address from the Services subnet, and
@@ -321,9 +322,10 @@ rack overlaps and more, each as an error, warning or note.
 
 **Changes, undo and autosave.** Every edit mutates the document and then calls `commit()`, which
 records an undo step (200 are kept; unchanged pages share storage between steps) and schedules
-an autosave half a second later. Autosave writes to localStorage and moves to IndexedDB, leaving
-a pointer behind, when a document outgrows the quota. Leaving the page saves at once, and a change made in
-another tab is announced instead of silently overwritten.
+an autosave half a second later. Autosave writes to localStorage and to IndexedDB. The first counts when the page is
+closed, the second when the browser crashes, because browsers put localStorage on the disk late; at the start the newer
+one wins. A document that outgrows localStorage goes to IndexedDB alone. Leaving the page saves at once. A change made in
+another tab is announced, and a version that another tab replaces is kept under **File → Open a saved copy**.
 
 **Untrusted input.** Every opened, imported or pasted item passes through `zs_sanitize.js` before
 it reaches the renderer: style values must be plain CSS tokens, ids simple tokens, numbers
@@ -412,9 +414,10 @@ Browser storage used (all local to the browser that has the file open):
 |---|---|---|
 | localStorage | `patchbay.doc` | autosaved diagram, or a pointer to IndexedDB when it is too large |
 | localStorage | `patchbay.library` | "Save a copy in this browser" (at most 30) |
+| localStorage | `patchbay.at`, `patchbay.by` | when the diagram was saved, and by which tab |
 | localStorage | `patchbay.*` (18 more) | preferences: theme, custom themes, keys, legend, panels, recent shapes, My shapes, report settings… |
 | localStorage | `patchbay.srv` | Docker only: which open diagram belongs to which one on the server |
-| IndexedDB | `visionchart-doc` | large autosaved diagrams |
+| IndexedDB | `visionchart-doc` | a second copy of the autosaved diagram, which survives a crash of the browser; up to five versions that another tab replaced, for 30 days |
 | IndexedDB | `visionchart-icons` | imported icon sets |
 
 The `patchbay` prefix and the file format's `app: "patchbay"` id predate the VisionChart name.
@@ -451,7 +454,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 122 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 127 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -582,7 +585,7 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 122 of 122 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 127 of 127 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
@@ -597,6 +600,10 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **Readable drawings.** In 48 imported diagrams and the 24 templates that are not drawn line by line no cable runs through a
   shape or a name, and no label covers a shape, a name or another label, apart from one port name on its own switch. On pages with 800 and more shapes some cables still
   run through a shape, because the search for a way around stops after 2.5 seconds.
+- **Address checks.** 300 random networks with 2,216 mistakes give exactly the findings that Python's `ipaddress` module gives,
+  as do 4,000 IPv4 and 5,000 IPv6 calculations. 1,490 searches find the same as a second, simple search.
+- **Crash.** The whole browser was killed during work. In Chromium, 42 seconds of work were gone before, now it is what was
+  not yet saved: less than a second. In Firefox it was 5 seconds, in WebKit less than one second already.
 - **Exported SVG.** 36 drawings were also drawn by [resvg](https://github.com/linebender/resvg), which is not a browser, and
   compared text by text and pixel by pixel: the same picture apart from the finest lines.
 - **Damaged files.** 6,139 files, made by cutting, shuffling and mixing real ones at random: each is opened, or refused with a

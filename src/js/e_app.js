@@ -70,7 +70,7 @@ function patchLayer(g,map,items){const next=new Map(),fresh=[];
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
 function render(){_canvas=null;canvasRect();
-  docRev++;const p=pg();applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
+  docRev++;const p=pg();if(_cables.doc!==doc||!_cables.pages.has(p.id))noteCables(p);applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);
   _mmDirty=true;for(const f of[renderOverlay,renderMinimap,updateStatus,typeof renderExtras==='function'?renderExtras:null])try{if(f)f();}catch(err){console.warn(err);}   // the drawing itself stays usable
 }
 // Redraw only the given items and the connectors attached to them. Used while dragging; what depends
@@ -138,7 +138,7 @@ function hprune(){if(!HREF.size)return;const live=new Set();const scan=e=>{if(!e
 let hpruneN=0;
 // Record an undo step if the document changed. History keeps the 200 most recent steps; a new
 // change clears the redo stack.
-function commit(){docRev++;freshRoutes();const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
+function commit(){docRev++;tidyCables();freshRoutes();const s=hsnap(hist.cur);if(hEq(s,hist.cur))return;if(hist.cur)hist.undo.push(hist.cur);if(hist.undo.length>200)hist.undo.shift();hist.redo=[];hist.cur=s;if(++hpruneN%25===0)hprune();scheduleSave();updateUndo();}
 // Make a history entry the live document, keeping each page's current view (undo should not jump
 // the camera around) and the open page. from: the entry being left; if what changed is on another page,
 // that page is shown, so undo never changes something out of sight.
@@ -157,17 +157,24 @@ function scheduleSave(){clearTimeout(saveT);saveT=setTimeout(()=>{saveT=0;saveLo
 const flushSave=()=>{if(!saveT)return;clearTimeout(saveT);saveT=0;saveLocal();};
 window.addEventListener('pagehide',flushSave);
 // Work that could not be stored anywhere would be gone without a word: let the browser ask first.
-let nowhere=()=>saveWarned;window.addEventListener('beforeunload',e=>{flushSave();if(nowhere()){e.preventDefault();e.returnValue='';}});
+// The same while a diagram too big for localStorage is still being written: that takes longer than closing the page.
+let writing=0,nowhere=()=>saveWarned||writing>0;window.addEventListener('beforeunload',e=>{flushSave();if(nowhere()){e.preventDefault();e.returnValue='';}});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
 /* Autosave. localStorage holds a few MB; a document past that (a traced photo, a big picture) goes to IndexedDB and
    localStorage keeps only a pointer, so it still comes back after a reload. If neither can take it, the status bar says so
-   and a toast says it once, instead of the old quiet "storage unavailable". */
+   and a toast says it once.
+   Smaller documents go to both. localStorage is written at once, which counts when the page is closed, but the browser
+   puts it on the disk late: Chromium at most 60 times an hour, so after a crash the work of minutes was missing.
+   IndexedDB is on the disk within moments. patchbay.at and the entry "at" tell which of the two is newer at the start. */
 // IndexedDB fallback store for diagrams too big for localStorage (one object store, one key).
 // Every call returns a promise; failures reject rather than throw.
 const DOCDB={db:null,open(){return new Promise((res,rej)=>{if(this.db)return res(this.db);let rq;try{rq=indexedDB.open('visionchart-doc',1);}catch(e){return rej(e);}
     rq.onupgradeneeded=()=>{try{rq.result.createObjectStore('doc');}catch(_){}};rq.onsuccess=()=>{this.db=rq.result;res(this.db);};rq.onerror=()=>rej(rq.error||new Error('IndexedDB unavailable'));rq.onblocked=()=>rej(new Error('IndexedDB blocked'));});},
-  async tx(mode,f){const db=await this.open();return new Promise((res,rej)=>{let out;const t=db.transaction('doc',mode);const st=t.objectStore('doc');const r=f(st);if(r)r.onsuccess=()=>{out=r.result;};t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error||new Error('IndexedDB error'));t.onabort=()=>rej(t.error||new Error('IndexedDB aborted'));});},
-  put(s){return this.tx('readwrite',st=>st.put(s,'current'));},get(){return this.tx('readonly',st=>st.get('current'));},clear(){return this.tx('readwrite',st=>st.delete('current'));}};
+  async tx(mode,f){const db=await this.open();return new Promise((res,rej)=>{let out;const t=db.transaction('doc',mode,{durability:'strict'});const st=t.objectStore('doc');const r=f(st);if(r)r.onsuccess=()=>{out=r.result;};t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error||new Error('IndexedDB error'));t.onabort=()=>rej(t.error||new Error('IndexedDB aborted'));});},
+  put(s,at=0){return this.tx('readwrite',st=>{st.put(at,'at');return st.put(s,'current');});},get(){return this.tx('readonly',st=>st.get('current'));},at(){return this.tx('readonly',st=>st.get('at'));},
+  // Versions that another tab has replaced, newest first: { by: the tab, at, s }. s null: take what is stored here.
+  kept(){return this.tx('readonly',st=>st.get('kept')).then(l=>Array.isArray(l)?l:[]);},drop(at){return this.tx('readwrite',st=>{const g=st.get('kept');g.onsuccess=()=>st.put((g.result||[]).filter(k=>k.at!==at),'kept');});},
+  keep(by,s){return this.tx('readwrite',st=>{const add=s=>{if(typeof s!=='string')return;const g=st.get('kept');g.onsuccess=()=>{let room=6e7;const now=Date.now();st.put([{by,at:now,s},...(Array.isArray(g.result)?g.result:[]).filter(k=>k.by!==by&&k.at>now-30*864e5)].slice(0,5).filter((k,i)=>(room-=k.s.length)>0||!i),'kept');};};if(s!=null)add(s);else{const c=st.get('current');c.onsuccess=()=>add(c.result);}});}};
 // docInIdb: the current save lives in IndexedDB. saveSeq makes sure only the newest save reports
 // its result. restoring blocks saves while a big document is being read back at start-up.
 let docInIdb=false,saveWarned=false,saveSeq=0,restoring=false;
@@ -175,15 +182,18 @@ let docInIdb=false,saveWarned=false,saveSeq=0,restoring=false;
 // of the quota, store the document in IndexedDB and leave a small pointer in localStorage so the
 // next start knows where to look. If both fail, say so once in a toast.
 // ownDoc: what this tab found at the start or stored last, to recognise what another tab has stored.
-let ownDoc=LS.get('patchbay.doc');
-function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const when=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const seq=++saveSeq;
-  // Fits in localStorage: done, and drop any older copy left in IndexedDB.
-  if(LS.set('patchbay.doc',s)){ownDoc=s;$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;if(docInIdb){docInIdb=false;DOCDB.clear().catch(()=>{});}return;}
+let ownDoc=LS.get('patchbay.doc'),savedAt=0;const TAB=uid();
+function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const at=savedAt=Math.max(Date.now(),savedAt+1,(+LS.get('patchbay.at')||0)+1);
+  // Another tab has stored its version in between: this save replaces it, so it is put aside.
+  const there=LS.get('patchbay.doc');if(there&&there!==ownDoc&&there!==s){let p=null;if(there.length<300)try{p=JSON.parse(there);}catch(_){}DOCDB.keep(LS.get('patchbay.by')||'?',p&&p.idb?null:there).catch(()=>{});}
+  const when=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const seq=++saveSeq;
+  // Fits in localStorage: done, and a copy goes to IndexedDB.
+  if(LS.set('patchbay.doc',s)){LS.set('patchbay.at',String(at));LS.set('patchbay.by',TAB);ownDoc=s;$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;docInIdb=false;DOCDB.put(s,at).catch(()=>{});return;}
   $('#stSave').textContent='Saving…';
   // Too big: write to IndexedDB, then replace the localStorage copy with a pointer
   // { app, idb:1, ts, bytes }.
-  DOCDB.put(s).then(()=>{if(seq!==saveSeq)return;docInIdb=true;try{localStorage.removeItem('patchbay.doc');}catch(_){}
-      ownDoc=JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length});LS.set('patchbay.doc',ownDoc);$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
+  writing++;DOCDB.put(s,at).finally(()=>{writing--;}).then(()=>{if(seq!==saveSeq)return;docInIdb=true;
+      ownDoc=JSON.stringify({app:'patchbay',idb:1,ts:Date.now(),bytes:s.length});LS.set('patchbay.doc',ownDoc);LS.set('patchbay.at',String(at));LS.set('patchbay.by',TAB);$('#stSave').textContent=`Saved in this browser ${when}`;saveWarned=false;})
     .catch(()=>{if(seq!==saveSeq)return;$('#stSave').textContent='Not saved: too big for this browser’s storage';
       if(!saveWarned){saveWarned=true;toast('This diagram is too big to keep in this browser. Use File › Export & download… to keep it as a file.',9000);}});}
 // Two tabs of the same browser share one autosave, so the last one to save wins. When another tab
@@ -191,7 +201,7 @@ function saveLocal(){if(restoring)return;const s=JSON.stringify(doc);const when=
 // Safari also reports what this very page stored just before it was reloaded, so what counts is what is stored now.
 let otherTabTold=false;
 window.addEventListener('storage',e=>{if(e.key!=='patchbay.doc'||!e.newValue||otherTabTold||restoring||LS.get('patchbay.doc')===ownDoc)return;otherTabTold=true;
-  whenFree(()=>confirmBox('This diagram was changed in another tab','Both tabs save to the same place, so the last change wins. Load the other tab’s version here, or cancel to keep this one. This version stays in Undo.','Load the other version',()=>{otherTabTold=false;const load=s=>{try{const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.pages&&d.pages.length)openDoc(d,true);}catch(_){toast('The other version could not be read');}};let p=null;try{p=JSON.parse(LS.get('patchbay.doc')||'null');}catch(_){}if(p&&p.idb)DOCDB.get().then(load).catch(()=>toast('The other version could not be read'));else load(LS.get('patchbay.doc'));}));});
+  whenFree(()=>confirmBox('This diagram was changed in another tab','Both tabs save to the same place, so the last change wins. Load the other tab’s version here, or cancel to keep this one. This version stays in Undo, and a version that the other tab replaces is kept under File › Open a saved copy.','Load the other version',()=>{otherTabTold=false;const load=s=>{try{const d=JSON.parse(s);ownDoc=LS.get('patchbay.doc');if(d&&d.app==='patchbay'&&d.pages&&d.pages.length)openDoc(d,true);}catch(_){toast('The other version could not be read');}};let p=null;try{p=JSON.parse(LS.get('patchbay.doc')||'null');}catch(_){}if(p&&p.idb)DOCDB.get().then(load).catch(()=>toast('The other version could not be read'));else load(LS.get('patchbay.doc'));}));});
 // Drop selected ids that no longer exist (after undo, delete, page switch).
 function cleanSel(){for(const id of [...sel])if(!nodeById(id)&&!edgeById(id))sel.delete(id);}
 
@@ -210,7 +220,15 @@ function setZoom(z,cx,cy){const v=pg().view;const r=svg.getBoundingClientRect();
   const wx=(cx-r.left-v.x)/v.z,wy=(cy-r.top-v.y)/v.z;v.z=z;v.x=cx-r.left-wx*z;v.y=cy-r.top-wy*z;requestView();}
 // Zoom and pan so box (default: everything on the page) fills the canvas with a margin.
 function fit(box){const b=box||pageBounds(pg());const r=svg.getBoundingClientRect();const v=pg().view;if(!b||!r.width){v.x=80;v.y=60;v.z=1;requestRender();return;}
-  const pad=COARSE?40:60,bottomPad=70;const z=clamp(Math.min((r.width-pad*2)/Math.max(b.w,1),(r.height-pad-bottomPad)/Math.max(b.h,1)),.1,2);v.z=z;v.x=(r.width-b.w*z)/2-b.x*z;v.y=(r.height-bottomPad+pad-b.h*z)/2-b.y*z;requestRender();}
+  const pad=COARSE?40:60,bottomPad=70,place=(l,t,R,B)=>{const w=r.width-l-R,h=r.height-t-B,z=clamp(Math.min((w-pad*2)/Math.max(b.w,1),(h-pad-bottomPad)/Math.max(b.h,1)),.1,2);return{z,x:l+(w-b.w*z)/2-b.x*z,y:t+(h-bottomPad+pad-b.h*z)/2-b.y*z};};
+  let best=place(0,0,0,0);
+  // The legend and the overview map lie on the canvas. When a shape would end up behind one of them, the drawing moves
+  // or shrinks a little, as long as it stays readable.
+  const over=['#dataLegend','#minimap'].map(q=>$(q)).filter(e=>e&&!e.hidden&&e.offsetWidth).map(e=>{const q=e.getBoundingClientRect();return{l:q.left-r.left,t:q.top-r.top,r:q.right-r.left,b:q.bottom-r.top};}).filter(q=>q.r>0&&q.b>0&&q.l<r.width&&q.t<r.height&&q.r-q.l<r.width*.6);
+  if(over.length){const p=pg(),S=p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).map(nodeBox).filter(n=>n.x<b.x+b.w&&n.x+n.w>b.x&&n.y<b.y+b.h&&n.y+n.h>b.y),hidden=c=>S.reduce((k,n)=>k+(over.some(q=>c.x+n.x*c.z<q.r+4&&c.x+(n.x+n.w)*c.z>q.l-4&&c.y+n.y*c.z<q.b+4&&c.y+(n.y+n.h)*c.z>q.t-4)?1:0),0);
+    let few=hidden(best);if(few){const top=best.z,side=q=>[[0,0,0,0],q.l+q.r<r.width?[q.r-pad/2,0,0,0]:[0,0,r.width-q.l-pad/2,0],q.t+q.b<r.height?[0,q.b-pad/2,0,0]:[0,0,0,r.height-q.t-bottomPad+10]],tries=over.length>1?side(over[0]).flatMap(a=>side(over[1]).map(c=>a.map((x,i)=>Math.max(x,c[i])))):side(over[0]);
+      for(const t of tries){const c=place(...t.map(x=>Math.max(0,x)));if(c.z<top*.6)continue;const k=hidden(c);if(k<few||k===few&&c.z>best.z+1e-6){few=k;best=c;}}}}
+  Object.assign(v,best);requestRender();}
 function centerOn(n){const r=svg.getBoundingClientRect(),v=pg().view;const c=center(n);v.x=r.width/2-c.x*v.z;v.y=r.height/2-c.y*v.z;requestRender();}
 
 /* ---------- selection helpers ---------- */
@@ -302,8 +320,8 @@ let op=null,lpT=0,lastTap={t:0,x:0,y:0,key:''},spaceDown=false;
 function hitTest(t){if(!t||!t.closest)return null;let h=t.closest('[data-h]');if(h)return{type:'handle',h:h.dataset.h,id:h.dataset.id,idx:+h.dataset.idx};
   // Sockets drawn on a device carry no data-id: pressing one is pressing the device (the connect tool then picks
   // the nearest socket).
-  h=t.closest('[data-port]');if(h&&h.dataset.id)return{type:'port',id:h.dataset.id,side:h.dataset.port};h=t.closest('[data-nid]');if(h)return{type:'node',id:h.dataset.nid};
-  h=t.closest('[data-eid]');if(h)return{type:'edge',id:h.dataset.eid};return null;}
+  h=t.closest('[data-port]');if(h&&h.dataset.id&&nodeById(h.dataset.id))return{type:'port',id:h.dataset.id,side:h.dataset.port};h=t.closest('[data-nid]');if(h&&nodeById(h.dataset.nid))return{type:'node',id:h.dataset.nid};
+  h=t.closest('[data-eid]');if(h&&edgeById(h.dataset.eid))return{type:'edge',id:h.dataset.eid};return null;}   // what is still on the screen may be deleted already
 // Topmost node under a screen point (used while dragging, when the target is the dragged item).
 function nodeAtPoint(cx,cy,exclude){const els=document.elementsFromPoint(cx,cy);for(const el of els){const g=el.closest&&el.closest('[data-nid]');if(g&&g.dataset.nid!==exclude){const n=nodeById(g.dataset.nid);if(n&&editable(n))return n;}}
   return null;}

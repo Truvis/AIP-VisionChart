@@ -141,9 +141,20 @@ function drawRulers(){document.body.classList.toggle('rulers',showRulers&&!prese
 // length or null, str }. Returns null for anything else, including octets over 255 and prefixes
 // over 32.
 function ipv4(s){const m=String(s||'').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);if(!m)return null;const o=m.slice(1,5).map(Number);if(o.some(x=>x>255))return null;const p=m[5]!=null?+m[5]:null;if(p!=null&&p>32)return null;return{n:((o[0]*16777216)+(o[1]<<16)+(o[2]<<8)+o[3])>>>0,p,str:o.join('.')};}
-// True for an IPv6 address, with or without zone id and prefix length.
-function isIPv6(s){s=String(s||'').trim().replace(/\/\d{1,3}$/,'').replace(/%[\w.-]+$/,'');const v4=s.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);if(v4){if(!ipv4(v4[2]))return false;s=v4[1]+'0:0';}
-  const half=s.split('::');if(half.length>2)return false;const g=half.flatMap(h=>h?h.split(':'):[]);return g.every(x=>/^[0-9a-f]{1,4}$/i.test(x))&&(half.length===2?g.length<8:g.length===8);}
+// An IPv6 address, with or without zone id and prefix length: { g: its eight groups as numbers, p: prefix length or
+// null, str: the shortest way to write it (RFC 5952) }, or null.
+function ipv6(s){s=String(s||'').trim();let p=null;const m=s.match(/^(.*)\/(\d{1,3})$/);if(m){p=+m[2];if(p>128)return null;s=m[1];}s=s.replace(/%[\w.-]+$/,'');
+  const v4=s.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);if(v4){const q=ipv4(v4[2]);if(!q)return null;s=v4[1]+(q.n>>>16).toString(16)+':'+(q.n&65535).toString(16);}
+  const half=s.split('::');if(half.length>2)return null;const[a,b]=[half[0],half[1]||''].map(h=>h?h.split(':'):[]);if(![...a,...b].every(x=>/^[0-9a-f]{1,4}$/i.test(x)))return null;const n=a.length+b.length;if(half.length===2?n>7:n!==8)return null;
+  const g=[...a,...Array(8-n).fill('0'),...b].map(x=>parseInt(x,16));let at=-1,len=1;for(let i=0;i<8;i++){let k=i;while(k<8&&!g[k])k++;if(k-i>len){at=i;len=k-i;}i=Math.max(i,k-1);}
+  const h=g.map(x=>x.toString(16));return{g,p,str:g[5]===65535&&!g.slice(0,5).some(Boolean)?'::ffff:'+ipStr((g[6]*65536+g[7])>>>0):at<0?h.join(':'):h.slice(0,at).join(':')+'::'+h.slice(at+len).join(':')};}
+const isIPv6=s=>!!ipv6(s);
+// Is this the address of a device, and not the name of a network such as 10.0.0.0/8?
+const hostIP=ip=>ip.p==null||(ip.g?ip.p>=127||ip.g.some((x,i)=>x&~mask6(ip.p,i)&65535):ip.p>=31||(ip.n&~maskOf(ip.p))>>>0!==0);
+// Group i of the mask for an IPv6 prefix length.
+const mask6=(p,i)=>{const k=Math.max(0,Math.min(16,p-i*16));return 65535<<(16-k)&65535;};
+const inNet6=(ip,net)=>ip.g.every((x,i)=>((x^net.g[i])&mask6(net.p,i))===0);
+const linkLocal=ip=>(ip.g[0]&0xffc0)===0xfe80;
 // The addresses in a field that may hold several.
 const ipList=s=>String(s||'').split(/[\s,;]+/).filter(Boolean);
 const looksIPv4=s=>/^\s*\d+\.\d+\.\d+\.\d+(\/\d+)?\s*$/.test(String(s||''));
@@ -152,21 +163,15 @@ function cidrOf(tag){const m=String(tag||'').match(/(\d{1,3}(?:\.\d{1,3}){3}\/\d
 // True when ip lies inside net. A /0 prefix is handled separately because JavaScript shift counts
 // are taken modulo 32, so 0xFFFFFFFF << 32 would not be 0.
 function inNet(ip,net){const mask=net.p===0?0:(0xFFFFFFFF<<(32-net.p))>>>0;return((ip.n&mask)>>>0)===((net.n&mask)>>>0);}
-// Lint the whole document. Errors: invalid IPs, duplicate host addresses (an IP with no prefix
-// or /32), connectors to shapes that no longer exist. Warnings: an IP outside the CIDR of the
-// smallest zone it sits in, loose connector ends, links to deleted pages, repeated hostnames, and
+// The same device drawn on an overview page and again on a detail page is not a duplicate.
+const clash=l=>l.length>1&&(new Set(l.map(x=>x.name.trim().toLowerCase())).size>1||new Set(l.map(x=>x.pi)).size<l.length);
+// Lint the whole document. Errors: connectors to shapes that no longer exist. Warnings: loose connector ends, links to deleted pages, repeated hostnames, and
 // connectors that cross a trust-boundary container with no protocol / port recorded. Notes: icons
 // and blocks with no connectors, and high or critical assets without an owner.
 // Each finding carries the page index and the ids involved, so the dialog can select them.
-function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const ipSeen=Object.create(null),hostSeen=Object.create(null);
+function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,msg,pi,ids});const hostSeen=Object.create(null);
   doc.pages.forEach((p,pi)=>{const zones=p.nodes.filter(n=>n.kind==='container');const bounds=zones.filter(z=>z.type==='boundary');const nm=n=>n.label||kindName(n);const wired=new Set();for(const e of p.edges){wired.add(e.s.id);wired.add(e.t.id);}
     for(const n of p.nodes){const d=n.data||{};
-      {const mine=[];for(const t of ipList(d.ip)){if(!looksIPv4(t))continue;const ip=ipv4(t);if(!ip){add('error',`${nm(n)}: “${t}” is not a valid IPv4 address`,pi,[n.id]);continue;}
-          if(ip.p==null||ip.p===32)(ipSeen[ip.str]=ipSeen[ip.str]||[]).push({pi,id:n.id,name:nm(n)});
-          if(ip.p==null||(ip.n&~maskOf(ip.p))>>>0)mine.push(ip);}   // 10.0.0.0/8 is a network, not the address of a device
-        // A device with several addresses or interfaces belongs in the zone if one of them does.
-        if(mine.length){const c=center(n);const z=zones.filter(z=>z!==n&&inside({x:c.x,y:c.y,w:0,h:0},nodeBox(z))&&zoneNet(z)).sort((a,b)=>a.w*a.h-b.w*b.h)[0];
-          if(z&&![...mine,...(n.ifaces||[]).map(i=>ipv4(i.ip)).filter(Boolean)].some(ip=>inNet(ip,zoneNet(z))))add('warn',`${nm(n)} (${mine.map(i=>i.str).join(', ')}) sits in “${z.label}” but is outside ${zoneNet(z).cidr}`,pi,[n.id,z.id]);}}
       if(d.host){const k=d.host.trim().toLowerCase();(hostSeen[k]=hostSeen[k]||[]).push({pi,id:n.id,name:nm(n)});}
       if((d.crit==='high'||d.crit==='critical')&&!d.owner)add('info',`${nm(n)} is ${d.crit} but has no owner`,pi,[n.id]);
       if(d.link&&!doc.pages.some(q=>q.id===d.link))add('warn',`${nm(n)} links to a page that no longer exists`,pi,[n.id]);
@@ -176,15 +181,12 @@ function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,m
       else if(!e.s.id||!e.t.id)add('warn',`Connector ${e.label?`“${e.label}” `:''}has a loose end`,pi,[e.id]);
       else for(const z of bounds){const zb=nodeBox(z),ca=center(a),cb=center(b);const ia=inside({...ca,w:0,h:0},zb),ib=inside({...cb,w:0,h:0},zb);
         if(ia!==ib&&!e.data?.proto)add('warn',`Flow ${nm(a)} → ${nm(b)} crosses “${z.label}” with no protocol/port recorded (check authentication and encryption)`,pi,[e.id]);}}});
-  // The same device drawn on an overview page and again on a detail page is not a duplicate.
-  const clash=l=>l.length>1&&(new Set(l.map(x=>x.name.trim().toLowerCase())).size>1||new Set(l.map(x=>x.pi)).size<l.length);
-  for(const[ip,l]of Object.entries(ipSeen))if(clash(l))l.forEach(x=>add('error',`Duplicate IP ${ip}: ${l.map(y=>y.name).join(', ')}`,x.pi,[x.id]));
   for(const[h,l]of Object.entries(hostSeen))if(clash(l))add('warn',`Hostname “${h}” is used ${l.length} times`,l[0].pi,l.filter(x=>x.pi===l[0].pi).map(x=>x.id));
   const seen=new Set();return out.filter(i=>{const k=i.sev+i.msg+i.pi;if(seen.has(k))return false;seen.add(k);return true;});}
 // Check dialog: counts per severity, then the findings (errors first); clicking a row switches
 // to its page, selects the objects involved and zooms to them.
 function openCheck(){const is=checkDiagram();const c={error:0,warn:0,info:0};is.forEach(i=>c[i.sev]++);const order={error:0,warn:1,info:2};is.sort((a,b)=>order[a.sev]-order[b.sev]||a.pi-b.pi);
-  const d=openDialog('Check diagram',`<div class="exgrid"><div class="excard"><b class="c-critical">${c.error} errors</b><p>Duplicate or invalid IPs, broken links</p></div><div class="excard"><b class="c-medium">${c.warn} warnings</b><p>Loose ends, IPs outside their zone, unlabelled trust-boundary crossings</p></div><div class="excard"><b class="c-low">${c.info} notes</b><p>Unconnected assets, critical assets without owners</p></div></div>
+  const d=openDialog('Check diagram',`<div class="exgrid"><div class="excard"><b class="c-critical">${c.error} error${c.error===1?'':'s'}</b><p>Duplicate or invalid IPs, broken links</p></div><div class="excard"><b class="c-medium">${c.warn} warning${c.warn===1?'':'s'}</b><p>Loose ends, IPs outside their zone, unlabelled trust-boundary crossings</p></div><div class="excard"><b class="c-low">${c.info} note${c.info===1?'':'s'}</b><p>Unconnected assets, critical assets without owners</p></div></div>
     <div class="tbl-wrap"><table><thead><tr><th>Severity</th><th>Finding</th><th>Page</th></tr></thead><tbody>${is.map((x,k)=>`<tr class="click" data-is="${k}"><td><span class="pill ${x.sev==='error'?'c-critical':x.sev==='warn'?'c-medium':'c-low'}">${x.sev==='warn'?'warning':x.sev==='info'?'note':'error'}</span></td><td style="white-space:normal">${esc(x.msg)}</td><td>${esc(doc.pages[x.pi]?.name||'')}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">No problems found.</td></tr>'}</tbody></table></div>`,`<button class="btn" data-x>Close</button>`);
   d.addEventListener('click',e=>{const r=e.target.closest('[data-is]');if(!r)return;const x=is[+r.dataset.is];closeDialog();if(x.pi!==doc.active)switchPage(x.pi);const ids=x.ids.filter(id=>nodeById(id)||edgeById(id));selectOnly(ids);const b=unionBox(ids.map(id=>{const n=nodeById(id);if(n)return nodeBox(n);const g=edgeGeom(edgeById(id));const xs=g.pts.map(q=>q.x),ys=g.pts.map(q=>q.y);return{x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};}));if(b)fit({x:b.x-120,y:b.y-120,w:b.w+240,h:b.h+240});});}
 
@@ -196,6 +198,10 @@ function saveCopy(){openDialog('Save a copy in this browser',`<div class="fld"><
   $('#scGo').onclick=()=>{const l=libDocs();if(l.length>=30){toast('There are 30 saved copies, which is the most this browser keeps. Delete one first, or export the file.',7000);openSaved();return;}l.unshift({id:uid(),name:i.value.trim()||'Untitled diagram',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});if(!LS.set('patchbay.library',JSON.stringify(l))){toast('Browser storage is full or unavailable. Export the file instead.');return;}closeDialog();toast('Copy saved in this browser');};}
 // List, open (replaces the diagram on screen; undo brings it back) or delete saved copies.
 function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Saved</th><th>Pages</th><th></th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.name)}</td><td class="mono">${new Date(x.ts).toLocaleString()}</td><td class="mono">${x.pages}</td><td style="text-align:right"><button class="btn primary" data-open="${x.id}">Open</button> <button class="btn danger" data-del="${x.id}">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">No saved copies yet. Use File → Save a copy in this browser.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Opening a copy replaces the diagram on screen. Undo brings it back.</p>`,`<button class="btn" data-x>Close</button>`);
+  // Versions that another tab, or a start after a crash, has replaced (e_app.js): kept for 30 days.
+  DOCDB.kept().then(K=>{const rows=K.map(k=>{let q=null;try{q=JSON.parse(k.s);}catch(_){}return q&&Array.isArray(q.pages)?`<tr><td>${esc(q.title||'Untitled diagram')} <span class="pill">${k.by==='crash'?'before a crash':'from another tab'}</span></td><td class="mono">${new Date(k.at).toLocaleString()}</td><td class="mono">${q.pages.length}</td><td style="text-align:right"><button class="btn primary" data-kopen="${+k.at}">Open</button> <button class="btn danger" data-kdel="${+k.at}">Delete</button></td></tr>`:'';}).join('');
+    if(rows&&d.isConnected){const b=d.querySelector('tbody');if(!l.length)b.innerHTML='';b.insertAdjacentHTML('beforeend',rows);}}).catch(()=>{});
+  d.addEventListener('click',e=>{const o=e.target.closest('[data-kopen]'),x=e.target.closest('[data-kdel]');if(o)DOCDB.kept().then(K=>{const k=K.find(k=>k.at===+o.dataset.kopen);closeDialog();if(k&&openDoc(JSON.parse(k.s))!==false)toast('Opened the kept version');}).catch(()=>toast('That copy could not be read'));if(x)DOCDB.drop(+x.dataset.kdel).then(()=>{openSaved();toast('Copy deleted');}).catch(()=>{});});
   d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{if(openDoc(JSON.parse(it.doc))!==false)toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
     if(x){LS.set('patchbay.library',JSON.stringify(libDocs().filter(q=>q.id!==x.dataset.del)));openSaved();toast('Copy deleted');}});}
 

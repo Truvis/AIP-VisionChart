@@ -138,7 +138,7 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40,level=layout
     const A=chain(e.s.id),B=chain(e.t.id),inB=new Map(B.map((id,i)=>[id,i]));let i=0;while(i<A.length&&!inB.has(A[i]))i++;
     const j=i<A.length?inB.get(A[i]):B.length;if(i===0||j===0)continue;linksAt.get(i<A.length?A[i]:null).push([A[i-1],B[j-1]]);
     if(e.label)labelW=Math.max(labelW,Math.min(110,measure(String(e.label).split('\n')[0],11,true)));}
-  const rankGap=LAY.rank+(dir==='LR'||dir==='RL'?Math.max(0,labelW-30):0);
+  let rankGap=LAY.rank+(dir==='LR'||dir==='RL'?Math.max(0,labelW-30):0);
   const box=new Map(nodes.map(n=>{const b=labelBox(n);return[n.id,{id:n.id,w:b.w,h:b.h,dx:n.x-b.x,dy:n.y-b.y}];}));
   const placed=new Map();let column=4;
   const solve=zid=>{for(const o of kids.get(zid))if(zoneIds.has(o.id)&&kids.get(o.id).length)solve(o.id);
@@ -148,6 +148,8 @@ function compoundLayout(p,nodes,zones,parentOf,dir='LR',x0=40,y0=40,level=layout
   solve(null);
   // Several zones of a few items each would make one very tall strip: use small grids inside them instead.
   if((dir==='LR'||dir==='RL')&&placed.get(null).h>placed.get(null).w*1.2){column=1;solve(null);}
+  // From top to bottom, a long chain gets very tall: closer rows then, still with room for a label and an arrow.
+  if((dir==='TB'||dir==='BT')&&placed.get(null).h>placed.get(null).w*2){rankGap=60;solve(null);}
   const put=(zid,ox,oy)=>{const r=placed.get(zid);if(!r)return;for(const o of kids.get(zid)){const q=r.pos.get(o.id),b=box.get(o.id)||{dx:0,dy:0};o.x=Math.round(ox+q.x+b.dx);o.y=Math.round(oy+q.y+b.dy);
       if(zoneIds.has(o.id)&&placed.has(o.id)){o.w=Math.round(b.w);o.h=Math.round(b.h);put(o.id,o.x+b.inset,o.y+LAY.padTop);}}};
   put(null,x0,y0);
