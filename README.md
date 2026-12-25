@@ -99,7 +99,7 @@ SVG, PNG or PDF:
 | **Architecture board** | the whole system on one page: hosts, VMs, containers, apps with ports, disks, flows |
 | **Cabling poster** | switch ports, VLANs, cable speeds, trunks, bonds and hardware |
 | **Service catalogue** | what runs where, on which port, and what is public |
-| **IP plan** | a map of every /24, who uses which address, what is free |
+| **IP plan** | a map of every /24, who uses which address (also ranges such as `10.0.0.50 to .77`), what is free |
 
 ![The visual report dialog with the four styles on the left and a live preview](docs/screenshots/report-dialog.png)
 
@@ -456,7 +456,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 133 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 137 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -587,7 +587,7 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 133 of 133 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 137 of 137 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
@@ -609,6 +609,10 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   between, give exactly the findings of a second calculation that follows the
   [rules for VLAN trunks](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-13/configuration_guide/vlan/b_1713_vlan_9300_cg/configuring_vlan_trunks.html),
   and 11,306 cables lead to the right two ends.
+- **Numbers in reports.** Assets, addresses, VLANs, subnets, free addresses, links, ports, cable runs, racked devices and tags: 607
+  numbers from all templates and examples equal a second count that reads nothing but the stored JSON.
+- **Racks.** 4,200 random steps (insert, drag, stack, resize, scale): the picture, the report and the free units always agree,
+  and no two devices share a unit.
 - **Printing.** 31 templates on A4, A3 and Letter, upright and across: each on one sheet, with every text on the paper.
 - **Fingers.** Moving, panning, pinching, long press, double tap, connecting and adding work with simulated fingers on two phones,
   a tablet and a phone held sideways. Not on real devices.

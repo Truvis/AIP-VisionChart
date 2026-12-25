@@ -55,7 +55,7 @@ function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[]
 function itemName(it,isEdge,p){if(isEdge){const nm=id=>{const n=p.nodes.find(x=>x.id===id);return n?(n.label||n.data?.host||kindName(n)):'·';};return `${nm(it.s.id)} → ${nm(it.t.id)}`;}
   return it.label||it.data?.host||kindName(it);}
 // True when an entry of an address field would no longer be an IPv4 or IPv6 address.
-function badAddr(f,v){return(f==='dns'||NET_ADDR.has(f))&&ipList(v).some(x=>!ipv4(x)&&!isIPv6(x));}
+function badAddr(f,v){return(f==='dns'||NET_ADDR.has(f))&&ipParts(v).some(({t})=>!ipv4(t)&&!isIPv6(t));}
 // Show a match: switch page, select it, centre on it (connectors on their midpoint), and open the
 // Data tab when the match is in a data field.
 function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.id]);
@@ -67,9 +67,10 @@ function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.i
 // Upper and lower case and accents make no difference: "zurich" finds "Zürich".
 const foldText=s=>{s=String(s).toLowerCase();return/[^\x00-\x7f]/.test(s)?s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase():s;};
 // Ways to ask for an address: a subnet finds the devices in it, an IPv6 address or a MAC is found in any notation.
-function addrQuery(q){const mac=/^([0-9a-f]{2}[:-]){2,5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){1,2}[0-9a-f]{4}$/i.test(q)&&q.replace(/[^0-9a-f]/gi,'').toLowerCase(),a=ipv4(q)||ipv6(q),net=a&&a.p!=null&&a.p<(a.g?128:32)?a:null,six=a&&a.g&&!net?a.str:'';if(!mac&&!net&&!six)return null;
-  return(n,fs)=>{if(mac&&fs.some(f=>(f.f==='mac'||f.f==='if_mac')&&String(f.v).replace(/[^0-9a-f]/gi,'').toLowerCase().includes(mac)))return true;if(!net&&!six||n.kind==='container')return false;
-    return addrsOf(n).ok.some(({ip})=>six?ip.str===six:!ip.g===!net.g&&(net.g?inNet6(ip,net):inNet(ip,net)));};}
+function addrQuery(q){const mac=/^([0-9a-f]{2}[:-]){2,5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){1,2}[0-9a-f]{4}$/i.test(q)&&q.replace(/[^0-9a-f]/gi,'').toLowerCase(),a=ipv4(q)||ipv6(q),net=a&&a.p!=null&&a.p<(a.g?128:32)?a:null,six=a&&a.g&&!net?a.str:'',one=a&&!a.g&&!net?a.n:null;if(!mac&&!net&&!six&&one==null)return null;
+  return(n,fs)=>{if(mac&&fs.some(f=>(f.f==='mac'||f.f==='if_mac')&&String(f.v).replace(/[^0-9a-f]/gi,'').toLowerCase().includes(mac)))return true;if(mac||n.kind==='container')return false;
+    const first=net&&!net.g?subnetInfo(net):null;   // a range counts if any address of it is meant
+    return addrsOf(n).ok.some(({ip,to})=>six?ip.str===six:one!=null?to!=null&&one>=ip.n&&one<=to:!ip.g===!net.g&&(net.g?inNet6(ip,net):inNet(ip,net)||to!=null&&ip.n<=first.broadcast&&to>=first.network));};}
 // Everything on page p that matches: any field of shapes and connectors, the shape type, or an address. The best
 // match comes first. byWord: also items that have all the words, wherever they stand.
 findMatches=function(q,p=pg(),byWord=false){q=foldText(String(q||'').trim());if(!q)return[];const out=[],loose=[],words=q.split(/\s+/),addr=addrQuery(q);

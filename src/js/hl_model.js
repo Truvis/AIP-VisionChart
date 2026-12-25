@@ -305,7 +305,9 @@ function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=
       const d=n.data||{};nodes.push({id,name,role:hlRole(n),note:hlTrim(d.notes)||hlTrim(n.label).split('\n').slice(1).join(' · '),ip:hlTrim(d.ip)});}
     const edges=p.edges.filter(e=>ids.has(e.s.id)&&ids.has(e.t.id)).map(e=>({from:ids.get(e.s.id),to:ids.get(e.t.id),label:hlTrim(e.label)}));
     const t=p.nodes.find(n=>n.kind==='shape'&&n.type==='text'&&String(n.label||'').startsWith(p.name+' — '));return{name:p.name,note:t?hlTrim(t.label.slice(p.name.length+3)):'',nodes,edges,pageId:p.id};});
-  return{meta,vlans,networks:clone(meta.networks||[]),devices,links,forwards:clone(meta.forwards||[]),racks,flows,pages:scopePages.map(p=>p.name),pageIds:scopePages.map(p=>p.id)};}
+  // The subnets drawn as zones: a VLAN may have another one at every site, and a subnet needs no VLAN.
+  const zones=[];for(const p of scopePages)if(!isFlow(p))for(const z of p.nodes){const zn=zoneNet(z);if(zn)zones.push({name:hlTrim(z.label).split('\n')[0],vlan:[...zoneVlans(z)].join(', '),subnet:zn.cidr,gateway:hlTrim(z.data?.gateway)});}
+  return{meta,vlans,zones,networks:clone(meta.networks||[]),devices,links,forwards:clone(meta.forwards||[]),racks,flows,pages:scopePages.map(p=>p.name),pageIds:scopePages.map(p=>p.id)};}
 // Unique slug for a device name (used as YAML keys).
 function hlySlugSafe(name,used){const b=String(name||'node').toLowerCase().normalize('NFKD').replace(/[^\w]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)||'node';let s=b,i=2;while(used.has(s))s=b+'-'+i++;used.add(s);return s;}
 /* menus */
