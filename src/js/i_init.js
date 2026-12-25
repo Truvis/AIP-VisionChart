@@ -15,11 +15,15 @@
 //      screen width, seed the undo history, render and fit
 // While an IndexedDB restore is pending, restoring is true so autosave cannot overwrite the stored
 // document with the placeholder on screen.
+// Templates get the same treatment as imported diagrams: cables around shapes and names, labels side by side. Not
+// those where every line is drawn on purpose.
+const AS_DRAWN=['sequence','iso','fulladder','ladder','sensorboard','555','cabling'];
+for(const t of TEMPLATES){const build=t.build;if(!AS_DRAWN.includes(t.id))t.build=()=>{const p=build();routeAround(p);return p;};}
 (function init(){
   setTheme(theme);
   if(LS.get('patchbay.mm')==='0')$('#minimap').hidden=true;
   let loaded=null,inIdb=false;try{const s=LS.get('patchbay.doc');if(s){const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.idb)inIdb=true;else if(d&&d.app==='patchbay'&&d.pages?.length)loaded=sanitizeDoc(d).doc;}}catch(_){}
-  if(!loaded){loaded=newDoc();doc=loaded;loaded.title='Examples: networks, circuits & charts';const T_=id=>TEMPLATES.find(t=>t.id===id).build();loaded.pages=[TEMPLATES[0].build(),T_('office'),T_('sensorboard'),T_('charts'),TEMPLATES[4].build(),TEMPLATES[8].build()];loaded.pages[0].name='Homelab (example)';}
+  if(!loaded){loaded=newDoc();doc=loaded;loaded.title='Examples: networks, circuits & charts';const T_=id=>TEMPLATES.find(t=>t.id===id).build();loaded.pages=[TEMPLATES[0].build(),T_('office'),T_('sensorboard'),T_('charts'),TEMPLATES[4].build(),TEMPLATES[8].build()];loaded.pages[0].name='Homelab (example)';joined(...loaded.pages);}
   doc=loaded;doc.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};});
   renderTools();renderMenus();renderLibrary();renderPages();setTool('select');
   if(innerWidth<=900){$('#main').classList.remove('libopen','propopen');}

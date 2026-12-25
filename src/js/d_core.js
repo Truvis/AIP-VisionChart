@@ -152,17 +152,31 @@ function boundaryPoint(n,toward){
 function autoSide(n,ref){const c=center(n);const t=rotPt(ref,c,-n.rot||0);const dx=t.x-c.x,dy=t.y-c.y;return Math.abs(dx)/(n.w/2||1)>Math.abs(dy)/(n.h/2||1)?(dx>0?'e':'w'):(dy>0?'s':'n');}
 
 /* edge routing */
+// Title and address tag of a zone, as containerMarkup draws them.
+function titleBoxes(n){if(n.kind!=='container')return[];const s=n.style||{},fs=s.fs||13,o=[];if(n.type==='swimlane')return[{x:n.x,y:n.y,w:34,h:n.h}];if(n.type==='column'||n.type==='rack')return[{x:n.x,y:n.y,w:n.w,h:34}];
+  if(n.label)o.push({x:n.x,y:n.y,w:Math.min(n.w-20,measure(n.label,fs,true,s.font)+24),h:fs+12});if(s.tag){const w=s.tag.length*6.6+14;o.push({x:n.x+n.w-w-8,y:n.y+7,w,h:18});}return o;}
+// The name under an icon, a picture or a figure (with the lines below it), as drawn; null when there is none.
+let _names=new WeakMap();   // measuring is slow, names seldom change
+function nameBox(n){if(!n.label&&n.kind!=='icon'&&n.kind!=='iso'||n.rot)return null;const s=n.style||{},own=n.kind==='icon'||n.kind==='iso';if(!own&&n.kind!=='image'&&n.type!=='actor')return null;
+  const M=own?metaLines(n):[],key=[n.label,n.w,s.fs,s.bold,s.font,...M].join('\n');let z=_names.get(n);
+  if(!z||z.key!==key){const fs=s.fs||(own||n.kind==='image'?12:13),bold=own?s.bold!==false:n.kind==='image'||s.bold,L=n.label?wrap(n.label,n.kind==='image'?Math.max(110,n.w):Math.max(own?110:120,n.w*(n.kind==='icon'?1.9:n.kind==='iso'?1.4:2)),fs,bold,s.font):[];
+    z={key,w:Math.max(0,...L.map(l=>measure(l,fs,bold,s.font)),...M.map(l=>l.length*(fs-1.5)*.62)),h:L.length||M.length?L.length*fs*1.25+M.length*(fs-1.5)*1.25+(M.length?3:0)+1:0};_names.set(n,z);}
+  return z.h?{x:n.x+(n.w-z.w)/2,y:n.y+n.h+4,w:z.w,h:z.h}:null;}
+// A cable that leaves downwards starts below the name, so it does not run through it, unless the other end is too near.
+function underName(n,q,ref,mode){if(!(q.dy>.3))return q;const b=nameBox(n);if(!b)return q;const y=b.y+b.h+2,x=q.x+(y-q.y)*q.dx/q.dy;
+  const last=ref.top==null?ref.y-2:mode!=='ortho'?ref.top-10:ref.flat?ref.y-8:Math.abs(ref.px-q.x)<1?ref.top-6:ref.top-26;if(y>last||x<b.x-2||x>b.x+b.w+2&&q.dx)return q;return Object.assign({},q,{x,y,stub:8});}
 // Resolve an edge end to a point plus outward direction: a fixed port, an automatic side
 // (orthogonal routes) or the boundary point (straight and curved routes), or a free point.
 function endPoint(end,ref,mode,p){
   if(end.id){const n=nodeById(end.id,p);if(n){
-    if(end.port&&end.port!=='auto')return portPos(n,end.port);
-    if(mode==='straight')return boundaryPoint(n,ref);
-    return portPos(n,autoSide(n,ref));}}
+    const own=q=>{q=underName(n,q,ref,mode);if(mode==='ortho')q.box=nodeBox(n);return q;};if(end.port&&end.port!=='auto')return own(portPos(n,end.port));
+    if(mode==='straight')return own(boundaryPoint(n,ref));
+    return own(portPos(n,autoSide(n,ref)));}}
   const x=end.x??0,y=end.y??0;const dx=ref.x-x,dy=ref.y-y;
   return Math.abs(dx)>Math.abs(dy)?{x,y,dx:Math.sign(dx)||1,dy:0,free:true}:{x,y,dx:0,dy:Math.sign(dy)||1,free:true};
 }
-function endRef(end,p){if(end.id){const n=nodeById(end.id,p);if(n)return center(n);}return{x:end.x??0,y:end.y??0};}
+// Where an end is seen from the other one (from): its centre, its top, and whether the cable arrives from the side.
+function endRef(end,p,from){if(end.id){const n=nodeById(end.id,p);if(n){const c=center(n),o=from&&from.id&&nodeById(from.id,p),q=portPos(n,end.port&&end.port!=='auto'?end.port:autoSide(n,o?center(o):{x:from?.x??0,y:from?.y??0}));return Object.assign(c,{top:Math.min(nodeBox(n).y,q.y),flat:Math.abs(q.dx)>.5,px:q.x});}}return{x:end.x??0,y:end.y??0};}
 // Drop duplicate and collinear points so orthogonal routes have no zero-length or redundant bends.
 function simplify(pts){const o=[];for(const q of pts){const l=o[o.length-1];if(l&&Math.abs(l.x-q.x)<.5&&Math.abs(l.y-q.y)<.5)continue;o.push({x:q.x,y:q.y});}
   for(let i=o.length-2;i>0;i--){const a=o[i-1],b=o[i],c=o[i+1];if((Math.abs(a.x-b.x)<.5&&Math.abs(b.x-c.x)<.5)||(Math.abs(a.y-b.y)<.5&&Math.abs(b.y-c.y)<.5))o.splice(i,1);}return o;}
@@ -170,16 +184,19 @@ function simplify(pts){const o=[];for(const q of pts){const l=o[o.length-1];if(l
 // its node with an 18 px stub along the port normal, then alternates horizontal / vertical legs.
 function orthoRoute(A,wps,B){
   // Free-floating ends have no node to clear, so no stub.
-  const stubA=A.free?0:18,stubB=B.free?0:18;
+  const stubA=A.free?0:A.stub||18,stubB=B.free?0:B.stub||18;
   const a={x:A.x+A.dx*stubA,y:A.y+A.dy*stubA},b={x:B.x+B.dx*stubB,y:B.y+B.dy*stubB};
   const out=[{x:A.x,y:A.y},a];let ax=Math.abs(A.dx)>Math.abs(A.dy)?'h':'v';const bx=Math.abs(B.dx)>Math.abs(B.dy)?'h':'v';
   const seq=[...wps,b];
+  // The middle leg between two parallel ends. When a port faces away from the other end, the middle may lie behind
+  // its own shape: then it moves out, so that the leg and its label can be seen.
+  const middle=(p,q,k,s,first)=>{let m=(p[k]+q[k])/2;for(const[o,from]of[[B.box,p[k]],[first&&A.box,q[k]]])if(o&&m>o[k]-6&&m<o[k]+o[s]+6){if(from<o[k]-4)m=(from+o[k])/2;else if(from>o[k]+o[s]+4)m=(from+o[k]+o[s])/2;}return m;};
   // For each target point: go straight if aligned, otherwise add one bend; the axis of the first leg
   // follows the direction the previous leg left in, and the last leg arrives along B's normal.
   seq.forEach((q,i)=>{const p=out[out.length-1];const last=i===seq.length-1;
     if(Math.abs(p.x-q.x)<.5||Math.abs(p.y-q.y)<.5){out.push(q);ax=Math.abs(p.x-q.x)<.5?'v':'h';return;}
     if(!last){if(ax==='h')out.push({x:q.x,y:p.y});else out.push({x:p.x,y:q.y});out.push(q);ax=ax==='h'?'v':'h';return;}
-    if(ax===bx){if(ax==='h'){const m=(p.x+q.x)/2;out.push({x:m,y:p.y},{x:m,y:q.y});}else{const m=(p.y+q.y)/2;out.push({x:p.x,y:m},{x:q.x,y:m});}}
+    if(ax===bx){if(ax==='h'){const m=middle(p,q,'x','w',!i);out.push({x:m,y:p.y},{x:m,y:q.y});}else{const m=middle(p,q,'y','h',!i);out.push({x:p.x,y:m},{x:q.x,y:m});}}
     else if(ax==='h')out.push({x:q.x,y:p.y});else out.push({x:p.x,y:q.y});
     out.push(q);});
   out.push({x:B.x,y:B.y});return simplify(out);
@@ -189,7 +206,7 @@ function bez(p0,p1,p2,p3,t){const u=1-t;return{x:u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t
 // Full geometry of an edge: resolved ends A and B, the polyline pts (for hit-testing, labels and
 // arrow directions) and, for curved edges, the Bézier segments.
 function edgeGeom(e,p=pg()){const bends=bendsOf(e,p);
-  const sRef=bends.length?bends[0]:endRef(e.t,p),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p);
+  const sRef=bends.length?bends[0]:endRef(e.t,p,e.s),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p,e.t);
   const A=endPoint(e.s,sRef,e.route,p),B=endPoint(e.t,tRef,e.route,p);
   let pts,segs=null;
   // Curved edges: with no waypoints, one cubic whose control points sit along each port's normal;
@@ -248,7 +265,7 @@ let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
 const _wrapMemo=new Map();
-try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
+try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();_names=new WeakMap();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
 // A word may stick out a little: "dc01.example.org" is easier to read whole.
@@ -480,7 +497,7 @@ function nodeMarkup(n,p=pg(),forExport=false){
 // SVG for one edge: a wide invisible hit path (editor only), an optional halo, the visible line
 // (dash, flow animation, line hops), the arrowheads, interface names near each end and the label.
 function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
-  const g=edgeGeom(e,p);const s=e.style;const color=s.stroke==='auto'||!s.stroke?'var(--d-edge)':s.stroke;const sw=s.sw||1.75;
+  const g=drawnGeom(e,p);const s=e.style;const color=s.stroke==='auto'||!s.stroke?'var(--d-edge)':s.stroke;const sw=s.sw||1.75;
   const sz=7+sw*2.2;let pts=g.pts.map(q=>({x:q.x,y:q.y}));
   const endDir=(a,b)=>{const L=Math.hypot(b.x-a.x,b.y-a.y)||1;return{x:(b.x-a.x)/L,y:(b.y-a.y)/L};};
   const n=pts.length;let dEnd=endDir(pts[n-2]||pts[0],pts[n-1]),dStart=endDir(pts[1]||pts[0],pts[0]);
@@ -505,8 +522,7 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
   m+=arrowHead(s.end,tipE,dEnd,sz,color,Math.max(1,sw*.8))+arrowHead(s.start,tipS,dStart,sz,color,Math.max(1,sw*.8));
   const lines=[];if(e.label)lines.push(...String(e.label).split('\n'));const proto=e.data?.proto;const att=e.data?.attack;
   // Interface label placed a short way along the edge from one end (for example Gi1/0/1).
-  const ifl=(txt,fromEnd)=>{if(!txt)return'';const P=fromEnd?[...g.pts].reverse():g.pts;const L=polyLen(P);if(L<40)return'';const q=pointAt(P,Math.min(.45,22/L));const nx=-q.dy,ny=q.dx;const s_=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1;
-    return textBlock([txt],q.x+nx*10*s_,q.y+ny*10*s_+3.5,10,'var(--d-muted)',{mono:true,halo:true});};
+  const ifl=(txt,fromEnd)=>{const q=nameSpot(txt,e,p,g.pts,fromEnd,sw);return q?textBlock([txt],q.x,q.y+3.5,10,'var(--d-muted)',{mono:true,halo:true}):'';};
   m+=ifl(e.data?.sport,false)+ifl(e.data?.tport,true);
   // Edge label: text lines, protocol and ATT&CK ids in a pill at labelPos (fraction of the length).
   if(lines.length||proto||att){const at=pointAt(g.pts,e.labelPos??.5);const fs=s.fs||11;const tc=col(s.text,'text');
@@ -529,10 +545,29 @@ function itemMarkup(o,p,forExport,z,hops){const node=!!o.kind;try{return node?no
   catch(err){if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
     return`<g${forExport?'':` class="nd" data-nid="${esc(o.id)}"`} transform="translate(${+o.x||0} ${+o.y||0})"><path d="M0 0H${w}V${h}H0ZM0 0L${w} ${h}M${w} 0L0 ${h}" style="fill:var(--d-label-bg);stroke:var(--danger);stroke-dasharray:4 3"/></g>`;}}
 // The same three layers as lists of [id, markup], which lets the editor replace only what changed.
-function sceneItems(p,forExport,z=1){_cbCache.k='';
+// Where the interface name of one end goes: a little way along the cable. When several named cables leave the same
+// spot, each name goes to where its own cable parts from the others, or, when that is far away, they stand one after the
+// other on the way they share.
+let _ends={p:null};   // for one drawing of page p
+function drawnGeom(e,p){if(_ends.p!==p)return edgeGeom(e,p);let g=_ends.geo.get(e.id);if(!g)_ends.geo.set(e.id,g=edgeGeom(e,p));return g;}
+// What is written on a cable: its own data, and what the interface model, tags and ports add (n_iface.js, q_tags.js,
+// wp_ports.js extend this).
+function shownData(e,p){return e.data||{};}
+const endKey=q=>Math.round(q.x)+' '+Math.round(q.y);
+function namedEnds(id,p){if(_ends.p!==p){const by=new Map();for(const e of p.edges)for(const k of['s','t'])if(e[k].id){if(!by.has(e[k].id))by.set(e[k].id,[]);by.get(e[k].id).push([e,k]);}_ends={p,by,at:new Map(),geo:new Map()};}
+  if(_ends.at.has(id))return _ends.at.get(id);const out=[],L=_ends.by.get(id)||[];if(L.length<=400)for(const[e,k]of L){const txt=visible(e,p)&&shownData(e,p)[k==='s'?'sport':'tport'];if(!txt)continue;const g=drawnGeom(e,p).pts;if(g.length>1)out.push({id:e.id,txt,P:k==='s'?g:[...g].reverse()});}_ends.at.set(id,out);return out;}
+// How far two cables with the same start run together.
+function together(P,Q){let sum=0;for(let i=1;i<P.length&&i<Q.length;i++){const a=P[i-1],px=P[i].x-a.x,py=P[i].y-a.y,qx=Q[i].x-a.x,qy=Q[i].y-a.y,p=Math.hypot(px,py),q=Math.hypot(qx,qy);if(px*qx+py*qy<.999*p*q)break;sum+=Math.min(p,q);if(Math.abs(p-q)>.5)break;}return sum;}
+function namePos(e,p,P,L,node,txt,w){const near=Math.min(.45*L,22);if(!node)return near;const k=endKey(P[0]),all=namedEnds(node,p).filter(m=>endKey(m.P[0])===k),same=all.find(m=>m.txt===txt);if(same&&same.id!==e.id)return null;   // one interface, several cables: named once
+  const mates=all.filter(m=>m.txt!==txt),far=Math.min(.6*L,160);if(!mates.length||mates.length>60)return near;
+  for(let d=Math.max(near,...mates.map(m=>together(P,m.P)));d<=far;d+=6){const q=pointAt(P,d/L),gap=Math.abs(q.dx)>.5?14+w:14;if(mates.every(m=>{for(let i=1;i<m.P.length;i++)if(segDist(q,m.P[i-1],m.P[i])<gap)return false;return true;}))return d;}
+  return Math.min(far,near+(Math.abs(pointAt(P,near/L).dx)>.5?w+7:13)*Math.max(0,[...new Set(all.map(m=>m.txt))].indexOf(txt)));}
+// The middle of an interface name: beside its cable, however long the name and wide the line.
+function nameSpot(txt,e,p,pts,fromEnd,sw=1.75){if(!txt)return null;const P=fromEnd?[...pts].reverse():pts,L=polyLen(P);if(L<40)return null;const w=measure(txt,10,false,'mono'),at=namePos(e,p,P,L,(fromEnd?e.t:e.s).id,txt,w);if(at==null)return null;const q=pointAt(P,at/L),nx=-q.dy,ny=q.dx,s=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1,off=(5+Math.abs(ny)*5+Math.abs(nx)*w/2+Math.max(0,sw-2)/2)*s;return{x:q.x+nx*off,y:q.y+ny*off,w,h:12};}
+function sceneItems(p,forExport,z=1){_cbCache.k='';_ends.p=null;
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
   const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=itemMarkup(e,p,forExport,z,prev);if(m&&prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return[e.id,m];});
-  return{cont:cont.map(n=>[n.id,itemMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,itemMarkup(n,p,forExport)])};
+  _ends.p=null;return{cont:cont.map(n=>[n.id,itemMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,itemMarkup(n,p,forExport)])};
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
 // export bounds.

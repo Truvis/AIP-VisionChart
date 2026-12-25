@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-l8UEQWQqRy5EOu8AGoEEv2tjT4K0A6k7KPlmdrbP/pg='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MzVeQhhVZBLCFd35WJE970aPa1MJB38WbTm7Kp6nCpU='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -1407,17 +1407,31 @@ function boundaryPoint(n,toward){
 function autoSide(n,ref){const c=center(n);const t=rotPt(ref,c,-n.rot||0);const dx=t.x-c.x,dy=t.y-c.y;return Math.abs(dx)/(n.w/2||1)>Math.abs(dy)/(n.h/2||1)?(dx>0?'e':'w'):(dy>0?'s':'n');}
 
 /* edge routing */
+// Title and address tag of a zone, as containerMarkup draws them.
+function titleBoxes(n){if(n.kind!=='container')return[];const s=n.style||{},fs=s.fs||13,o=[];if(n.type==='swimlane')return[{x:n.x,y:n.y,w:34,h:n.h}];if(n.type==='column'||n.type==='rack')return[{x:n.x,y:n.y,w:n.w,h:34}];
+  if(n.label)o.push({x:n.x,y:n.y,w:Math.min(n.w-20,measure(n.label,fs,true,s.font)+24),h:fs+12});if(s.tag){const w=s.tag.length*6.6+14;o.push({x:n.x+n.w-w-8,y:n.y+7,w,h:18});}return o;}
+// The name under an icon, a picture or a figure (with the lines below it), as drawn; null when there is none.
+let _names=new WeakMap();   // measuring is slow, names seldom change
+function nameBox(n){if(!n.label&&n.kind!=='icon'&&n.kind!=='iso'||n.rot)return null;const s=n.style||{},own=n.kind==='icon'||n.kind==='iso';if(!own&&n.kind!=='image'&&n.type!=='actor')return null;
+  const M=own?metaLines(n):[],key=[n.label,n.w,s.fs,s.bold,s.font,...M].join('\n');let z=_names.get(n);
+  if(!z||z.key!==key){const fs=s.fs||(own||n.kind==='image'?12:13),bold=own?s.bold!==false:n.kind==='image'||s.bold,L=n.label?wrap(n.label,n.kind==='image'?Math.max(110,n.w):Math.max(own?110:120,n.w*(n.kind==='icon'?1.9:n.kind==='iso'?1.4:2)),fs,bold,s.font):[];
+    z={key,w:Math.max(0,...L.map(l=>measure(l,fs,bold,s.font)),...M.map(l=>l.length*(fs-1.5)*.62)),h:L.length||M.length?L.length*fs*1.25+M.length*(fs-1.5)*1.25+(M.length?3:0)+1:0};_names.set(n,z);}
+  return z.h?{x:n.x+(n.w-z.w)/2,y:n.y+n.h+4,w:z.w,h:z.h}:null;}
+// A cable that leaves downwards starts below the name, so it does not run through it, unless the other end is too near.
+function underName(n,q,ref,mode){if(!(q.dy>.3))return q;const b=nameBox(n);if(!b)return q;const y=b.y+b.h+2,x=q.x+(y-q.y)*q.dx/q.dy;
+  const last=ref.top==null?ref.y-2:mode!=='ortho'?ref.top-10:ref.flat?ref.y-8:Math.abs(ref.px-q.x)<1?ref.top-6:ref.top-26;if(y>last||x<b.x-2||x>b.x+b.w+2&&q.dx)return q;return Object.assign({},q,{x,y,stub:8});}
 // Resolve an edge end to a point plus outward direction: a fixed port, an automatic side
 // (orthogonal routes) or the boundary point (straight and curved routes), or a free point.
 function endPoint(end,ref,mode,p){
   if(end.id){const n=nodeById(end.id,p);if(n){
-    if(end.port&&end.port!=='auto')return portPos(n,end.port);
-    if(mode==='straight')return boundaryPoint(n,ref);
-    return portPos(n,autoSide(n,ref));}}
+    const own=q=>{q=underName(n,q,ref,mode);if(mode==='ortho')q.box=nodeBox(n);return q;};if(end.port&&end.port!=='auto')return own(portPos(n,end.port));
+    if(mode==='straight')return own(boundaryPoint(n,ref));
+    return own(portPos(n,autoSide(n,ref)));}}
   const x=end.x??0,y=end.y??0;const dx=ref.x-x,dy=ref.y-y;
   return Math.abs(dx)>Math.abs(dy)?{x,y,dx:Math.sign(dx)||1,dy:0,free:true}:{x,y,dx:0,dy:Math.sign(dy)||1,free:true};
 }
-function endRef(end,p){if(end.id){const n=nodeById(end.id,p);if(n)return center(n);}return{x:end.x??0,y:end.y??0};}
+// Where an end is seen from the other one (from): its centre, its top, and whether the cable arrives from the side.
+function endRef(end,p,from){if(end.id){const n=nodeById(end.id,p);if(n){const c=center(n),o=from&&from.id&&nodeById(from.id,p),q=portPos(n,end.port&&end.port!=='auto'?end.port:autoSide(n,o?center(o):{x:from?.x??0,y:from?.y??0}));return Object.assign(c,{top:Math.min(nodeBox(n).y,q.y),flat:Math.abs(q.dx)>.5,px:q.x});}}return{x:end.x??0,y:end.y??0};}
 // Drop duplicate and collinear points so orthogonal routes have no zero-length or redundant bends.
 function simplify(pts){const o=[];for(const q of pts){const l=o[o.length-1];if(l&&Math.abs(l.x-q.x)<.5&&Math.abs(l.y-q.y)<.5)continue;o.push({x:q.x,y:q.y});}
   for(let i=o.length-2;i>0;i--){const a=o[i-1],b=o[i],c=o[i+1];if((Math.abs(a.x-b.x)<.5&&Math.abs(b.x-c.x)<.5)||(Math.abs(a.y-b.y)<.5&&Math.abs(b.y-c.y)<.5))o.splice(i,1);}return o;}
@@ -1425,16 +1439,19 @@ function simplify(pts){const o=[];for(const q of pts){const l=o[o.length-1];if(l
 // its node with an 18 px stub along the port normal, then alternates horizontal / vertical legs.
 function orthoRoute(A,wps,B){
   // Free-floating ends have no node to clear, so no stub.
-  const stubA=A.free?0:18,stubB=B.free?0:18;
+  const stubA=A.free?0:A.stub||18,stubB=B.free?0:B.stub||18;
   const a={x:A.x+A.dx*stubA,y:A.y+A.dy*stubA},b={x:B.x+B.dx*stubB,y:B.y+B.dy*stubB};
   const out=[{x:A.x,y:A.y},a];let ax=Math.abs(A.dx)>Math.abs(A.dy)?'h':'v';const bx=Math.abs(B.dx)>Math.abs(B.dy)?'h':'v';
   const seq=[...wps,b];
+  // The middle leg between two parallel ends. When a port faces away from the other end, the middle may lie behind
+  // its own shape: then it moves out, so that the leg and its label can be seen.
+  const middle=(p,q,k,s,first)=>{let m=(p[k]+q[k])/2;for(const[o,from]of[[B.box,p[k]],[first&&A.box,q[k]]])if(o&&m>o[k]-6&&m<o[k]+o[s]+6){if(from<o[k]-4)m=(from+o[k])/2;else if(from>o[k]+o[s]+4)m=(from+o[k]+o[s])/2;}return m;};
   // For each target point: go straight if aligned, otherwise add one bend; the axis of the first leg
   // follows the direction the previous leg left in, and the last leg arrives along B's normal.
   seq.forEach((q,i)=>{const p=out[out.length-1];const last=i===seq.length-1;
     if(Math.abs(p.x-q.x)<.5||Math.abs(p.y-q.y)<.5){out.push(q);ax=Math.abs(p.x-q.x)<.5?'v':'h';return;}
     if(!last){if(ax==='h')out.push({x:q.x,y:p.y});else out.push({x:p.x,y:q.y});out.push(q);ax=ax==='h'?'v':'h';return;}
-    if(ax===bx){if(ax==='h'){const m=(p.x+q.x)/2;out.push({x:m,y:p.y},{x:m,y:q.y});}else{const m=(p.y+q.y)/2;out.push({x:p.x,y:m},{x:q.x,y:m});}}
+    if(ax===bx){if(ax==='h'){const m=middle(p,q,'x','w',!i);out.push({x:m,y:p.y},{x:m,y:q.y});}else{const m=middle(p,q,'y','h',!i);out.push({x:p.x,y:m},{x:q.x,y:m});}}
     else if(ax==='h')out.push({x:q.x,y:p.y});else out.push({x:p.x,y:q.y});
     out.push(q);});
   out.push({x:B.x,y:B.y});return simplify(out);
@@ -1444,7 +1461,7 @@ function bez(p0,p1,p2,p3,t){const u=1-t;return{x:u*u*u*p0.x+3*u*u*t*p1.x+3*u*t*t
 // Full geometry of an edge: resolved ends A and B, the polyline pts (for hit-testing, labels and
 // arrow directions) and, for curved edges, the Bézier segments.
 function edgeGeom(e,p=pg()){const bends=bendsOf(e,p);
-  const sRef=bends.length?bends[0]:endRef(e.t,p),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p);
+  const sRef=bends.length?bends[0]:endRef(e.t,p,e.s),tRef=bends.length?bends[bends.length-1]:endRef(e.s,p,e.t);
   const A=endPoint(e.s,sRef,e.route,p),B=endPoint(e.t,tRef,e.route,p);
   let pts,segs=null;
   // Curved edges: with no waypoints, one cubic whose control points sit along each port's normal;
@@ -1503,7 +1520,7 @@ let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
 const _wrapMemo=new Map();
-try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();if(typeof requestRender==='function')requestRender();});}catch(_){}
+try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();_names=new WeakMap();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
 // A word may stick out a little: "dc01.example.org" is easier to read whole.
@@ -1735,7 +1752,7 @@ function nodeMarkup(n,p=pg(),forExport=false){
 // SVG for one edge: a wide invisible hit path (editor only), an optional halo, the visible line
 // (dash, flow animation, line hops), the arrowheads, interface names near each end and the label.
 function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
-  const g=edgeGeom(e,p);const s=e.style;const color=s.stroke==='auto'||!s.stroke?'var(--d-edge)':s.stroke;const sw=s.sw||1.75;
+  const g=drawnGeom(e,p);const s=e.style;const color=s.stroke==='auto'||!s.stroke?'var(--d-edge)':s.stroke;const sw=s.sw||1.75;
   const sz=7+sw*2.2;let pts=g.pts.map(q=>({x:q.x,y:q.y}));
   const endDir=(a,b)=>{const L=Math.hypot(b.x-a.x,b.y-a.y)||1;return{x:(b.x-a.x)/L,y:(b.y-a.y)/L};};
   const n=pts.length;let dEnd=endDir(pts[n-2]||pts[0],pts[n-1]),dStart=endDir(pts[1]||pts[0],pts[0]);
@@ -1760,8 +1777,7 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
   m+=arrowHead(s.end,tipE,dEnd,sz,color,Math.max(1,sw*.8))+arrowHead(s.start,tipS,dStart,sz,color,Math.max(1,sw*.8));
   const lines=[];if(e.label)lines.push(...String(e.label).split('\n'));const proto=e.data?.proto;const att=e.data?.attack;
   // Interface label placed a short way along the edge from one end (for example Gi1/0/1).
-  const ifl=(txt,fromEnd)=>{if(!txt)return'';const P=fromEnd?[...g.pts].reverse():g.pts;const L=polyLen(P);if(L<40)return'';const q=pointAt(P,Math.min(.45,22/L));const nx=-q.dy,ny=q.dx;const s_=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1;
-    return textBlock([txt],q.x+nx*10*s_,q.y+ny*10*s_+3.5,10,'var(--d-muted)',{mono:true,halo:true});};
+  const ifl=(txt,fromEnd)=>{const q=nameSpot(txt,e,p,g.pts,fromEnd,sw);return q?textBlock([txt],q.x,q.y+3.5,10,'var(--d-muted)',{mono:true,halo:true}):'';};
   m+=ifl(e.data?.sport,false)+ifl(e.data?.tport,true);
   // Edge label: text lines, protocol and ATT&CK ids in a pill at labelPos (fraction of the length).
   if(lines.length||proto||att){const at=pointAt(g.pts,e.labelPos??.5);const fs=s.fs||11;const tc=col(s.text,'text');
@@ -1784,10 +1800,29 @@ function itemMarkup(o,p,forExport,z,hops){const node=!!o.kind;try{return node?no
   catch(err){if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
     return`<g${forExport?'':` class="nd" data-nid="${esc(o.id)}"`} transform="translate(${+o.x||0} ${+o.y||0})"><path d="M0 0H${w}V${h}H0ZM0 0L${w} ${h}M${w} 0L0 ${h}" style="fill:var(--d-label-bg);stroke:var(--danger);stroke-dasharray:4 3"/></g>`;}}
 // The same three layers as lists of [id, markup], which lets the editor replace only what changed.
-function sceneItems(p,forExport,z=1){_cbCache.k='';
+// Where the interface name of one end goes: a little way along the cable. When several named cables leave the same
+// spot, each name goes to where its own cable parts from the others, or, when that is far away, they stand one after the
+// other on the way they share.
+let _ends={p:null};   // for one drawing of page p
+function drawnGeom(e,p){if(_ends.p!==p)return edgeGeom(e,p);let g=_ends.geo.get(e.id);if(!g)_ends.geo.set(e.id,g=edgeGeom(e,p));return g;}
+// What is written on a cable: its own data, and what the interface model, tags and ports add (n_iface.js, q_tags.js,
+// wp_ports.js extend this).
+function shownData(e,p){return e.data||{};}
+const endKey=q=>Math.round(q.x)+' '+Math.round(q.y);
+function namedEnds(id,p){if(_ends.p!==p){const by=new Map();for(const e of p.edges)for(const k of['s','t'])if(e[k].id){if(!by.has(e[k].id))by.set(e[k].id,[]);by.get(e[k].id).push([e,k]);}_ends={p,by,at:new Map(),geo:new Map()};}
+  if(_ends.at.has(id))return _ends.at.get(id);const out=[],L=_ends.by.get(id)||[];if(L.length<=400)for(const[e,k]of L){const txt=visible(e,p)&&shownData(e,p)[k==='s'?'sport':'tport'];if(!txt)continue;const g=drawnGeom(e,p).pts;if(g.length>1)out.push({id:e.id,txt,P:k==='s'?g:[...g].reverse()});}_ends.at.set(id,out);return out;}
+// How far two cables with the same start run together.
+function together(P,Q){let sum=0;for(let i=1;i<P.length&&i<Q.length;i++){const a=P[i-1],px=P[i].x-a.x,py=P[i].y-a.y,qx=Q[i].x-a.x,qy=Q[i].y-a.y,p=Math.hypot(px,py),q=Math.hypot(qx,qy);if(px*qx+py*qy<.999*p*q)break;sum+=Math.min(p,q);if(Math.abs(p-q)>.5)break;}return sum;}
+function namePos(e,p,P,L,node,txt,w){const near=Math.min(.45*L,22);if(!node)return near;const k=endKey(P[0]),all=namedEnds(node,p).filter(m=>endKey(m.P[0])===k),same=all.find(m=>m.txt===txt);if(same&&same.id!==e.id)return null;   // one interface, several cables: named once
+  const mates=all.filter(m=>m.txt!==txt),far=Math.min(.6*L,160);if(!mates.length||mates.length>60)return near;
+  for(let d=Math.max(near,...mates.map(m=>together(P,m.P)));d<=far;d+=6){const q=pointAt(P,d/L),gap=Math.abs(q.dx)>.5?14+w:14;if(mates.every(m=>{for(let i=1;i<m.P.length;i++)if(segDist(q,m.P[i-1],m.P[i])<gap)return false;return true;}))return d;}
+  return Math.min(far,near+(Math.abs(pointAt(P,near/L).dx)>.5?w+7:13)*Math.max(0,[...new Set(all.map(m=>m.txt))].indexOf(txt)));}
+// The middle of an interface name: beside its cable, however long the name and wide the line.
+function nameSpot(txt,e,p,pts,fromEnd,sw=1.75){if(!txt)return null;const P=fromEnd?[...pts].reverse():pts,L=polyLen(P);if(L<40)return null;const w=measure(txt,10,false,'mono'),at=namePos(e,p,P,L,(fromEnd?e.t:e.s).id,txt,w);if(at==null)return null;const q=pointAt(P,at/L),nx=-q.dy,ny=q.dx,s=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1,off=(5+Math.abs(ny)*5+Math.abs(nx)*w/2+Math.max(0,sw-2)/2)*s;return{x:q.x+nx*off,y:q.y+ny*off,w,h:12};}
+function sceneItems(p,forExport,z=1){_cbCache.k='';_ends.p=null;
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
   const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=itemMarkup(e,p,forExport,z,prev);if(m&&prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return[e.id,m];});
-  return{cont:cont.map(n=>[n.id,itemMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,itemMarkup(n,p,forExport)])};
+  _ends.p=null;return{cont:cont.map(n=>[n.id,itemMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,itemMarkup(n,p,forExport)])};
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
 // export bounds.
@@ -1912,7 +1947,7 @@ function render(){_canvas=null;canvasRect();
 // on the rest of the page (VLAN colours from the zone a shape is over, legend, overview map) catches
 // up with the full redraw when the drag ends. Line jumps depend on every connector, so pages that
 // show them are redrawn in full.
-function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();const cont=[],nodes=[],edges=[];
+function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();_ends.p=null;const cont=[],nodes=[],edges=[];
   for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p))(n.kind==='container'?cont:nodes).push([id,itemMarkup(n,p,false)]);}
   for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p))edges.push([e.id,itemMarkup(e,p,false,p.view.z)]);
   for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
@@ -3125,7 +3160,7 @@ const TEMPLATES=[
   const adm=add('i_ident_user_gear',100,630,'Administrator');const vpn=add('i_net_vpn',260,630,'VPN gateway');const mfa=add('i_ident_mfa',420,630,'MFA');const jump=add('i_compute_terminal',640,630,'Jump host',{data:ip('bastion','10.0.99.5')});
   link(inet,efw,{label:'HTTPS',data:{proto:'TCP/443'}});link(efw,waf);link(waf,lb);link(lb,w1);link(lb,w2);link(w1,ifw,{label:'8443'});link(w2,ifw);link(ifw,a1);link(ifw,a2);
   link(a1,db,{preset:'Encrypted (TLS)',data:{proto:'TCP/5432 TLS'}});link(a2,db,{preset:'Encrypted (TLS)'});
-  link(adm,vpn);link(vpn,mfa,{style:{dash:'4 4'},label:'verify'});link(vpn,jump,{label:'SSH',pts:[{x:260,y:700},{x:640,y:700}],sp:'s',tp:'s'});link(jump,a2,{label:'SSH 22',style:{dash:'8 6'}});
+  link(adm,vpn);link(vpn,mfa,{style:{dash:'4 4'},label:'verify'});link(vpn,jump,{label:'SSH',pts:[{x:260,y:740},{x:640,y:740}],sp:'s',tp:'s'});link(jump,a2,{label:'SSH 22',style:{dash:'8 6'}});
   return b.p;}},
  {id:'zt',name:'Zero Trust architecture',desc:'Logical components from NIST SP 800-207: policy engine and administrator, enforcement point, and the data sources that feed decisions.',build(){
   const b=TB('Zero Trust (SP 800-207)',{route:'ortho',arrow:'arrow'});const{add,link}=b;
@@ -3164,7 +3199,7 @@ const TEMPLATES=[
   const db=add('s_datastore_dfd',895,200,'Orders DB',{data:{stride:{T:true,I:true}}});const cache=add('s_datastore_dfd',895,420,'Session cache',{data:{stride:{I:true}}});
   const pay=add('s_external_dfd',1200,300,'Payment provider');
   link(u,fe,{label:'HTTPS request',route:'straight'});link(fe,au,{label:'credentials'});link(au,cache,{label:'session token'});link(fe,api,{label:'JWT + order'});link(api,db,{label:'SQL over TLS'});link(api,pay,{label:'payment intent',route:'ortho'});
-  link(api,fe,{label:'response',pts:[{x:520,y:120}],route:'ortho',style:{dash:'4 4'}});
+  link(api,fe,{label:'response',route:'ortho',style:{dash:'4 4'}});
   add('s_note_basic',1220,520,'Open threats: token theft from cache (I), API mass assignment (E). Owner: AppSec.',{w:220,h:110});
   return b.p;}},
  {id:'triage',name:'Alert triage flowchart',desc:'Analyst decision flow from alert to containment, aligned with the NIST SP 800-61 incident lifecycle.',build(){
@@ -3221,7 +3256,9 @@ const TEMPLATES=[
 let DL=null;(async()=>{try{if(window.claude&&window.claude.use)DL=await window.claude.use('downloads');}catch(_){DL=null;}})();
 // Replace var(--name) references with the current computed values, so exported SVG keeps the
 // theme's colours when opened outside the app (unknown variables become grey).
-function resolveVars(s){const cs=getComputedStyle(document.documentElement);return s.replace(/var\(--([\w-]+)\)/g,(m,k)=>(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'"));}
+// The short form "font:600 13px …" is for browsers only; other programs would draw every text in one size.
+const longFonts=s=>s.replace(/style="[^"]*font:[^"]*"/g,m=>m.replace(/font:(italic )?(\d{3}) ([\d.]+)px ((?:'[^']*'|[^;"'])+)/g,(x,it,w,z,fam)=>`${it?'font-style:italic;':''}font-weight:${w};font-size:${z}px;font-family:${fam}`));
+function resolveVars(s){const cs=getComputedStyle(document.documentElement);return longFonts(s.replace(/var\(--([\w-]+)\)/g,(m,k)=>(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'")));}
 // Standalone SVG of a page: the page bounds plus a margin, an optional background rectangle and
 // the three scene layers in export mode (no editor hooks).
 function exportSVG(p=pg(),opt={}){const b=pageBounds(p)||{x:0,y:0,w:400,h:300};const pad=opt.pad??28;const sp=sceneParts(p,true);const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
@@ -3327,7 +3364,7 @@ function thumb(t){if(thumbCache[t.id])return thumbCache[t.id];const p=t.build();
 function openTemplates(){
   openDialog('Templates',`<div class="tgrid">${TEMPLATES.map(t=>`<div class="tcard"><div class="thumb">${thumb(t)}</div><div class="meta"><b>${esc(t.name)}</b><p>${esc(t.desc)}</p></div><div class="acts"><button class="btn primary" data-tp="${t.id}" data-mode="new">Add as new page</button><button class="btn" data-tp="${t.id}" data-mode="replace">Replace page</button></div></div>`).join('')}</div>`,'');
   $('.tgrid').addEventListener('click',e=>{const b=e.target.closest('[data-tp]');if(!b)return;const t=TEMPLATES.find(x=>x.id===b.dataset.tp);const p=t.build();closeDialog();
-    if(b.dataset.mode==='replace'){p.id=pg().id;p.view=pg().view;doc.pages[doc.active]=p;sel.clear();commit();refreshAll();}else{doc.pages.push(p);commit();switchPage(doc.pages.length-1);}requestAnimationFrame(()=>fit());toast(t.name+' added');});}
+    if(b.dataset.mode==='replace'){p.id=pg().id;p.view=pg().view;doc.pages[doc.active]=p;sel.clear();joined(p);commit();refreshAll();}else{doc.pages.push(p);joined(p);commit();switchPage(doc.pages.length-1);}requestAnimationFrame(()=>fit());toast(t.name+' added');});}
 // Import from text: a dialog with an example topology. Keys typed in the box stay in the box
 // (except Escape), so editor shortcuts do not fire while typing.
 function openFromText(){
@@ -4294,7 +4331,7 @@ autoLayout=function(kind,dir='LR'){
  * each cable uses those near its two ends and a sample of those between (pick). Running totals (sums) tell whether
  * a shape stands in a stretch that is stepped over.
  */
-const ROUTE={gap:18,near:8,lanes:[28,38],bend:45,share:.6,label:1.5,cells:4e6,all:150,reach:280,between:30};
+const ROUTE={gap:18,near:8,lanes:[28,38],bend:45,share:.6,label:30,cells:4e6,all:150,reach:280,between:30};
 
 // Everything the bends depend on: where the ends are to each other, their size and ports, and the first bend.
 function routeMark(e,p){const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||!e.pts.length)return 0;let h=7;
@@ -4307,17 +4344,41 @@ function shapesHit(pts,boxes){let n=0;for(const b of boxes){const x1=b.x+1,y1=b.
     for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];if(Math.max(a.x,c.x)>x1&&Math.min(a.x,c.x)<x2&&Math.max(a.y,c.y)>y1&&Math.min(a.y,c.y)<y2){n++;break;}}}return n;}
 
 // Give every elbow connector in edges that would hit a shape a way around. Returns how many got one.
-function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+ms;
+function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,ms),t=sideBySide(p,edges);if(edges===p.edges)placeLabels(p);return n+t;}
+
+// The size of the label on a cable, as edgeMarkup draws it.
+function cableLabel(e,p=pg()){const fs=e.style.fs||11,d=shownData(e,p),L=e.label?String(e.label).split('\n'):[],m=[d.proto,d.attack].filter(Boolean);if(!L.length&&!m.length)return null;return{w:Math.max(...L.map(t=>measure(t,fs,true)),...m.map(t=>t.length*(fs-1)*.6))+12,h:(L.length+m.length)*fs*1.25+6};}
+// Several cables between the same two shapes that face each other: side by side, or they would look like one.
+function sideBySide(p,edges){const twins=new Map(),want=new Set(edges);for(const e of p.edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||[e.s.port,e.t.port].some(q=>q&&q!=='auto')||!visible(e,p))continue;const k=[e.s.id,e.t.id].sort().join(' ');if(!twins.has(k))twins.set(k,[]);twins.get(k).push(e);}
+  let done=0,solid=null;for(const T of twins.values()){if(T.length<2||T.length>12||!T.some(e=>want.has(e)))continue;const a=nodeById(T[0].s.id,p),b=nodeById(T[0].t.id,p);if(!a||!b||a.rot||b.rot)continue;const ca=center(a),cb=center(b),down=Math.abs(cb.y-ca.y)>Math.abs(cb.x-ca.x);if(Math.abs(down?ca.x-cb.x:ca.y-cb.y)>12)continue;
+    const[u,l]=(down?ca.y<cb.y:ca.x<cb.x)?[a,b]:[b,a],under=down&&nameBox(u),from=(down?(under?under.y+under.h+2:u.y+u.h):u.x+u.w)+18,to=(down?l.y:l.x)-18;if(to<from-14)continue;const S=T.map(e=>cableLabel(e,p)),step=Math.max(24,...S.map(q=>q?(down?q.w:q.h)+6:0)),mid=down?(ca.x+cb.x)/2:(ca.y+cb.y)/2;
+    solid=solid||boxIndex(p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).flatMap(n=>[Object.assign({n},nodeBox(n)),...(nameBox(n)?[Object.assign({n},nameBox(n))]:[])]));const lanes=T.map((e,i)=>mid+(i-(T.length-1)/2)*step);if(lanes.some(v=>[from,(from+to)/2,to].some(w=>solid(down?{x:v,y:w}:{x:w,y:v},8).some(o=>o.n!==a&&o.n!==b&&boxNear(down?{x:v,y:w}:{x:w,y:v},o)<8))))continue;
+    T.forEach((e,i)=>{const v=lanes[i],q=[from,Math.max(from,to)].map(w=>down?{x:v,y:w}:{x:w,y:v});if(e.s.id!==u.id)q.reverse();e.pts=Math.abs(v-mid)<1?[{x:(q[0].x+q[1].x)/2,y:(q[0].y+q[1].y)/2}]:q;e.auto=routeMark(e,p);done++;});}
+  return done;}
+// A label that would cover a shape, a name or another label moves along its cable. Places chosen by
+// the user stay: labelAuto remembers what was set here.
+// Pages that have just joined the document: the names of their VLANs are known only now, so labels are placed again.
+function joined(...pages){try{syncVlans();}catch(_){}pages.forEach(placeLabels);}
+function placeLabels(p){const S=boxIndex(p.nodes.filter(n=>n.type!=='text'&&visible(n,p)).flatMap(n=>n.kind==='container'?titleBoxes(n):[nodeBox(n),nameBox(n)].filter(Boolean)),120),put=new Map(),key=(x,y)=>Math.floor(x/200)+' '+Math.floor(y/200),near=q=>{const o=[];for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)o.push(...put.get(key(q.x+i*200,q.y+j*200))||[]);return o;},add=b=>{const k=key(b.x+b.w/2,b.y+b.h/2);if(!put.has(k))put.set(k,[]);put.get(k).push(b);};
+  _ends.p=null;const L=[],lines=[];let order=0;for(const e of p.edges){if(!visible(e,p))continue;order++;const g=edgeGeom(e,p).pts;for(let i=1;i<g.length;i++)lines.push({x:Math.min(g[i-1].x,g[i].x),y:Math.min(g[i-1].y,g[i].y),w:Math.abs(g[i].x-g[i-1].x),h:Math.abs(g[i].y-g[i-1].y),a:g[i-1],b:g[i],order});const z=cableLabel(e,p),d=shownData(e,p);for(const[t,end]of[[d.sport,false],[d.tport,true]]){const q=nameSpot(t,e,p,g,end,e.style.sw||1.75);if(q)add({x:q.x-q.w/2,y:q.y-q.h/2,w:q.w,h:q.h});}if(!z)continue;const at=t=>{const q=pointAt(g,t);return{x:q.x-z.w/2,y:q.y-z.h/2,w:z.w,h:z.h};};if(e.labelPos!=null&&e.labelPos!==e.labelAuto)add(at(e.labelPos));else L.push({e,at,order,len:polyLen(g)});}
+  const cover=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));L.sort((a,b)=>a.len-b.len);if(L.length>4000)return;
+  const cross=boxIndex(lines,160);   // cables drawn later would cross the label out
+  for(const{e,at,order}of L){let best=.5,low=Infinity;for(const t of[.5,.42,.58,.34,.66,.26,.74,.18,.82,.9]){const b=at(t),c={x:b.x+b.w/2,y:b.y+b.h/2},A=b.w*b.h;let v=Math.abs(t-.5)*.4;for(const o of S(c,Math.max(b.w,b.h)/2))v+=cover(b,o)/A*8;for(const o of near(c))v+=cover(b,o)/A*9;if(v<low)for(const o of cross(c,Math.max(b.w,b.h)/2))if(o.order>order&&shapesHit([o.a,o.b],[b])){v+=.6;break;}if(v<low-1e-6){low=v;best=t;}if(low<.02)break;}
+    if(best!==.5)e.labelPos=e.labelAuto=best;else if(e.labelAuto!=null){delete e.labelPos;delete e.labelAuto;}add(at(best));}}
+function routeCables(p,edges,ms){const end=performance.now()+ms;
   let solid=p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).map(n=>({n,...nodeBox(n)}));
   // Something with several shapes on it (a floor plan) is a background.
   if(solid.length<4000)solid=solid.filter(b=>{let k=0;if(b.w*b.h>40000)for(const o of solid)if(o!==b&&inside(o,b)&&++k>1)return false;return true;});
+  // A cable that runs through the name under an icon is worth a better way, too. Those
+  // come last: on a large page the time goes to cables that run through a shape first.
+  const under=new Map(solid.map(b=>[b.n.id,nameBox(b.n)])),names=[...under.values()].filter(Boolean).map(b=>({x:b.x+2,y:b.y+2,w:b.w-4,h:b.h-4})),bad=pts=>shapesHit(pts,solid)*10+shapesHit(pts,names),from_=(n,side)=>{const q=portPos(n,side),b=side==='s'&&under.get(n.id);return b?Object.assign(q,{y:b.y+b.h+2}):q;};
   const todo=[],calm=[];
   for(const e of edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||a.rot||b.rot)continue;
-    e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=shapesHit(pts,solid);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
+    e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=bad(pts);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
   if(!todo.length)return 0;
   // The lines: through the middle of every shape (ports) and beside it, with a few lanes for parallel cables.
-  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])if(q&&q!=='auto'){const k=portPos(n,q);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}
-  const axis=(o,s,lanes)=>{const must=new Set(fixed.map(k=>k[o])),more=[];for(const b of solid){must.add(b[o]+b[s]/2);must.add(b[o]-G);must.add(b[o]+b[s]+G);for(const l of lanes)more.push(b[o]-l,b[o]+b[s]+l);}
+  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])if(q&&q!=='auto'){const k=from_(n,q);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}
+  const axis=(o,s,lanes)=>{const must=new Set(fixed.map(k=>k[o])),more=[];for(const b of solid){const u=under.get(b.n.id),low=u&&o==='y'?u.y+u.h+2:b[o]+b[s];must.add(b[o]+b[s]/2);must.add(b[o]-G);must.add(low+G);for(const l of lanes)more.push(b[o]-l,low+l);if(u&&o==='x'&&u.w>b.w+2*G-4)more.push(u.x-6,u.x+u.w+6);}   // below a name, not through it
     const v=[...must].sort((x,y)=>x-y),out=[...v];for(const m of more){let lo=0,hi=v.length;while(lo<hi){const k=(lo+hi)>>1;if(v[k]<m)lo=k+1;else hi=k;}if(!(lo<v.length&&v[lo]-m<6)&&!(lo>0&&m-v[lo-1]<6))out.push(m);}
     out.sort((x,y)=>x-y);return out.filter((x,i)=>!i||x-out[i-1]>.01);};
   let X=axis('x','w',ROUTE.lanes),Y=axis('y','h',ROUTE.lanes);if(X.length*Y.length>ROUTE.cells){X=axis('x','w',[]);Y=axis('y','h',[]);}const W=X.length,H=Y.length;if(W*H>ROUTE.cells)return 0;
@@ -4326,7 +4387,7 @@ function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+m
   const wall=[new Uint8Array(W*H),new Uint8Array(W*H)],used=[new Uint8Array(W*H),new Uint8Array(W*H)];
   const mark=(b,near,bit)=>{const x1=b.x-near,x2=b.x+b.w+near,y1=b.y-near,y2=b.y+b.h+near,i0=Math.max(0,at(X,x1)-1),j0=Math.max(0,at(Y,y1)-1);
     for(let j=j0;j<H&&Y[j]<y2;j++)for(let i=i0;i<W&&X[i]<x2;i++){const c=j*W+i;if(Y[j]>y1&&i+1<W&&X[i+1]>x1)wall[0][c]|=bit;if(X[i]>x1&&j+1<H&&Y[j+1]>y1)wall[1][c]|=bit;}};
-  for(const b of solid){mark(b,ROUTE.near,1);mark(labelBox(b.n),-2,2);}
+  for(const b of solid){mark(b,ROUTE.near,1);const u=under.get(b.n.id);if(u)mark({x:u.x,y:u.y,w:u.w,h:u.h+15},-2,2);}   // and a little air below the name
   const use=pts=>{for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],v=Math.abs(a.x-b.x)<1,V=v?X:Y,L=v?Y:X,c=v?a.x:a.y,lo=v?Math.min(a.y,b.y):Math.min(a.x,b.x),hi=v?Math.max(a.y,b.y):Math.max(a.x,b.x);
       for(let i=at(V,c-4);i<V.length&&V[i]<=c+4;i++)for(let j=at(L,lo);j<L.length&&L[j]<hi-.5;j++){const q=v?j*W+i:i*W+j;if(used[+v][q]<9)used[+v][q]++;}}};
   calm.forEach(use);
@@ -4336,7 +4397,7 @@ function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+m
   const pick=(V,a,b,reach)=>{if(V.length<=ROUTE.all)return[...V.keys()];const a1=Math.min(...a)-reach,a2=Math.max(...a)+reach,b1=Math.min(...b)-reach,b2=Math.max(...b)+reach,lo=Math.min(a2,b2),hi=Math.max(a1,b1);
     const mid=hi>lo?at(V,hi)-at(V,lo):0,every=Math.ceil(mid/ROUTE.between)||1,out=[];for(let i=at(V,Math.min(a1,b1));i<V.length&&V[i]<=Math.max(a2,b2);i++){const v=V[i];if((v>=a1&&v<=a2)||(v>=b1&&v<=b2)||i%every===0)out.push(i);}return out;};
   let cost=new Float32Array(0),from,seen;let run=0,done=0;
-  const ends=(n,port)=>(port&&port!=='auto'?[port]:['n','e','s','w']).map(k=>{const q=portPos(n,k);if(Math.abs(q.dx)+Math.abs(q.dy)!==1)return null;const x=q.x+q.dx*G,y=q.y+q.dy*G,i=at(X,x),j=at(Y,y);
+  const ends=(n,port)=>(port&&port!=='auto'?[port]:['n','e','s','w']).map(k=>{const q=from_(n,k);if(Math.abs(q.dx)+Math.abs(q.dy)!==1)return null;const x=q.x+q.dx*G,y=q.y+q.dy*G,i=at(X,x),j=at(Y,y);
       return i<W&&j<H&&Math.abs(X[i]-x)<.02&&Math.abs(Y[j]-y)<.02?{q,c:j*W+i,dir:q.dx?0:1}:null;}).filter(Boolean);
   const find=(A,B,b,reach)=>{const px=l=>l.map(k=>X[k.c%W]),py=l=>l.map(k=>Y[(k.c/W)|0]),I=pick(X,px(A),px(B),reach),J=pick(Y,py(A),py(B),reach),w=I.length,h=J.length;
     if(cost.length<w*h*2){cost=new Float32Array(w*h*2);from=new Int32Array(w*h*2);seen=new Int32Array(w*h*2);run=0;}run++;const own=k=>J.indexOf((k.c/W)|0)*w+I.indexOf(k.c%W);
@@ -4351,12 +4412,12 @@ function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+m
         visit(to*2+dir,g+len*(1+ROUTE.label*label+ROUTE.share*Math.min(3,used[dir][p]))+(dir===d?0:ROUTE.bend),s);};
       if(i+1<w)step(c+1,0,y*W+x,y*W+I[i+1],I[i+1]-x);if(i)step(c-1,0,y*W+I[i-1],y*W+x,x-I[i-1]);if(j+1<h)step(c+w,1,y*W+x,J[j+1]*W+x,J[j+1]-y);if(j)step(c-w,1,J[j-1]*W+x,y*W+x,y-J[j-1]);}
     return null;};
-  todo.sort((a,b)=>a.far-b.far);const aim=todo.length>600?1.3:1;   // leaning towards the goal is faster, with more bends
+  todo.sort((a,b)=>(b.hit>9)-(a.hit>9)||a.far-b.far);const aim=todo.length>600?1.3:1;   // leaning towards the goal is faster, with more bends
   for(const{e,a,b,hit}of todo){const plain=()=>{e.pts=[];delete e.auto;use(edgeGeom(e,p).pts);};if(performance.now()>end){plain();continue;}
     const A=ends(a,e.s.port),B=ends(b,e.t.port),box=nodeBox(b),r=A.length&&B.length&&(find(A,B,box,ROUTE.reach)||find(A,B,box,ROUTE.reach*4));if(!r){plain();continue;}
     const s=r.path[0],q=A.find(k=>Math.abs(X[k.c%W]-s.x)<.02&&Math.abs(Y[(k.c/W)|0]-s.y)<.02).q,all=simplify([q,...r.path,r.t.q]),R=v=>Math.round(v*100)/100;
     e.pts=(all.length>2?all.slice(1,-1):[{x:(all[0].x+all[1].x)/2,y:(all[0].y+all[1].y)/2}]).map(k=>({x:R(k.x),y:R(k.y)}));
-    const pts=edgeGeom(e,p).pts;if(shapesHit(pts,solid)<hit){e.auto=routeMark(e,p);use(pts);done++;}else plain();}
+    const pts=edgeGeom(e,p).pts;if(bad(pts)<hit){e.auto=routeMark(e,p);use(pts);done++;}else plain();}
   return done;}
 
 // Before a change is recorded: connectors whose bends no longer fit get new ones.
@@ -4665,7 +4726,7 @@ importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'')
     // The short notation (a -> b : label) when every line fits it, otherwise the reader for notes.
     const T=/^\s*(?:\{\\rtf|<)/.test(s)?null:parseTopology(s),L=s.split('\n').filter(l=>l.trim()&&!/^\s*#/.test(l)),fits=L.filter(l=>l.length<3000&&/->|<-|--|^\s*zone\s|\[[\w -]+\]|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/i.test(l)).length;if(T&&T.nodes.size&&!T.skipped.length&&fits*2>=L.length&&!readAscii(raw)&&!/\.(md|html?|rtf|log)$/.test(nm)){buildFromText(s,true);return;}
     await importNotes(raw,name);
-  }catch(err){say(err.message||err);}};
+  }catch(err){say(plainError(err));}};
 
 /*
  * Files of other diagram tools. Each reader (jd_office.js, je_boards.js, jf_lang.js, jg_xml.js, jh_notes.js,
@@ -4682,6 +4743,12 @@ importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'')
  * everything else that is left out is counted with lose() and reported.
  */
 const FILE_READERS=[];   // {id, name, test(c), read(c) -> {pages, lost}}; c = {name, ext, text, zip, json, xml}
+// What went wrong, in words for the user. The details of an internal error go to the console.
+function plainError(err){const m=String(err&&err.message||err);if(err instanceof RangeError||/call stack|too much recursion/i.test(m)){console.warn(err);return'it is nested too deeply';}if(err instanceof TypeError||err instanceof ReferenceError){console.warn(err);return'it is damaged, or not what its name says';}return m;}
+// The smallest x or y. Math.min(...list) fails with some 100,000 entries.
+const least=(L,k)=>{let m=Infinity;for(const o of L)if(o[k]<m)m=o[k];return m;};
+// Browsers need a time that grows with the square of the depth to read nested HTML: 11 s for 20,000 levels.
+function deepHtml(t,most=3000){let d=0;for(let i=t.indexOf('<');i>=0;i=t.indexOf('<',i+1)){const c=t.charCodeAt(i+1)|32;if(t[i+1]==='/')d=Math.max(0,d-1);else if(c>96&&c<123&&!/^(?:br|hr|img|input|meta|link|col|area|wbr|source)\b/i.test(t.substr(i+1,7))&&++d>most)return true;}return false;}
 const lose=(lost,what,n=1)=>{lost.set(what,(lost.get(what)||0)+n);};
 
 /* ---------- reading ---------- */
@@ -4737,7 +4804,7 @@ function graphPage(g,lost){checkSize(g.nodes.length,g.edges.length);const p=newP
   const layer=i=>(p.layers[i]||p.layers.find(l=>l.id===p.activeLayer)||p.layers[0]).id,free=g.nodes.filter(n=>!known(n.x)||!known(n.y)),placed=g.nodes.length>0&&!free.length;
   const parents=new Set(g.nodes.map(n=>n.parent).filter(x=>x!=null)),ids=new Map(),made=[],zones=[],parentOf=new Map();
   // Drawings in other units arrive with shapes of a few pixels or a few thousand.
-  let sc=1,ox=0,oy=0;if(placed){const ws=g.nodes.filter(n=>!n.zone&&n.w>0).map(n=>Math.max(n.w,n.h)).sort((a,b)=>a-b),m=ws[ws.length>>1]||100;if(m<24||m>700)sc=110/m;const pts=[...g.nodes,...g.edges.flatMap(e=>[e.s,e.t,...e.pts||[]].filter(q=>q&&known(q.x)))];ox=40-Math.min(...pts.map(q=>q.x))*sc;oy=40-Math.min(...pts.map(q=>q.y))*sc;}
+  let sc=1,ox=0,oy=0;if(placed){const ws=g.nodes.filter(n=>!n.zone&&n.w>0).map(n=>Math.max(n.w,n.h)).sort((a,b)=>a-b),m=ws[ws.length>>1]||100;if(m<24||m>700)sc=110/m;const pts=[...g.nodes,...g.edges.flatMap(e=>[e.s,e.t,...e.pts||[]].filter(q=>q&&known(q.x)))];ox=40-least(pts,'x')*sc;oy=40-least(pts,'y')*sc;}
   const X=v=>Math.round(v*sc+ox),Y=v=>Math.round(v*sc+oy);
   // Plain boxes become icons when this is about infrastructure: at least half of them name a device.
   const plain=g.nodes.filter(n=>!n.shape&&!n.lib&&!n.zone&&!n.src&&!n.cells&&!parents.has(n.id)),first=n=>String(n.label||'').split('\n')[0],infra=!placed&&plain.length>0&&plain.filter(n=>n.hint&&guessIcon(n.hint)||guessIcon(first(n))).length*2>=plain.length;
@@ -4912,7 +4979,7 @@ function readExcalidraw(o){const lost=new Map(),els=listOf(o.elements).filter(e=
     else if(/frame$/.test(e.type))g.nodes.push(Object.assign({id:e.id,zone:true,label:String(e.name||'Frame'),stroke:'#64748b'},box(e)));
     else if(e.type==='image'){const src=dataImage(files[e.fileId]?.dataURL);if(!src)lose(lost,'pictures that are not in the file');g.nodes.push(Object.assign({id:e.id,label:src?'':'picture',src,dash:src?'':'4 4'},box(e)));}
     else if(e.type==='arrow'||e.type==='line'){const pts=(Array.isArray(e.points)?e.points:[]).filter(q=>Array.isArray(q)&&q.length>1&&q.every(Number.isFinite)).map(q=>({x:numOr(e.x)+q[0],y:numOr(e.y)+q[1]}));if(pts.length<2)continue;const A=pts[0],B=pts[pts.length-1];
-      if(e.type==='line'&&pts.length>3&&Math.hypot(A.x-B.x,A.y-B.y)<9){g.nodes.push(Object.assign({id:e.id,label},st(e),{x:Math.min(...pts.map(q=>q.x)),y:Math.min(...pts.map(q=>q.y)),w:Math.abs(numOr(e.width,1)),h:Math.abs(numOr(e.height,1))}));continue;}
+      if(e.type==='line'&&pts.length>3&&Math.hypot(A.x-B.x,A.y-B.y)<9){g.nodes.push(Object.assign({id:e.id,label},st(e),{x:least(pts,'x'),y:least(pts,'y'),w:Math.abs(numOr(e.width,1)),h:Math.abs(numOr(e.height,1))}));continue;}
       const to=(b,q)=>{let x=isObj(b)&&by.get(b.elementId);if(x&&x.type==='text'&&x.containerId&&by.has(x.containerId))x=by.get(x.containerId);return x&&!/^(arrow|line|freedraw)$/.test(x.type)?x.id:q;};
       g.edges.push(Object.assign({s:to(e.startBinding,A),t:to(e.endBinding,B),label,start:EXC_ARROW[e.startArrowhead]||'none',end:EXC_ARROW[e.endArrowhead]||'none'},st(e),e.elbowed?{route:'ortho',pts:pts.slice(1,-1)}:e.roundness&&pts.length>2?{route:'curved',pts:pts.slice(1,-1)}:lineRoute(pts)));}
     else if(e.type==='freedraw')lose(lost,'freehand strokes');else lose(lost,'elements of the type '+String(e.type).slice(0,20));}
@@ -4986,7 +5053,7 @@ FILE_READERS.push(
 // Tags out, line breaks and entities in: labels in DOT, PlantUML and Mermaid may hold a little HTML.
 // Only what is really formatting goes: a name such as “db <test>” keeps its brackets.
 const HTML_TAG=/<(?!\/?(?:\w+:)?(?:a|b|big|blockquote|body|br|center|code|del|div|em|font|foreignObject|h[1-6]|head|hr|html|i|iframe|img|ins|kbd|li|mark|ol|p|pre|richcontent|s|samp|script|small|span|strike|strong|style|sub|sup|svg|table|tbody|td|tfoot|th|thead|tr|tt|u|ul)(?=[\s>/])|!--)/gi;
-const tagless=t=>{const d=new DOMParser().parseFromString(String(t).replace(HTML_TAG,'&lt;').replace(/<br\s*\/?>|<\/tr>|<\/p>|<hr\s*\/?>/gi,'\n').replace(/<\/t[dh]>/gi,' '),'text/html');d.querySelectorAll('script,style').forEach(e=>e.remove());return d.body.textContent.split('\n').map(l=>l.replace(/[ \t]+/g,' ').trim()).filter((l,i,a)=>l||i&&i<a.length-1).join('\n').trim();};
+const tagless=t=>{if(String(t).length>20000&&deepHtml(String(t)))return String(t).replace(/<[^<>]*>/g,' ').replace(/\s+/g,' ').trim();const d=new DOMParser().parseFromString(String(t).replace(HTML_TAG,'&lt;').replace(/<br\s*\/?>|<\/tr>|<\/p>|<hr\s*\/?>/gi,'\n').replace(/<\/t[dh]>/gi,' '),'text/html');d.querySelectorAll('script,style').forEach(e=>e.remove());return d.body.textContent.split('\n').map(l=>l.replace(/[ \t]+/g,' ').trim()).filter((l,i,a)=>l||i&&i<a.length-1).join('\n').trim();};
 const unq=s=>{s=String(s||'').trim();return/^".*"$/s.test(s)?s.slice(1,-1):s;};
 // Nodes and links collected by name. A name used twice is one node.
 function bag(name,dir){const g={name,dir,nodes:[],edges:[],notes:[]},by=new Map();return{g,by,node(id,x={}){let n=by.get(id);if(!n){n={id,label:id};by.set(id,n);g.nodes.push(n);}for(const k in x)if(x[k]!=null&&x[k]!=='')n[k]=x[k];return n;},link(s,t,x={}){g.edges.push(Object.assign({s,t,start:'none',end:'arrow'},x));}};}
@@ -5208,12 +5275,15 @@ const segNear=(q,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,l=dx*dx+dy*dy,t=l?clamp(((q.
 const boxNear=(q,b)=>Math.hypot(Math.max(b.x-q.x,0,q.x-b.x-b.w),Math.max(b.y-q.y,0,q.y-b.y-b.h));
 // boxes: {x,y,w,h,shape,fill,stroke,…}; lines: {pts,start,end,…}; texts: {x,y,text,fs} with the middle of the text.
 // tol: how far a line may end from the box it belongs to.
-function assemble({boxes,lines,texts,name,tol=12},lost=new Map()){const g={name,nodes:[],edges:[],notes:[]};const area=b=>b.w*b.h,plain=c=>!c||c==='none'||c==='transparent',all=[...boxes,...lines.flatMap(l=>l.pts.map(q=>({x:q.x,y:q.y,w:0,h:0}))),...texts.map(t=>({x:t.x,y:t.y,w:0,h:0}))];if(!all.length)return g;const U=unionBox(all);
+// Which boxes are near a point, without asking all of them.
+function boxIndex(list,size=160){const M=new Map(),wide=[],c=v=>Math.floor(v/size);for(const b of list){const x0=c(b.x),x1=c(b.x+b.w),y0=c(b.y),y1=c(b.y+b.h);if(!((x1-x0+1)*(y1-y0+1)<=64)){wide.push(b);continue;}for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){const k=x+' '+y;if(!M.has(k))M.set(k,[]);M.get(k).push(b);}}
+  return(q,m=0)=>{const S=new Set(wide);for(let x=c(q.x-m);x<=c(q.x+m);x++)for(let y=c(q.y-m);y<=c(q.y+m);y++)for(const b of M.get(x+' '+y)||[])S.add(b);return[...S].sort((a,b)=>a.w*a.h-b.w*b.h);};}
+function assemble({boxes,lines,texts,name,tol=12},lost=new Map()){checkSize(boxes.length,lines.length);const g={name,nodes:[],edges:[],notes:[]};const area=b=>b.w*b.h,plain=c=>!c||c==='none'||c==='transparent',all=[...boxes,...lines.flatMap(l=>l.pts.map(q=>({x:q.x,y:q.y,w:0,h:0}))),...texts.map(t=>({x:t.x,y:t.y,w:0,h:0}))];if(!all.length)return g;const U=unionBox(all);
   // The sheet itself, doubles (a shadow, a fill and an outline) and tiny marks are not shapes.
   boxes=boxes.filter(b=>b.key||!(area(b)>=.9*U.w*U.h&&boxes.length>1&&plain(b.stroke)));
   // A borderless patch on a cable with a text on it is the background of the label.
-  boxes=boxes.filter(b=>b.key||b.src||!plain(b.stroke)||b.h>44||!texts.some(t=>boxNear(t,b)<2)||!lines.some(l=>lineNear({x:b.x+b.w/2,y:b.y+b.h/2},l.pts)<Math.max(5,b.h*.4)&&[l.pts[0],l.pts[l.pts.length-1]].every(q=>boxNear(q,b)>6)));const heads=boxes.filter(b=>!b.key&&!b.src&&Math.max(b.w,b.h)<16),big=boxes.filter(b=>b.key||b.src||Math.max(b.w,b.h)>=16),keep=[];
-  for(const b of big){const d=b.key?-1:keep.findIndex(k=>!k.key&&Math.abs(k.x-b.x)<5&&Math.abs(k.y-b.y)<5&&Math.abs(k.w-b.w)<8&&Math.abs(k.h-b.h)<8);if(d<0)keep.push(b);else{const k=keep[d];if(b.fill&&b.fill!=='none'&&(!k.fill||k.fill==='none'))k.fill=b.fill;if(b.stroke&&b.stroke!=='none'&&(!k.stroke||k.stroke==='none'))k.stroke=b.stroke;if(b.src)k.src=b.src;if(k.shape==='rect'&&b.shape)k.shape=b.shape;}}
+  boxes=boxes.filter(b=>b.key||b.src||!plain(b.stroke)||b.h>44||!texts.some(t=>boxNear(t,b)<2)||!lines.some(l=>lineNear({x:b.x+b.w/2,y:b.y+b.h/2},l.pts)<Math.max(5,b.h*.4)&&[l.pts[0],l.pts[l.pts.length-1]].every(q=>boxNear(q,b)>6)));const heads=boxes.filter(b=>!b.key&&!b.src&&Math.max(b.w,b.h)<16),big=boxes.filter(b=>b.key||b.src||Math.max(b.w,b.h)>=16),keep=[],spot=new Map(),cell=(b,i=0,j=0)=>(Math.floor(b.x/5)+i)+' '+(Math.floor(b.y/5)+j);
+  for(const b of big){let k=null;if(!b.key)for(let i=-1;i<2&&!k;i++)for(let j=-1;j<2&&!k;j++)k=(spot.get(cell(b,i,j))||[]).find(k=>Math.abs(k.x-b.x)<5&&Math.abs(k.y-b.y)<5&&Math.abs(k.w-b.w)<8&&Math.abs(k.h-b.h)<8);if(!k){keep.push(b);if(!b.key){const c=cell(b);if(!spot.has(c))spot.set(c,[]);spot.get(c).push(b);}}else{if(b.fill&&b.fill!=='none'&&(!k.fill||k.fill==='none'))k.fill=b.fill;if(b.stroke&&b.stroke!=='none'&&(!k.stroke||k.stroke==='none'))k.stroke=b.stroke;if(b.src)k.src=b.src;if(k.shape==='rect'&&b.shape)k.shape=b.shape;}}
   // Arrow heads drawn as open strokes: two short lines, or one with a corner, that meet at the end of a longer line.
   {const gone=new Set(),short=lines.filter(l=>!l.link&&polyLen(l.pts)<52),turn=(q,a,b)=>{const c=((a.x-q.x)*(b.x-q.x)+(a.y-q.y)*(b.y-q.y))/((Math.hypot(a.x-q.x,a.y-q.y)*Math.hypot(b.x-q.x,b.y-q.y))||1);return Math.acos(clamp(c,-1,1))*180/Math.PI;};
     if(short.length&&short.length<4000)for(const l of lines){if(gone.has(l)||l.link)continue;const len=polyLen(l.pts);if(len<28)continue;for(const side of['start','end']){const P=side==='end'?[...l.pts].reverse():l.pts,q=P[0];let back=P[1],d=0;for(let i=1;i<P.length&&d<18;i++){d+=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y);back=P[i];}
@@ -5222,18 +5292,21 @@ function assemble({boxes,lines,texts,name,tol=12},lost=new Map()){const g={name,
         if(hands.includes(1)&&hands.includes(-1)){hit.forEach(s=>gone.add(s));if(!l[side]||l[side]==='none')l[side]='arrow';}}}
     if(gone.size)lines=lines.filter(l=>!gone.has(l));}
   const ends=lines.flatMap(l=>[[l,'start',l.pts[0]],[l,'end',l.pts[l.pts.length-1]]]);for(const h of heads){const c={x:h.x+h.w/2,y:h.y+h.h/2};let best=null,d=14;for(const e of ends){const k=boxNear(e[2],h);if(k<d){d=k;best=e;}}if(best){if(!best[0][best[1]]||best[0][best[1]]==='none')best[0][best[1]]=h.shape==='circle'||h.shape==='ellipse'?'circle':h.shape==='diamond'?'diamond':'arrow';best[0].pts[best[1]==='start'?0:best[0].pts.length-1]=c;}}
-  keep.forEach((b,i)=>{b.id='b'+i;b.t=b.own?[...b.own]:[];b.zone=b.is==='zone'||b.is!=='node'&&!b.src&&keep.some(o=>o!==b&&area(o)<.8*area(b)&&o.x>=b.x-2&&o.y>=b.y-2&&o.x+o.w<=b.x+b.w+2&&o.y+o.h<=b.y+b.h+2);});const small=[...keep].sort((a,b)=>area(a)-area(b)),left=[],byKey=new Map(keep.filter(b=>b.key).map(b=>[b.key,b.id]));for(const l of lines)if(l.own&&l.own.length)l.t=[...l.own];
-  for(const t of texts){if(!t.text.trim())continue;const b=small.find(b=>t.x>=b.x-1&&t.x<=b.x+b.w+1&&t.y>=b.y-1&&t.y<=b.y+b.h+1);if(b&&!b.zone)b.t.push(t);else left.push([t,b]);}
+  const mids=new Map(),mc=v=>Math.floor(v/120);for(const o of keep){const k=mc(o.x+o.w/2)+' '+mc(o.y+o.h/2);if(!mids.has(k))mids.set(k,[]);mids.get(k).push(o);}
+  const holds=b=>{const yes=o=>o!==b&&area(o)<.8*area(b)&&o.x>=b.x-2&&o.y>=b.y-2&&o.x+o.w<=b.x+b.w+2&&o.y+o.h<=b.y+b.h+2,x0=mc(b.x),x1=mc(b.x+b.w),y0=mc(b.y),y1=mc(b.y+b.h);if(!((x1-x0+1)*(y1-y0+1)<mids.size))return keep.some(yes);for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)if((mids.get(x+' '+y)||[]).some(yes))return true;return false;};
+  keep.forEach((b,i)=>{b.id='b'+i;b.t=b.own?[...b.own]:[];b.zone=b.is==='zone'||b.is!=='node'&&!b.src&&holds(b);});const small=[...keep].sort((a,b)=>area(a)-area(b)),left=[],zones=keep.filter(b=>b.zone);let near_=boxIndex(keep);const byKey=new Map(keep.filter(b=>b.key).map(b=>[b.key,b.id]));for(const l of lines)if(l.own&&l.own.length)l.t=[...l.own];
+  for(const t of texts){if(!t.text.trim())continue;const b=near_(t,1).find(b=>t.x>=b.x-1&&t.x<=b.x+b.w+1&&t.y>=b.y-1&&t.y<=b.y+b.h+1);if(b&&!b.zone)b.t.push(t);else left.push([t,b]);}
   // A small box with a text that sits on the upper edge of an area is its caption or tab.
-  for(const b of[...keep]){if(b.key||b.zone||b.src||b.h>36||!b.t.length)continue;const z=keep.find(z=>z!==b&&z.zone&&!z.t.length&&z.y-b.y-b.h<12&&z.y-b.y-b.h>-6&&b.x>=z.x-12&&b.x+b.w<=z.x+z.w+12&&b.w<z.w*.9);if(z&&!lines.some(l=>[l.pts[0],l.pts[l.pts.length-1]].some(q=>boxNear(q,b)<8))){z.t=b.t;keep.splice(keep.indexOf(b),1);small.splice(small.indexOf(b),1);}}
+  for(const b of[...keep]){if(b.key||b.zone||b.src||b.h>36||!b.t.length)continue;const z=zones.find(z=>z!==b&&!z.t.length&&z.y-b.y-b.h<12&&z.y-b.y-b.h>-6&&b.x>=z.x-12&&b.x+b.w<=z.x+z.w+12&&b.w<z.w*.9);if(z&&!lines.some(l=>[l.pts[0],l.pts[l.pts.length-1]].some(q=>boxNear(q,b)<8))){z.t=b.t;keep.splice(keep.indexOf(b),1);small.splice(small.indexOf(b),1);}}
+  near_=boxIndex(keep);
   const join=T=>{const rows=[];for(const t of[...T].sort((a,b)=>a.y-b.y||a.x-b.x)){const r=rows.find(r=>Math.abs(r[0].y-t.y)<(t.fs||13)*.55);if(r)r.push(t);else rows.push([t]);}return rows.map(r=>r.sort((a,b)=>a.x-b.x).map(t=>t.text.trim()).join(' ')).join('\n');};
   // Text over the upper edge or in a corner names a zone; text beside a line names the connector; the rest stays text.
-  for(const[t,z]of left){if(z&&z.zone&&(t.y<z.y+Math.max(30,(t.fs||13)*2.2)||t.y>z.y+z.h-26)&&lines.every(l=>lineNear(t,l.pts)>6)){z.t.push(t);continue;}const fs=t.fs||12,half=measure(t.text,fs)/2,cap=keep.find(b=>b.zone&&!b.t.length&&t.y<b.y+3&&t.y>b.y-fs*2&&t.x-half*.7>=b.x-4&&t.x+half*.7<=b.x+b.w+4);if(cap){cap.t.push(t);continue;}
-    let best=null,d=Math.max(16,fs*1.4);for(const l of lines){if(l.own&&l.own.length)continue;const k=Math.min(lineNear(t,l.pts),...[-1,-.5,.5,1].map(f=>lineNear({x:t.x+f*half,y:t.y},l.pts)+3));if(k<d){d=k;best=l;}}if(best)(best.t=best.t||[]).push(t);else{const under=small.find(b=>!b.zone&&!b.t.length&&(b.src||b.w<=110&&b.h<=110)&&Math.abs(t.x-b.x-b.w/2)<b.w*.7&&t.y>b.y+b.h&&t.y<b.y+b.h+26);if(under)under.t.push(t);else g.nodes.push({id:'t'+g.nodes.length,label:t.text.trim(),shape:'text',x:t.x-measure(t.text,t.fs||13)/2-3,y:t.y-(t.fs||13)*.75,w:measure(t.text,t.fs||13)+6,h:(t.fs||13)*1.5,fs:t.fs,text:t.color});}}
+  for(const[t,z]of left){if(z&&z.zone&&(t.y<z.y+Math.max(30,(t.fs||13)*2.2)||t.y>z.y+z.h-26)&&lines.every(l=>lineNear(t,l.pts)>6)){z.t.push(t);continue;}const fs=t.fs||12,half=measure(t.text,fs)/2,cap=zones.find(b=>!b.t.length&&t.y<b.y+3&&t.y>b.y-fs*2&&t.x-half*.7>=b.x-4&&t.x+half*.7<=b.x+b.w+4);if(cap){cap.t.push(t);continue;}
+    let best=null,d=Math.max(16,fs*1.4);for(const l of lines){if(l.own&&l.own.length)continue;const k=Math.min(lineNear(t,l.pts),...[-1,-.5,.5,1].map(f=>lineNear({x:t.x+f*half,y:t.y},l.pts)+3));if(k<d){d=k;best=l;}}if(best)(best.t=best.t||[]).push(t);else{const under=near_(t,40).find(b=>!b.zone&&!b.t.length&&(b.src||b.w<=110&&b.h<=110)&&Math.abs(t.x-b.x-b.w/2)<b.w*.7&&t.y>b.y+b.h&&t.y<b.y+b.h+26);if(under)under.t.push(t);else g.nodes.push({id:'t'+g.nodes.length,label:t.text.trim(),shape:'text',x:t.x-measure(t.text,t.fs||13)/2-3,y:t.y-(t.fs||13)*.75,w:measure(t.text,t.fs||13)+6,h:(t.fs||13)*1.5,fs:t.fs,text:t.color});}}
   for(const b of keep)g.nodes.push({id:b.id,zone:b.zone,label:join(b.t),x:b.x,y:b.y,w:b.w,h:b.h,rot:b.rot,shape:b.shape,fill:b.fill,stroke:b.stroke,dash:b.dash,sw:b.sw,src:b.src,fs:b.t[0]?.fs,text:b.t[0]?.color,crop:b.crop});
-  const hit=q=>{const near=small.filter(b=>boxNear(q,b)<=tol&&!(b.zone&&q.x>b.x+tol&&q.x<b.x+b.w-tol&&q.y>b.y+tol&&q.y<b.y+b.h-tol));near.sort((a,b)=>(a.zone?1:0)-(b.zone?1:0)||boxNear(q,a)-boxNear(q,b)||area(a)-area(b));return near[0];};
+  const hit=q=>{const near=near_(q,tol).filter(b=>boxNear(q,b)<=tol&&!(b.zone&&q.x>b.x+tol&&q.x<b.x+b.w-tol&&q.y>b.y+tol&&q.y<b.y+b.h-tol));near.sort((a,b)=>(a.zone?1:0)-(b.zone?1:0)||boxNear(q,a)-boxNear(q,b)||area(a)-area(b));return near[0];};
   // Some programs leave a gap before the shape: follow the line a little further.
-  const aim=P=>{const q=P[0];let p=P[1],d=0;for(let i=1;i<P.length&&d<10;i++){d+=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y);p=P[i];}const l=Math.hypot(q.x-p.x,q.y-p.y);if(!l)return null;for(let k=tol;k<=36;k+=3){const o={x:q.x+(q.x-p.x)/l*k,y:q.y+(q.y-p.y)/l*k},b=small.find(b=>!b.zone&&o.x>=b.x&&o.x<=b.x+b.w&&o.y>=b.y&&o.y<=b.y+b.h);if(b)return b;}return null;};
+  const aim=P=>{const q=P[0];let p=P[1],d=0;for(let i=1;i<P.length&&d<10;i++){d+=Math.hypot(P[i].x-P[i-1].x,P[i].y-P[i-1].y);p=P[i];}const l=Math.hypot(q.x-p.x,q.y-p.y);if(!l)return null;for(let k=tol;k<=36;k+=3){const o={x:q.x+(q.x-p.x)/l*k,y:q.y+(q.y-p.y)/l*k},b=near_(o).find(b=>!b.zone&&o.x>=b.x&&o.x<=b.x+b.w&&o.y>=b.y&&o.y<=b.y+b.h);if(b)return b;}return null;};
   const named=k=>byKey.get(k)||byKey.get(k.replace(/:[^:]*$/,''))||byKey.get(k.replace(/:[^:]*:[^:]*$/,''));
   for(const l of lines)if(l.link){l.sid=l.link.from&&named(l.link.from);l.tid=l.link.to&&named(l.link.to);if(l.link.both)for(const m of l.link.both.matchAll(/-[->]/g)){const a=named(l.link.both.slice(0,m.index)),b=named(l.link.both.slice(m.index+2));if(a&&b){l.sid=a;l.tid=b;break;}}}
   for(const l of lines){const A=l.pts[0],B=l.pts[l.pts.length-1],near=(q,P)=>{const h=hit(q);return(h&&!h.zone?h:aim(P)||h)?.id;},a=l.sid||near(A,l.pts),b=l.tid||near(B,[...l.pts].reverse());if(a&&a===b&&polyLen(l.pts)<40)continue;const r=l.curved?{route:'curved',pts:l.pts.length>2?[l.pts[l.pts.length>>1]]:[]}:lineRoute(l.pts);g.edges.push(Object.assign({s:a||A,t:b||B,label:l.t?join(l.t):l.label||'',start:l.start||'none',end:l.end||'none',stroke:l.stroke,dash:l.dash,sw:l.sw},a&&b&&a!==b&&l.pts.length<=2?{route:'straight',pts:[]}:r));}
@@ -5305,11 +5378,11 @@ function readSvg(root){const lost=new Map(),main={boxes:[],lines:[],texts:[]},ru
     const words=o.texts.map(t=>{const w=measure(t.text,t.fs||13);return{x:t.x-w/2,y:t.y-(t.fs||13)*.7,w,h:(t.fs||13)*1.4};}),all=unionBox([...o.boxes,...pts].length?[...o.boxes,...pts]:words);if(!all)return;const inked=o.boxes.filter(b=>!b.src),big=[...inked].sort((a,b)=>A(b)-A(a))[0],pic=o.boxes.find(b=>b.src);
     let b=big&&A(big)>=.55*A(all)?big:!big&&pic?pic:Object.assign({shape:o.boxes.length||pts.length?'rect':'text',fill:big?big.fill:'none',stroke:o.lines[0]?.stroke||big?.stroke||'none',sw:1},all);
     if(r.note)b.shape='note';main.boxes.push(Object.assign(b,{key:r.key,is:o.nested?'shape':r.k,own:o.texts}));if(pic&&pic!==b)main.boxes.push(pic);};
-  let count=0;const walk=(e,M,up,depth)=>{const t=e.localName;if(depth>200||SVG_SKIP.test(t)&&t!=='symbol'||++count>60000)return;const s=style(e,up);if(s.display==='none'||s.visibility==='hidden'||parseFloat(s.opacity)===0)return;now=e;M=mxMul(M,svgMatrix(e.getAttribute('transform')));
+  let count=0;const walk=(e,M,up,depth)=>{const t=e.localName;if(depth>200||SVG_SKIP.test(t)&&t!=='symbol'||++count>60000){if(count===60001)lose(lost,'everything after the first 60,000 parts');return;}const s=style(e,up);if(s.display==='none'||s.visibility==='hidden'||parseFloat(s.opacity)===0)return;now=e;M=mxMul(M,svgMatrix(e.getAttribute('transform')));
     // An icon inside the drawing: only its place counts.
     if(t==='svg'&&depth&&!d2&&!e.querySelector('text,foreignObject')&&L(e,'width',999)<=160&&L(e,'height',999)<=160){lose(lost,'icons drawn inside shapes');if(own){const w=L(e,'width'),h=L(e,'height'),c=mxAt(M,L(e,'x')+w/2,L(e,'y')+h/2);own.boxes.push({x:c.x-w/2,y:c.y-h/2,w,h,shape:'rect',fill:'none',stroke:'none'});}return;}
     if(t==='g'||t==='a'||t==='svg'||t==='switch'||t==='symbol'){if(t==='svg'&&depth)M=mxMul(M,[1,0,0,1,L(e,'x'),L(e,'y')]);const role=t!=='svg'&&(!own||own.role.k!=='label')&&svgRole(e,d2,mm),outer=own;if(role){if(own)own.nested=true;own={role,boxes:[],lines:[],texts:[]};}for(const c of e.children)walk(c,M,s,depth+1);if(role){const o=own;own=outer;close(o);}}
-    else if(t==='use'){const r=ids.get((xat(e,'href')||'').replace(/^#/,''));if(r&&depth<40){const N=mxMul(M,[1,0,0,1,L(e,'x'),L(e,'y')]);if(r.localName==='symbol'){for(const c of r.children)walk(c,N,s,depth+20);}else walk(r,N,s,depth+20);}}
+    else if(t==='use'){const r=ids.get((xat(e,'href')||'').replace(/^#/,''));if(r&&depth<160){const N=mxMul(M,[1,0,0,1,L(e,'x'),L(e,'y')]);if(r.localName==='symbol'){for(const c of r.children)walk(c,N,s,depth+20);}else walk(r,N,s,depth+20);}}
     else if(t==='rect'){const w=L(e,'width'),h=L(e,'height');if(w>0&&h>0&&(s.fill!=='none'&&s.fill!=='transparent'||s.stroke&&s.stroke!=='none'))box(M,L(e,'x'),L(e,'y'),w,h,L(e,'rx')||L(e,'ry')?'rounded':'rect',s);}
     else if(t==='circle'){const r=L(e,'r');if(r>0)box(M,L(e,'cx')-r,L(e,'cy')-r,2*r,2*r,'circle',s);}else if(t==='ellipse')box(M,L(e,'cx')-L(e,'rx'),L(e,'cy')-L(e,'ry'),2*L(e,'rx'),2*L(e,'ry'),'ellipse',s);
     else if(t==='line')line([mxAt(M,L(e,'x1'),L(e,'y1')),mxAt(M,L(e,'x2'),L(e,'y2'))],Object.assign({},s,{stroke:s.stroke||'#000000'}));
@@ -5375,8 +5448,11 @@ const nameLike=s=>{s=s.trim();return s.length>0&&s.length<=70&&s.split(/\s+/).le
 
 function plainText(t){t=String(t).replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ').replace(/^\uFEFF/,'');
   if(/^\s*\{\\rtf/.test(t)){t=t.replace(/\{\\\*[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g,'').replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict)[^{}]*(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}[^{}]*)*\}/g,'').replace(/\\u(-?\d+)\??/g,(m,n)=>String.fromCharCode((+n+65536)%65536)).replace(/\\'([0-9a-f]{2})/gi,(m,h)=>new TextDecoder('windows-1252').decode(new Uint8Array([parseInt(h,16)]))).replace(/\\(?:par|line|row)\b ?/g,'\n').replace(/\\(?:tab|cell)\b ?/g,'\t').replace(/\\[a-z]+-?\d* ?|[{}]/gi,'').replace(/\\([\\{}])/g,'$1');}
-  else if(/<(?:html|body|table|ul|ol|p|div|h[1-6]|br)\b/i.test(t.slice(0,20000))&&/<\/\w+>/.test(t)){const d=new DOMParser().parseFromString(t,'text/html'),out=[],line=e=>e.textContent.replace(/\s+/g,' ').trim(),go=(e,depth)=>{for(const c of e.childNodes){if(c.nodeType===3){const v=c.data.replace(/\s+/g,' ').trim();if(v)out.push(v);continue;}if(c.nodeType!==1)continue;const n=c.localName;if(/^(script|style|head|svg|noscript|template)$/.test(n))continue;if(n==='table'){out.push('');for(const r of c.querySelectorAll('tr'))out.push([...r.children].map(line).join('\t'));out.push('');}else if(/^h[1-6]$/.test(n))out.push('#'.repeat(+n[1])+' '+line(c));
-        else if(n==='ul'||n==='ol'){for(const li of c.children){const own=[...li.childNodes].filter(x=>!(x.nodeType===1&&/^(ul|ol)$/.test(x.localName))).map(x=>x.textContent).join(' ').replace(/\s+/g,' ').trim();if(own)out.push('  '.repeat(depth)+'- '+own);for(const s of li.children)if(/^(ul|ol)$/.test(s.localName))go({childNodes:[s]},depth+1);}}else if(/^(p|li|dt|dd|pre|blockquote)$/.test(n)&&!c.querySelector('ul,ol,table,p'))out.push(n==='pre'?c.textContent:line(c));else go(c,depth);}};go(d.body,0);t=out.join('\n');}
+  else if(/<(?:html|body|table|ul|ol|p|div|h[1-6]|br)\b/i.test(t.slice(0,20000))&&/<\/\w+>/.test(t)){if(deepHtml(t))throw new Error('it is nested too deeply');const d=new DOMParser().parseFromString(t,'text/html'),out=[],line=e=>e.textContent.replace(/\s+/g,' ').trim(),
+      // The words of a list item without those of the lists in it, which follow on their own. Every node is read once.
+      split=(e,subs)=>{let s='';for(const x of e.childNodes){if(x.nodeType===3)s+=x.data;else if(x.nodeType===1&&!/^(script|style)$/.test(x.localName)){if(/^(ul|ol|li)$/.test(x.localName))subs.push(x);else s+=' '+split(x,subs)+' ';}}return s;},
+      items=(L,depth)=>{for(const li of L){if(/^(ul|ol)$/.test(li.localName)){items(li.children,depth+1);continue;}const subs=[],own=split(li,subs).replace(/\s+/g,' ').trim();if(own)out.push('  '.repeat(Math.min(depth,100))+'- '+own);for(const s of subs)items(/^(ul|ol)$/.test(s.localName)?s.children:[s],depth+1);}},go=(e,depth)=>{for(const c of e.childNodes){if(c.nodeType===3){const v=c.data.replace(/\s+/g,' ').trim();if(v)out.push(v);continue;}if(c.nodeType!==1)continue;const n=c.localName;if(/^(script|style|head|svg|noscript|template)$/.test(n))continue;if(n==='table'){out.push('');for(const r of c.querySelectorAll('tr'))out.push([...r.children].map(line).join('\t'));out.push('');}else if(/^h[1-6]$/.test(n))out.push('#'.repeat(+n[1])+' '+line(c));
+        else if(n==='ul'||n==='ol')items(c.children,depth);else if(/^(p|li|dt|dd|pre|blockquote)$/.test(n)&&!c.querySelector('ul,ol,table,p'))out.push(n==='pre'?c.textContent:line(c));else go(c,depth);}};go(d.body,0);t=out.join('\n');}
   return gridTables(t);}
 // +----+----+ tables, as databases print them, become lines with tabs.
 function gridTables(t){const L=t.split('\n'),out=[];for(let i=0;i<L.length;i++){const m=L[i].match(/^\s*(\+(?:[-=]+\+){2,})\s*$/);if(!m){out.push(L[i]);continue;}const at=[...L[i]].map((c,k)=>c==='+'?k:-1).filter(k=>k>=0);let j=i;const rows=[];while(j<L.length&&/^\s*[+|].*[+|]\s*$/.test(L[j])&&at.every(k=>/[+|]/.test(L[j][k]||''))){if(!/^\s*\+[-=+]+\s*$/.test(L[j]))rows.push(at.slice(1).map((k,q)=>L[j].slice(at[q]+1,k).trim()).join('\t'));j++;}
@@ -5570,7 +5646,7 @@ async function importFile(f,dropped=false){const name=f.name||'',ext=readerFor('
     if(startsWith(b,0x89,0x50,0x4e,0x47)||startsWith(b,0xff,0xd8,0xff)||startsWith(b,0x47,0x49,0x46,0x38)||startsWith(b,0x52,0x49,0x46,0x46)&&b[8]===0x57){if(dropped)return readImage(f);return openPicture(f);}
     if(/^image\//.test(f.type)&&!/svg/.test(f.type))return dropped?readImage(f):openPicture(f);
     await importText(decodeText(b),name);
-  }catch(err){say(err.message||err);}}
+  }catch(err){say(plainError(err));}}
 fileAny.accept='.json,.drawio,.xml,.svg,.csv,.tsv,.txt,.mmd,.mermaid,.md,.yaml,.yml,.vsdx,.vsdm,.pptx,.odg,.odp,.fodg,.xlsx,.docx,.excalidraw,.tldr,.canvas,.gliffy,.dot,.gv,.puml,.plantuml,.iuml,.pu,.d2,.graphml,.gexf,.gml,.bpmn,.opml,.mm,.xmind,.html,.htm,.log,.rtf,.png,.jpg,.jpeg,.webp,.gif,text/*,image/*,application/json';
 
 // Pasted text that holds a diagram: files of other tools are read at once, notes with structure on request.
@@ -6191,11 +6267,14 @@ const _rndS0=renderSome;renderSome=function(){_vpal=null;return _rndS0.apply(thi
 // VLAN" an access link takes its VLAN's colour, a trunk is drawn thicker and a mismatch turns red
 // and dashed. During a highlight, links without the VLAN fade to 12 % opacity. The connector is
 // copied before these changes, so the document itself is never modified by rendering.
+// A copy of a cable with its interface and VLAN names filled in.
+function withNet(e,p){const anyIf=e.data&&(e.data.sif||e.data.tif||e.data.vlan),lines=p.settings?.vlanLines;if(!anyIf&&!lines)return e;const k=edgeNet(e,p),d=Object.assign({},e.data);
+  const onPort=(id,pt)=>typeof portOf==='function'&&!!portOf(nodeById(id,p),pt);if(!d.sport&&k.sI&&!onPort(e.s.id,e.s.port))d.sport=ifLabel(k.sI);if(!d.tport&&k.tI&&!onPort(e.t.id,e.t.port))d.tport=ifLabel(k.tI);
+  if(k.text)d.proto=[e.data?.proto,typeof vlanLabel==='function'?vlanLabel(k):k.text].filter(Boolean).join(' · ');return Object.assign({},e,{data:d});}
+shownData=(e,p)=>withNet(e,p).data||{};
 const _em0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){
   const st=p.settings||{};const anyIf=e.data&&(e.data.sif||e.data.tif||e.data.vlan);if(!anyIf&&!st.vlanLines&&!hlVlan)return _em0(e,p,forExport,z,hops);
-  const k=edgeNet(e,p);const v=Object.assign({},e,{data:Object.assign({},e.data),style:Object.assign({},e.style)});
-  const onPort=(id,pt)=>typeof portOf==='function'&&!!portOf(nodeById(id,p),pt);if(!v.data.sport&&k.sI&&!onPort(e.s.id,e.s.port))v.data.sport=ifLabel(k.sI);if(!v.data.tport&&k.tI&&!onPort(e.t.id,e.t.port))v.data.tport=ifLabel(k.tI);
-  if(k.text&&(st.vlanLines||anyIf))v.data.proto=[e.data?.proto,typeof vlanLabel==='function'?vlanLabel(k):k.text].filter(Boolean).join(' · ');
+  const k=edgeNet(e,p);const v=Object.assign({},withNet(e,p),{style:Object.assign({},e.style)});
   if(st.vlanLines&&(!e.style.stroke||e.style.stroke==='auto')){if(k.mismatch){v.style.stroke='#dc4a4a';v.style.dash=v.style.dash||'6 4';}else if(k.vlans&&k.vlans.size===1&&!k.trunk)v.style.stroke=vlanColor([...k.vlans][0]);else if(k.trunk)v.style.sw=(e.style.sw||1.75)+1.5;}
   if(hlVlan&&!forExport&&!(k.vlans&&k.vlans.has(hlVlan)))v.style.opacity=Math.min(e.style.opacity??1,.12);
   return _em0(v,p,forExport,z,hops);};
@@ -6827,10 +6906,12 @@ const _nmT0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){if(tagHidde
   if(hlTag&&hlTag.g!=='vlan'&&!forExport&&!itemTagIds(n,groupById(hlTag.g)||{tags:[]},p).includes(hlTag.id))m=`<g opacity="${n.kind==='container'?.35:.16}">${m}</g>`;return m;};
 // Connectors: hidden ones render nothing, tag names join the label, and highlights fade the rest.
 // The connector is copied before changes, so rendering never modifies the document.
-const _emT0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){if(tagHidden(e,p))return'';let v=e;
-  const gen=TG().filter(g=>g.kind!=='vlan');const names=[];for(const g of gen){if(!g.chips)continue;for(const id of itemTagIds(e,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)names.push(t.name);}}
+function cableTags(e,p){const names=[];for(const g of TG()){if(g.kind==='vlan'||!g.chips)continue;for(const id of itemTagIds(e,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)names.push(t.name);}}return names;}
+const withTags=(e,p)=>{const names=cableTags(e,p);return names.length?Object.assign({},e,{data:Object.assign({},e.data,{proto:[e.data?.proto,names.join(', ')].filter(Boolean).join(' · ')})}):e;};
+const _sdT0=shownData;shownData=(e,p)=>_sdT0(withTags(e,p),p);
+const _emT0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){if(tagHidden(e,p))return'';let v=withTags(e,p);
   const dim=hlTag&&hlTag.g!=='vlan'&&!forExport&&!itemTagIds(e,groupById(hlTag.g)||{tags:[]},p).includes(hlTag.id);
-  if(names.length||dim){v=Object.assign({},e,{data:Object.assign({},e.data),style:Object.assign({},e.style)});if(names.length)v.data.proto=[e.data?.proto,names.join(', ')].filter(Boolean).join(' · ');if(dim)v.style.opacity=.12;}
+  if(dim)v=Object.assign({},v,{style:Object.assign({},e.style,{opacity:.12})});
   return _emT0(v,p,forExport,z,hops);};
 // Status bar: the highlighted tag and how many tags are hidden.
 const _usT0=updateStatus;updateStatus=function(){_usT0.apply(this,arguments);const s=$('#stVlan');if(!s)return;const hid=TG().reduce((a,g)=>a+g.tags.filter(t=>t.hidden).length,0);
@@ -7230,7 +7311,7 @@ TPL_CATS.find(c=>c[0]==='net')[2].push('office');TPL_CATS.find(c=>c[0]==='elec')
 /* Help → Add example pages: brings the samples into an existing document without replacing anything */
 // Help > Add example pages: append the office, sensor board and charts samples to the open
 // document as new pages (nothing is replaced).
-function addExamplePages(){const ids=['office','sensorboard','charts'];let k=0;for(const id of ids){const t=TEMPLATES.find(x=>x.id===id);if(!t)continue;const p=t.build();doc.pages.push(p);k++;}commit();switchPage(doc.pages.length-k);renderPages();requestAnimationFrame(()=>fit());toast(`Added ${k} example pages`);}
+function addExamplePages(){const ids=['office','sensorboard','charts'];let k=0;for(const id of ids){const t=TEMPLATES.find(x=>x.id===id);if(!t)continue;const p=t.build();doc.pages.push(p);joined(p);k++;}commit();switchPage(doc.pages.length-k);renderPages();requestAnimationFrame(()=>fit());toast(`Added ${k} example pages`);}
 (function(){const h=MENUS[6][1];MENUS[6][1]=()=>{const a=h();a.unshift({l:'Add example pages (office VLANs, circuit board, charts)',a:addExamplePages},'-');return a;};})();
 /*
  * t_more.js — more templates (Purdue model for ICS / OT, incident response per NIST SP 800-61r3,
@@ -7277,24 +7358,24 @@ TEMPLATES.push(
   const hub=add('i_net_hub',700,120,'SD-WAN hub (HQ)',{data:{host:'hq-edge',ip:'10.0.0.1',crit:'critical'}});const inet=add('i_net_globe',460,120,'Internet');const dc=add('i_compute_server',940,120,'HQ data centre',{data:{ip:'10.0.20.10'}});
   link(hub,inet,{sp:'w',tp:'e'});link(hub,dc,{sp:'e',tp:'w'});
   const sites=[['London','11'],['Leeds','12'],['Dublin','13']];
-  sites.forEach(([city,n],i)=>{const x0=60+i*460;add('z_site',0,0,`Branch: ${city}`,{box:[x0,300,420,520],style:{color:'#64748b'}});
+  sites.forEach(([city,n],i)=>{const x0=60+i*460;add('z_site',0,0,`Branch: ${city}`,{box:[x0,300,420,580],style:{color:'#64748b'}});
     const edge=add('i_net_sdwan',x0+210,370,`${city} edge`,{data:{host:`br${n}-edge`,ip:`10.${n}.10.1`}});const sw=add('i_net_switch',x0+210,490,`${city} switch`,{data:{host:`br${n}-sw`,ip:`10.${n}.10.2`,vlan:'10'}});
     link(hub,edge,{sp:'s',tp:'n',preset:'VPN tunnel',label:'IPsec overlay'});const tr=ifNew(edge,{name:'lan0',mode:'trunk',vlans:'10,20,30'});const up=ifNew(sw,{name:'uplink',mode:'trunk',vlans:'10,20,30'});link(edge,sw,{sp:'s',tp:'n',data:{sif:tr.id,tif:up.id}});
-    [['10','Staff','i_compute_desktop'],['20','Voice','i_compute_ipphone'],['30','Guest','i_compute_phone']].forEach(([v,nm,ic],k)=>{const z=add('z_vlan',0,0,nm,{box:[x0+15+k*133,600,125,200],style:{color:CB_PAL[k],tag:`VLAN ${v}`}});z.data={vlan:v,cidr:`10.${n}.${v}.0/24`,gateway:`10.${n}.${v}.1`};
-      const h=add(ic,x0+77+k*133,700,nm,{data:{ip:`10.${n}.${v}.${k?50:21}`}});const p=ifNew(sw,{name:'ge'+(k+1),mode:'access',vlan:v});link(sw,h,{sp:'s',tp:'n',data:{sif:p.id}});});});
+    [['10','Staff','i_compute_desktop'],['20','Voice','i_compute_ipphone'],['30','Guest','i_compute_phone']].forEach(([v,nm,ic],k)=>{const z=add('z_vlan',0,0,nm,{box:[x0+15+k*133,660,125,200],style:{color:CB_PAL[k],tag:`VLAN ${v}`}});z.data={vlan:v,cidr:`10.${n}.${v}.0/24`,gateway:`10.${n}.${v}.1`};
+      const h=add(ic,x0+77+k*133,760,nm,{data:{ip:`10.${n}.${v}.${k?50:21}`}});const p=ifNew(sw,{name:'ge'+(k+1),mode:'access',vlan:v});link(sw,h,{sp:'s',tp:'n',data:{sif:p.id}});});});
   add('s_note_basic',1460,420,'The same VLAN IDs repeat at every site, but each site has its own subnets (10.11.x, 10.12.x, 10.13.x). Tags group by VLAN; the network report keeps subnets per page and zone.',{w:280,h:140});
   return b.p;}},
  {id:'landingzone',name:'Cloud landing zone (multi-account)',desc:'Organisation root with security, infrastructure, workload and sandbox accounts; central audit logging, a network hub, and guardrails applied from the top.',build(){
   const b=TB('Cloud landing zone',{route:'ortho',arrow:'arrow'});const{add,link}=b;
-  const org=add('z_ca_account',0,0,'Organisation (management account)',{box:[20,20,1380,760]});const root=add('i_cloudarch_account',700,90,'Org root · guardrails',{data:{notes:'preventive policies + detective rules'}});
+  const org=add('z_ca_account',0,0,'Organisation (management account)',{box:[20,20,1380,800]});const root=add('i_cloudarch_account',700,90,'Org root · guardrails',{data:{notes:'preventive policies + detective rules'}});
   const ous=[['Security','#dc4a4a',60],['Infrastructure','#3b74e0',400],['Workloads','#23a06f',740],['Sandbox','#cf8d17',1080]];
-  ous.forEach(([n,c,x])=>add('z_group',0,0,`OU: ${n}`,{box:[x,170,300,580],style:{color:c}}));
-  const acct=(x,y,n,c)=>add('z_ca_account',0,0,n,{box:[x,y,260,240],style:{color:c}});
-  acct(80,220,'Log archive','#dc4a4a');acct(80,490,'Security tooling','#dc4a4a');acct(420,220,'Network hub','#3b74e0');acct(420,490,'Shared services','#3b74e0');acct(760,220,'Production','#23a06f');acct(760,490,'Development','#23a06f');acct(1100,220,'Sandbox','#cf8d17');
-  const logs=add('i_cloudarch_bucket',210,330,'Immutable log bucket',{data:{crit:'critical'}}),aud=add('i_cloudarch_cloudlog',210,410,'Org audit trail'),cspm=add('i_cloudarch_shieldcheck',150,610,'Posture (CSPM)'),siem=add('i_soc_siem',280,610,'SIEM');
-  const tgw=add('i_cloudarch_hub',550,320,'Transit hub'),egr=add('i_cloudarch_natinst',550,410,'Central egress'),dns=add('i_cloudarch_dns',490,610,'Private DNS'),idp=add('i_ident_idp',620,610,'SSO / IdP');
-  const app=add('i_cloudarch_container',830,330,'App services'),db=add('i_cloudarch_db',960,330,'Managed DB'),dev=add('i_cloudarch_container',890,610,'Dev services'),sb=add('i_cloudarch_lambda',1230,330,'Experiments');
-  const L=(a,c,o={})=>link(a,c,o);L(aud,logs,{sp:'n',tp:'s'});L(app,tgw,{sp:'w',tp:'e'});L(dev,tgw,{sp:'w',tp:'s'});L(tgw,egr,{sp:'s',tp:'n'});L(app,db,{sp:'e',tp:'w',preset:'Encrypted (TLS)'});
+  ous.forEach(([n,c,x])=>add('z_group',0,0,`OU: ${n}`,{box:[x,170,300,630],style:{color:c}}));
+  const acct=(x,y,n,c)=>add('z_ca_account',0,0,n,{box:[x,y,260,y<300?280:240],style:{color:c}});
+  acct(80,220,'Log archive','#dc4a4a');acct(80,540,'Security tooling','#dc4a4a');acct(420,220,'Network hub','#3b74e0');acct(420,540,'Shared services','#3b74e0');acct(760,220,'Production','#23a06f');acct(760,540,'Development','#23a06f');acct(1100,220,'Sandbox','#cf8d17');
+  const logs=add('i_cloudarch_bucket',210,300,'Immutable log bucket',{data:{crit:'critical'}}),aud=add('i_cloudarch_cloudlog',210,435,'Org audit trail'),cspm=add('i_cloudarch_shieldcheck',150,660,'Posture (CSPM)'),siem=add('i_soc_siem',280,660,'SIEM');
+  const tgw=add('i_cloudarch_hub',550,300,'Transit hub'),egr=add('i_cloudarch_natinst',550,435,'Central egress'),dns=add('i_cloudarch_dns',490,660,'Private DNS'),idp=add('i_ident_idp',620,660,'SSO / IdP');
+  const app=add('i_cloudarch_container',830,330,'App services'),db=add('i_cloudarch_db',960,330,'Managed DB'),dev=add('i_cloudarch_container',890,660,'Dev services'),sb=add('i_cloudarch_lambda',1230,330,'Experiments');
+  const L=(a,c,o={})=>link(a,c,o);L(aud,logs,{sp:'n',tp:'s'});L(app,tgw,{sp:'w',tp:'e'});L(dev,tgw,{sp:'w',tp:'e'});L(tgw,egr,{sp:'s',tp:'n'});L(app,db,{sp:'e',tp:'w',preset:'Encrypted (TLS)'});
   L(logs,siem,{sp:'e',tp:'n',label:'forward'});L(cspm,siem,{sp:'e',tp:'w'});[app,dev,sb,tgw].forEach(n=>L(n,aud,{sp:'n',tp:'e',style:{dash:'4 4'},label:''}));L(root,idp,{sp:'s',tp:'n',style:{dash:'5 4'},label:'identity'});
   add('s_note_basic',1480,300,'Every account sends audit logs to the log-archive account (write-once). Workloads reach the internet only through the hub’s central egress. Sandbox is outside the hub and has spend limits.',{w:260,h:150});
   return b.p;}},
@@ -7630,9 +7711,11 @@ const portEndsMode=p=>{const v=(p.settings||{}).portEnds;return v===false||v==='
 // Port names at line ends: 'auto' shows them only where ports are spaced widely enough for the
 // text.
 const endWanted=(n,id,mode)=>{const L=n&&portLayout(n);if(!L||!L.byId[id])return false;return mode==='on'||(mode==='auto'&&L.pitch>=Math.max(28,portShort(n,id).length*6.4));};
-const _emP0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){const mode=portEndsMode(p);if(mode==='off')return _emP0(e,p,forExport,z,hops);
-  const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);const sa=!e.data?.sport&&endWanted(a,e.s.port,mode),tb=!e.data?.tport&&endWanted(b,e.t.port,mode);if(!sa&&!tb)return _emP0(e,p,forExport,z,hops);
-  const v=Object.assign({},e,{data:Object.assign({},e.data)});if(sa)v.data.sport=portShort(a,e.s.port);if(tb)v.data.tport=portShort(b,e.t.port);return _emP0(v,p,forExport,z,hops);};
+function withPorts(e,p){const mode=portEndsMode(p);if(mode==='off')return e;
+  const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);const sa=!e.data?.sport&&endWanted(a,e.s.port,mode),tb=!e.data?.tport&&endWanted(b,e.t.port,mode);if(!sa&&!tb)return e;
+  const v=Object.assign({},e,{data:Object.assign({},e.data)});if(sa)v.data.sport=portShort(a,e.s.port);if(tb)v.data.tport=portShort(b,e.t.port);return v;}
+const _sdP0=shownData;shownData=(e,p)=>_sdP0(withPorts(e,p),p);
+const _emP0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){return _emP0(withPorts(e,p),p,forExport,z,hops);};
 /* a switch port with a matching interface gives the link its VLANs */
 // A connector on a switch port whose name matches one of the switch's interfaces is treated as
 // using that interface, so it gets the interface's VLANs.
@@ -7774,7 +7857,7 @@ const ppCSS=document.createElement('style');ppCSS.textContent=`.pplist{display:g
 TEMPLATES.push({id:'cabling',name:'Structured cabling (switch → patch panel → wall jacks)',desc:'An access switch patched to a 24-port panel, horizontal runs to wall plates on the office floor, and the devices on each jack. Every line lands on a real port; trace any run end to end.',build(){
   const b=TB('Structured cabling',{route:'ortho',arrow:'none',grid:'square'});const{p,add,link}=b;
   add('z_group',0,0,'Comms room · rack R1',{box:[20,20,660,330],style:{color:'#3b74e0'}});add('z_group',0,0,'Office floor 2',{box:[720,20,760,620],style:{color:'#23a06f'}});
-  const core=add('i_net_router',110,270,'Core / firewall',{data:{host:'core-fw',ip:'10.0.0.1'}});
+  const core=add('i_net_router',58,270,'Core / firewall',{data:{host:'core-fw',ip:'10.0.0.1'}});
   const sw=add('s_sw24_ports',380,250,'SW-ACC-01',{data:{host:'sw-acc-01',ip:'10.0.99.11'}});
   const pp=add('s_pp24_ports',380,110,'PP-A (Cat6)');
   sw.ifaces=[];const vl={1:'10',2:'10',3:'40',4:'10',5:'',6:'30'};for(let k=1;k<=24;k++)ifNew(sw,{name:'Gi1/0/'+k,mode:k===5?'trunk':'access',vlan:k===5?'99':vl[k]||'',vlans:k===5?'10,30,40,99':''});
@@ -9152,7 +9235,7 @@ function cleanItems(nodes,edges,map,layerIds){let fixed=0;const fixId=id=>{if(ty
   for(const e of edges){e.id=fixId(e.id);for(const end of['s','t']){const x=e[end];if(!plainObj(x)){e[end]={x:0,y:0};fixed++;continue;}
       if(x.id!=null){x.id=nid(x.id);if(!SAFE_ID.test(idStr(x.id))){e[end]={x:XY(x.x),y:XY(x.y)};fixed++;continue;}x.port=typeof x.port==='string'&&SAFE_PORT.test(x.port)?x.port:'auto';}else{e[end]={x:XY(x.x),y:XY(x.y)};}}
     e.pts=(Array.isArray(e.pts)?e.pts:[]).filter(plainObj).slice(0,2000).map(p=>({x:XY(p.x),y:XY(p.y)}));if(typeof e.route!=='string'||!/^\w{1,20}$/.test(e.route)||TRAP(e.route))e.route='ortho';if(e.auto!=null&&!Number.isInteger(e.auto))delete e.auto;
-    const before=JSON.stringify(e.style||{});e.style=cleanStyle(e.style);if(JSON.stringify(e.style)!==before)fixed++;if(e.labelPos!=null)e.labelPos=clamp(num(e.labelPos,.5),0,1);
+    const before=JSON.stringify(e.style||{});e.style=cleanStyle(e.style);if(JSON.stringify(e.style)!==before)fixed++;if(e.labelPos!=null)e.labelPos=clamp(num(e.labelPos,.5),0,1);if(e.labelAuto!=null&&typeof e.labelAuto!=='number')delete e.labelAuto;
     if(e.label!=null)e.label=cleanText(e.label);{const c=cleanData(e.data);e.data=c.o;fixed+=c.fixed;}if(e.layer!=null&&!SAFE_ID.test(idStr(e.layer))){e.layer=layerIds[0];fixed++;}
     if(e.tags!=null){e.tags=(Array.isArray(e.tags)?e.tags:[]).map(idStr).filter(x=>SAFE_ID.test(x));if(!e.tags.length)delete e.tags;}}
   for(const n of nodes){if(n.data&&n.data.link!=null&&!SAFE_ID.test(idStr(n.data.link)))delete n.data.link;}
@@ -9858,8 +9941,8 @@ function hlyBuild(spec,mode){if(!spec.counts)hlyResolve(spec);const main=newPage
   const meta=Object.assign({},mode==='replace'?{}:hlMeta(),{title:spec.meta.title,subtitle:spec.meta.subtitle,author:spec.meta.author,date:spec.meta.date,domain:spec.meta.domain,down:spec.meta.down,up:spec.meta.up,inet:spec.meta.inet});
   if(spec.forwards.length)meta.forwards=spec.forwards;if(spec.networks.length)meta.networks=spec.networks;if(spec.callouts&&spec.callouts.length)meta.callouts=spec.callouts;{const f=(spec.guestLinks||[]).filter(l=>!l._g);if(f.length)meta.flows=f.map(l=>({from:l.from,to:l.to,label:l.label,flow:l.flow||(l.medium==='vpn'?'VPN':''),color:l.color,dashed:l.dashed||l.medium==='vpn'?'true':''}));}const cm=hlCleanDocMeta(meta);
   if(mode==='replace'){const nd=newDoc();nd.title=spec.meta.title||'My Homelab';nd.pages=built;nd.active=Math.max(0,built.findIndex(q=>q.id===mainId));hlyUpsertVlans(nd,spec);if(cm.v)nd.homelab=cm.v;
-    if(typeof navStack!=='undefined')navStack.length=0;openDoc(nd,true);}
-  else{for(const q of built){q.name=uniquePageName(q.name);doc.pages.push(q);}hlyUpsertVlans(doc,spec);if(cm.v)doc.homelab=cm.v;
+    {const keep=doc;doc=nd;try{joined(...built);}finally{doc=keep;}}if(typeof navStack!=='undefined')navStack.length=0;openDoc(nd,true);}
+  else{for(const q of built){q.name=uniquePageName(q.name);doc.pages.push(q);}hlyUpsertVlans(doc,spec);if(cm.v)doc.homelab=cm.v;joined(...built);
     if(typeof navStack!=='undefined')navStack.length=0;switchPage(doc.pages.findIndex(q=>q.id===mainId));commit();}
   try{renderPages();renderLegend();}catch(_){}setTimeout(()=>fit(),40);
   return{main:doc.pages.find(q=>q.id===mainId),pages:built.length,fixed:clean.fixed};}
@@ -10350,7 +10433,7 @@ function vrName(n){const p=n.split('.'),tld=p[p.length-1].toLowerCase();if(VR_PU
 // addresses are masked (public ones only, or all of them keeping the last number) and so are global
 // IPv6 addresses; MAC addresses are masked; identifying SSIDs become "Wi-Fi n" consistently (generic
 // names such as "Guest" or "IoT" stay); e-mail addresses become name@redacted.
-function vrRedactor(m,R){const dom=(m.meta.domain||'').toLowerCase().trim().replace(/^\.+|\.+$/g,'');
+function vrRedactor(m,R){const any=Object.keys(R).some(k=>R[k]);const dom=(m.meta.domain||'').toLowerCase().trim().replace(/^\.+|\.+$/g,'');
   /* no lookbehind anywhere in this file: Safari before 16.4 rejects it, and in a regex literal that stops the whole app loading.
      The character before a match is captured instead and put back. */
   const reDom=dom&&R.domain&&dom!=='redacted.com'?new RegExp('(^|[^\\w-])'+vrReEsc(dom)+'(?![\\w-])','gi'):null;
@@ -10360,7 +10443,10 @@ function vrRedactor(m,R){const dom=(m.meta.domain||'').toLowerCase().trim().repl
   const reSsid=names.size?new RegExp('(^|[^\\w-])('+[...names.keys()].sort((a,b)=>b.length-a.length).map(vrReEsc).join('|')+')(?![\\w-])','gi'):null;const lower=new Map([...names].map(([k,v])=>[k.toLowerCase(),v]));
   const v6=(s,a)=>{if(!(s.includes('::')||s.split(':').length===8))return s;if(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s))return s;const parts=s.split(':');const first=parseInt(parts[0]||'0',16);
     const global=parts[0]!==''&&first>=0x2000&&first<=0x3fff;if(R.allip)return'x:x::'+(parts[parts.length-1]||'x');if(R.mac&&/^[0-9a-f]{0,2}ff$/i.test(parts[parts.length-3]||'')&&/^fe[0-9a-f]{2}$/i.test(parts[parts.length-2]))return parts[0]+'::x';   /* made from the MAC */return global?'x:x::x':s;};
-  const f=s=>{if(typeof s!=='string'||!s||s.startsWith('data:image/'))return s;let t=s;if(R.owner)t=t.replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})*/g,'name@redacted');
+  const f=s=>{if(typeof s!=='string'||!s||s.startsWith('data:image/'))return s;let t=s;
+    // Passwords and keys, always: "password: x", "PSK=x", and the ones inside links.
+    if(any)t=t.replace(/\b(pass(?:word|wd|phrase|code)|pwd|psk|secret|token|api[ _-]?key|private[ _-]?key|community(?: string)?|credentials?)(\s*[:=]\s*|\s+is\s+(?=\S*[\d!@#$%&*?]))(?:"[^"\n]{3,200}"|'[^'\n]{3,200}'|[^\s"',;]{3,})/gi,(m0,k,sep)=>k+sep+'hidden').replace(/(\b[a-z][a-z0-9+.-]{1,12}:\/\/)[^\s/@]{1,200}@/gi,'$1');
+    if(R.owner)t=t.replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})*/g,'name@redacted');
     if(reDom)t=t.replace(reDom,(m0,pre)=>pre+'redacted.com');if(R.domain)t=t.replace(VR_NAME,(m0,pre,n)=>pre+vrName(n));
     if(R.mac)t=t.replace(/\b[0-9a-f]{12}\b/gi,x=>/[a-f]/i.test(x)&&/\d/.test(x)?'xxxxxxxxxxxx':x).replace(/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,'xx:xx:xx:xx:xx:xx').replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,'xxxx.xxxx.xxxx');
     if(R.allip||R.publicip){t=t.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g,(ip,a,b,c,d)=>{if(R.allip)return`x.x.x.${d}`;return VR_PRIV(ip)?ip:'x.x.x.x';});
@@ -10372,8 +10458,8 @@ function vrRedactor(m,R){const dom=(m.meta.domain||'').toLowerCase().trim().repl
   return{f,on:Object.keys(R).filter(k=>R[k]),ssids:names.size};}
 // Apply redaction to a copy of the whole model (every string except ids, colours and enum fields),
 // before anything is drawn, so nothing unredacted can reach the poster.
-function vrRedact(m,R){const X=vrRedactor(m,R);const seen=new WeakMap();const keep=new Set(['icon','key','hostKey','pageId','nodeId','color','id','role','gkind','expose','medium','speed','mode']);
-  const walk=(v,k)=>{if(typeof v==='string')return keep.has(k)?v:X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));if(v&&typeof v==='object'){if(seen.has(v))return seen.get(v);const o={};seen.set(v,o);for(const[kk,vv]of Object.entries(v))o[kk]=kk==='icon'||kk==='key'||kk==='hostKey'||kk==='pageId'||kk==='nodeId'?vv:walk(vv,kk);return o;}return v;};
+function vrRedact(m,R){const X=vrRedactor(m,R),sets=setIcons();const seen=new WeakMap();const keep=new Set(['icon','key','hostKey','pageId','nodeId','color','id','role','gkind','expose','medium','speed','mode']);
+  const walk=(v,k)=>{if(typeof v==='string')return keep.has(k)?v:X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));if(v&&typeof v==='object'){if(seen.has(v))return seen.get(v);const o={};seen.set(v,o);for(const[kk,vv]of Object.entries(v))o[kk]=kk==='icon'&&X.on.length&&vv&&picHidden(vv.src,sets)?Object.assign({},vv,{src:''}):kk==='icon'||kk==='key'||kk==='hostKey'||kk==='pageId'||kk==='nodeId'?vv:walk(vv,kk);return o;}return v;};
   const out=walk(m);if(R.owner)for(const d of out.devices){d.owner='';for(const g of d.guests)g.owner='';}
   if(R.domain&&out.meta.domain)out.meta.domain='redacted.com';out._redact=X;return out;}
 /* ---------- the poster ---------- */
@@ -10964,19 +11050,35 @@ const _vrB0=vrBuild;vrBuild=function(opt){const f={board:vbBoard,catalogue:vbCat
 /* ---------- redaction for ordinary exports ---------- */
 // Choices in the Export dialog. "basic" hides what identifies you or can be attacked from outside;
 // "all" also hides private addressing.
-const SHARE_LEVELS=[['none','Nothing: export as it is'],['basic','Domain, public IPs, MACs, Wi-Fi names, owners and e-mails'],['all','The above and all private IP addresses']];
+const SHARE_LEVELS=[['none','Nothing: export as it is'],['basic','Domain, public IPs, MACs, Wi-Fi names, people, passwords and pictures'],['all','The above and all private IP addresses']];
 // The same list as a form field, and its last choice, for every dialog that exports.
 const shareLevel=()=>{const v=LS.get('patchbay.share');return SHARE_LEVELS.some(([k])=>k===v)?v:'none';};
-const shareField=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+// Pictures can show anything, so they are left out unless the user keeps them for this one export. Icons of an icon set
+// and drawings without a word in them are no risk.
+let keepPics=false;
+function picWords(src){if(!/^data:image\/svg/i.test(src))return true;let t='';try{const i=src.indexOf(','),b=decodeURIComponent(src.slice(i+1));t=/;base64/i.test(src.slice(0,i))||/^[A-Za-z0-9+/=\s]+$/.test(b)?new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s+/g,'')),c=>c.charCodeAt(0))):b;}catch(_){return true;}return/<(?:\w+:)?(?:text|image|foreignObject|title|desc|script)\b|<!--/i.test(t);}
+const setIcons=()=>new Set(LIB.filter(i=>i.kind==='image'&&i.src).map(i=>i.src));
+const picHidden=(src,sets)=>!keepPics&&/^data:image\//i.test(src||'')&&!sets.has(src)&&picWords(src);
+const ownPictures=()=>{const S=setIcons();return doc.pages.reduce((n,p)=>n+p.nodes.filter(o=>o.kind==='image'&&/^data:image\//i.test(o.src||'')&&!S.has(o.src)&&picWords(o.src)).length,0);};
+document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-keeppics]'))keepPics=e.target.checked;});
+const shareField=id=>{keepPics=false;const n=ownPictures();return shareSelect(id)+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything</label>`:'');};
+const shareSelect=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
 // A redacted copy of the document, made with the visual report's redactor, so all exports hide the same things.
 // Every text goes through it except the few keys that are references inside the file. Owners and links are
 // emptied when owners / domains are hidden; a field called mac is masked whatever it looks like. Embedded
-// pictures are left alone (a picture can show anything: look at it).
+// pictures are left out, see picHidden.
 const REDACT_REF=new Set(['id','kind','type','layer','group','parent','port','route','src','pageId','nodeId','activeLayer']);
-function redactDoc(X){const on=new Set(X.on);
-  const walk=(v,k)=>{if(typeof v==='string')return!v||REDACT_REF.has(k)?v:(k==='owner'||k==='author')&&on.has('owner')?'':k==='url'&&on.has('domain')?'':k==='mac'&&on.has('mac')?'xx:xx:xx:xx:xx:xx':X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));
+const FIELD_PERSON=/\b(owner|contact|responsib\w*|assign\w*|admin(istrator)?|author|e-?mail|phone|tel(ephone)?|mobile|person|people|technician|engineer|manager|customer|client|user(name)?|login)\b/i,FIELD_SECRET=/passw|passphrase|secret|token|api.?key|private.?key|\bpsk\b|\bpin\b|\bpwd\b|credential|community/i;
+const fieldGone=(k,on)=>{const t=String(k||'').replace(/[_-]+/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2');return FIELD_SECRET.test(t)?'hidden':on.has('owner')&&FIELD_PERSON.test(t)?'':null;};
+function redactDoc(X){const on=new Set(X.on),sets=setIcons();
+  const walk=(v,k)=>{if(typeof v==='string'&&/^data:image\//i.test(v))return on.size&&picHidden(v,sets)?'':v;if(typeof v==='string')return!v||REDACT_REF.has(k)?v:(k==='owner'||k==='author')&&on.has('owner')?'':k==='url'&&on.has('domain')?'':k==='mac'&&on.has('mac')?'xx:xx:xx:xx:xx:xx':X.f(v);if(k==='custom'&&Array.isArray(v))return v.map(f=>{const g=on.size&&Array.isArray(f)?fieldGone(f[0],on):null;return g==null?walk(f,''):[X.f(f[0]),g];});
+    if(k==='cells'&&Array.isArray(v)&&v.length>1&&on.size){const head=(v[0]||[]).map(h=>fieldGone(h,on));return v.map((row,i)=>(row||[]).map((c,j)=>i&&head[j]!=null&&c?head[j]:walk(c,'')));}
+    if(Array.isArray(v))return v.map(x=>walk(x,k));
     if(v&&typeof v==='object'){const o={};for(const[kk,vv]of Object.entries(v))o[k==='data'?X.f(kk):kk]=walk(vv,kk);return o;}return v;};
-  const d=walk(doc);if(d.homelab&&d.homelab.domain&&on.has('domain'))d.homelab.domain='redacted.com';return d;}
+  const d=walk(doc);
+  // A hidden picture goes; where cables end on it or it has a name, an empty box stays in its place.
+  if(on.size)d.pages.forEach((p,i)=>{const was=new Map(doc.pages[i].nodes.map(n=>[n.id,n])),linked=new Set(p.edges.flatMap(e=>[e.s&&e.s.id,e.t&&e.t.id]));p.nodes=p.nodes.filter(n=>{if(n.kind!=='image'||n.src||!was.get(n.id)?.src)return true;if(!n.label&&!linked.has(n.id))return false;delete n.src;n.kind='shape';n.type='rect';n.style=Object.assign(defaultStyle('shape'),{dash:'4 4'});n.label=n.label||'Picture hidden';return true;});});
+  if(d.homelab&&d.homelab.domain&&on.has('domain'))d.homelab.domain='redacted.com';return d;}
 const redactedDoc=level=>redactDoc(vrRedactor(hlExtract({scope:'all'}),{domain:true,publicip:true,mac:true,ssid:true,owner:true,allip:level==='all'}));
 // Run f with d in place of the document and put the document back afterwards. f must read the diagram before
 // its first await (all exporters do: they build text or SVG first).
@@ -10999,11 +11101,15 @@ function withRedaction(level,f){return!level||level==='none'?f():withDoc(redacte
 //      screen width, seed the undo history, render and fit
 // While an IndexedDB restore is pending, restoring is true so autosave cannot overwrite the stored
 // document with the placeholder on screen.
+// Templates get the same treatment as imported diagrams: cables around shapes and names, labels side by side. Not
+// those where every line is drawn on purpose.
+const AS_DRAWN=['sequence','iso','fulladder','ladder','sensorboard','555','cabling'];
+for(const t of TEMPLATES){const build=t.build;if(!AS_DRAWN.includes(t.id))t.build=()=>{const p=build();routeAround(p);return p;};}
 (function init(){
   setTheme(theme);
   if(LS.get('patchbay.mm')==='0')$('#minimap').hidden=true;
   let loaded=null,inIdb=false;try{const s=LS.get('patchbay.doc');if(s){const d=JSON.parse(s);if(d&&d.app==='patchbay'&&d.idb)inIdb=true;else if(d&&d.app==='patchbay'&&d.pages?.length)loaded=sanitizeDoc(d).doc;}}catch(_){}
-  if(!loaded){loaded=newDoc();doc=loaded;loaded.title='Examples: networks, circuits & charts';const T_=id=>TEMPLATES.find(t=>t.id===id).build();loaded.pages=[TEMPLATES[0].build(),T_('office'),T_('sensorboard'),T_('charts'),TEMPLATES[4].build(),TEMPLATES[8].build()];loaded.pages[0].name='Homelab (example)';}
+  if(!loaded){loaded=newDoc();doc=loaded;loaded.title='Examples: networks, circuits & charts';const T_=id=>TEMPLATES.find(t=>t.id===id).build();loaded.pages=[TEMPLATES[0].build(),T_('office'),T_('sensorboard'),T_('charts'),TEMPLATES[4].build(),TEMPLATES[8].build()];loaded.pages[0].name='Homelab (example)';joined(...loaded.pages);}
   doc=loaded;doc.pages.forEach(p=>{p.view=p.view||{x:80,y:60,z:1};});
   renderTools();renderMenus();renderLibrary();renderPages();setTool('select');
   if(innerWidth<=900){$('#main').classList.remove('libopen','propopen');}

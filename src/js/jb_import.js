@@ -302,5 +302,5 @@ importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'')
     // The short notation (a -> b : label) when every line fits it, otherwise the reader for notes.
     const T=/^\s*(?:\{\\rtf|<)/.test(s)?null:parseTopology(s),L=s.split('\n').filter(l=>l.trim()&&!/^\s*#/.test(l)),fits=L.filter(l=>l.length<3000&&/->|<-|--|^\s*zone\s|\[[\w -]+\]|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/i.test(l)).length;if(T&&T.nodes.size&&!T.skipped.length&&fits*2>=L.length&&!readAscii(raw)&&!/\.(md|html?|rtf|log)$/.test(nm)){buildFromText(s,true);return;}
     await importNotes(raw,name);
-  }catch(err){say(err.message||err);}};
+  }catch(err){say(plainError(err));}};
 

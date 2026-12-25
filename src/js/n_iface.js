@@ -77,11 +77,14 @@ const _rndS0=renderSome;renderSome=function(){_vpal=null;return _rndS0.apply(thi
 // VLAN" an access link takes its VLAN's colour, a trunk is drawn thicker and a mismatch turns red
 // and dashed. During a highlight, links without the VLAN fade to 12 % opacity. The connector is
 // copied before these changes, so the document itself is never modified by rendering.
+// A copy of a cable with its interface and VLAN names filled in.
+function withNet(e,p){const anyIf=e.data&&(e.data.sif||e.data.tif||e.data.vlan),lines=p.settings?.vlanLines;if(!anyIf&&!lines)return e;const k=edgeNet(e,p),d=Object.assign({},e.data);
+  const onPort=(id,pt)=>typeof portOf==='function'&&!!portOf(nodeById(id,p),pt);if(!d.sport&&k.sI&&!onPort(e.s.id,e.s.port))d.sport=ifLabel(k.sI);if(!d.tport&&k.tI&&!onPort(e.t.id,e.t.port))d.tport=ifLabel(k.tI);
+  if(k.text)d.proto=[e.data?.proto,typeof vlanLabel==='function'?vlanLabel(k):k.text].filter(Boolean).join(' · ');return Object.assign({},e,{data:d});}
+shownData=(e,p)=>withNet(e,p).data||{};
 const _em0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){
   const st=p.settings||{};const anyIf=e.data&&(e.data.sif||e.data.tif||e.data.vlan);if(!anyIf&&!st.vlanLines&&!hlVlan)return _em0(e,p,forExport,z,hops);
-  const k=edgeNet(e,p);const v=Object.assign({},e,{data:Object.assign({},e.data),style:Object.assign({},e.style)});
-  const onPort=(id,pt)=>typeof portOf==='function'&&!!portOf(nodeById(id,p),pt);if(!v.data.sport&&k.sI&&!onPort(e.s.id,e.s.port))v.data.sport=ifLabel(k.sI);if(!v.data.tport&&k.tI&&!onPort(e.t.id,e.t.port))v.data.tport=ifLabel(k.tI);
-  if(k.text&&(st.vlanLines||anyIf))v.data.proto=[e.data?.proto,typeof vlanLabel==='function'?vlanLabel(k):k.text].filter(Boolean).join(' · ');
+  const k=edgeNet(e,p);const v=Object.assign({},withNet(e,p),{style:Object.assign({},e.style)});
   if(st.vlanLines&&(!e.style.stroke||e.style.stroke==='auto')){if(k.mismatch){v.style.stroke='#dc4a4a';v.style.dash=v.style.dash||'6 4';}else if(k.vlans&&k.vlans.size===1&&!k.trunk)v.style.stroke=vlanColor([...k.vlans][0]);else if(k.trunk)v.style.sw=(e.style.sw||1.75)+1.5;}
   if(hlVlan&&!forExport&&!(k.vlans&&k.vlans.has(hlVlan)))v.style.opacity=Math.min(e.style.opacity??1,.12);
   return _em0(v,p,forExport,z,hops);};

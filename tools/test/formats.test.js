@@ -274,6 +274,11 @@ test('photos: shadow, dark board, slant, blur, grain, wobbling lines with gaps',
       if (at.includes(-1) || N.length !== 6) out.push(`${k}: ${at.filter(i => i >= 0).length} of 6 boxes, ${N.length} shapes`); if (got !== L.map(l => l.join('-')).sort().join(' ')) out.push(`${k}: ${got}`); }
     return out; });
   assert.deepEqual(bad, []); });
+test('broken files get a plain message, names from JavaScript are only names', async () => {
+  const loop = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="t" style="shape=table" vertex="1" parent="t"><mxGeometry width="100" height="100"/></mxCell></root></mxGraphModel>';
+  for (const [n, t] of [['a.docx', { 'word/document.xml': '<w/>' }], ['a.dot', 'digraph {' + 'subgraph {'.repeat(5e4) + 'a' + '}'.repeat(5e4) + '}'], ['a.drawio', loop], ['a.html', '<ul>' + '<li>a<ul>'.repeat(2e4) + '</ul>'], ['a.pptx', { 'ppt/presentation.xml': '<x/>' }]]) { const r = await open(n, t); assert.equal(r.pages.length, 0, n); assert.match(r.said, /Couldn.t import/); assert.doesNotMatch(r.said, /undefined|null|stack|function|TypeError|property/i, r.said); }
+  const P = ['__proto__', 'constructor', 'toString', 'hasOwnProperty'], r = await open('a.json', JSON.stringify({ nodes: P.concat('z').map(id => ({ id, label: id })), edges: P.map(from => ({ from, to: 'z' })) })); has(r, { shapes: P.concat('z'), links: P.map(p => p + ' - z') });
+  assert.equal(await app.page.evaluate(() => Object.keys(Object.prototype).length), 0); });
 test('the example for notes in docs/IMPORTING.md gives what the text says', async () => {
   const md = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'docs', 'IMPORTING.md'), 'utf8'), part = md.slice(md.indexOf('## Notes and loose text')), text = part.match(/```text\n([\s\S]*?)```/)[1], said = part.match(/This gives (\w+) shapes, (\w+) zones, (\w+) connectors and (\w+) note/).slice(1), N = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
   const r = (await open('n.txt', text)).pages[0]; assert.deepEqual([r.shapes.length, r.zones.length, r.links.length, r.notes.length].map(n => N[n]), said, JSON.stringify(r)); });

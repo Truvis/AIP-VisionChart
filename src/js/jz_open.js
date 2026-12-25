@@ -34,7 +34,7 @@ async function importFile(f,dropped=false){const name=f.name||'',ext=readerFor('
     if(startsWith(b,0x89,0x50,0x4e,0x47)||startsWith(b,0xff,0xd8,0xff)||startsWith(b,0x47,0x49,0x46,0x38)||startsWith(b,0x52,0x49,0x46,0x46)&&b[8]===0x57){if(dropped)return readImage(f);return openPicture(f);}
     if(/^image\//.test(f.type)&&!/svg/.test(f.type))return dropped?readImage(f):openPicture(f);
     await importText(decodeText(b),name);
-  }catch(err){say(err.message||err);}}
+  }catch(err){say(plainError(err));}}
 fileAny.accept='.json,.drawio,.xml,.svg,.csv,.tsv,.txt,.mmd,.mermaid,.md,.yaml,.yml,.vsdx,.vsdm,.pptx,.odg,.odp,.fodg,.xlsx,.docx,.excalidraw,.tldr,.canvas,.gliffy,.dot,.gv,.puml,.plantuml,.iuml,.pu,.d2,.graphml,.gexf,.gml,.bpmn,.opml,.mm,.xmind,.html,.htm,.log,.rtf,.png,.jpg,.jpeg,.webp,.gif,text/*,image/*,application/json';
 
 // Pasted text that holds a diagram: files of other tools are read at once, notes with structure on request.

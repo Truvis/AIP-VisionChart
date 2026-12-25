@@ -43,24 +43,24 @@ TEMPLATES.push(
   const hub=add('i_net_hub',700,120,'SD-WAN hub (HQ)',{data:{host:'hq-edge',ip:'10.0.0.1',crit:'critical'}});const inet=add('i_net_globe',460,120,'Internet');const dc=add('i_compute_server',940,120,'HQ data centre',{data:{ip:'10.0.20.10'}});
   link(hub,inet,{sp:'w',tp:'e'});link(hub,dc,{sp:'e',tp:'w'});
   const sites=[['London','11'],['Leeds','12'],['Dublin','13']];
-  sites.forEach(([city,n],i)=>{const x0=60+i*460;add('z_site',0,0,`Branch: ${city}`,{box:[x0,300,420,520],style:{color:'#64748b'}});
+  sites.forEach(([city,n],i)=>{const x0=60+i*460;add('z_site',0,0,`Branch: ${city}`,{box:[x0,300,420,580],style:{color:'#64748b'}});
     const edge=add('i_net_sdwan',x0+210,370,`${city} edge`,{data:{host:`br${n}-edge`,ip:`10.${n}.10.1`}});const sw=add('i_net_switch',x0+210,490,`${city} switch`,{data:{host:`br${n}-sw`,ip:`10.${n}.10.2`,vlan:'10'}});
     link(hub,edge,{sp:'s',tp:'n',preset:'VPN tunnel',label:'IPsec overlay'});const tr=ifNew(edge,{name:'lan0',mode:'trunk',vlans:'10,20,30'});const up=ifNew(sw,{name:'uplink',mode:'trunk',vlans:'10,20,30'});link(edge,sw,{sp:'s',tp:'n',data:{sif:tr.id,tif:up.id}});
-    [['10','Staff','i_compute_desktop'],['20','Voice','i_compute_ipphone'],['30','Guest','i_compute_phone']].forEach(([v,nm,ic],k)=>{const z=add('z_vlan',0,0,nm,{box:[x0+15+k*133,600,125,200],style:{color:CB_PAL[k],tag:`VLAN ${v}`}});z.data={vlan:v,cidr:`10.${n}.${v}.0/24`,gateway:`10.${n}.${v}.1`};
-      const h=add(ic,x0+77+k*133,700,nm,{data:{ip:`10.${n}.${v}.${k?50:21}`}});const p=ifNew(sw,{name:'ge'+(k+1),mode:'access',vlan:v});link(sw,h,{sp:'s',tp:'n',data:{sif:p.id}});});});
+    [['10','Staff','i_compute_desktop'],['20','Voice','i_compute_ipphone'],['30','Guest','i_compute_phone']].forEach(([v,nm,ic],k)=>{const z=add('z_vlan',0,0,nm,{box:[x0+15+k*133,660,125,200],style:{color:CB_PAL[k],tag:`VLAN ${v}`}});z.data={vlan:v,cidr:`10.${n}.${v}.0/24`,gateway:`10.${n}.${v}.1`};
+      const h=add(ic,x0+77+k*133,760,nm,{data:{ip:`10.${n}.${v}.${k?50:21}`}});const p=ifNew(sw,{name:'ge'+(k+1),mode:'access',vlan:v});link(sw,h,{sp:'s',tp:'n',data:{sif:p.id}});});});
   add('s_note_basic',1460,420,'The same VLAN IDs repeat at every site, but each site has its own subnets (10.11.x, 10.12.x, 10.13.x). Tags group by VLAN; the network report keeps subnets per page and zone.',{w:280,h:140});
   return b.p;}},
  {id:'landingzone',name:'Cloud landing zone (multi-account)',desc:'Organisation root with security, infrastructure, workload and sandbox accounts; central audit logging, a network hub, and guardrails applied from the top.',build(){
   const b=TB('Cloud landing zone',{route:'ortho',arrow:'arrow'});const{add,link}=b;
-  const org=add('z_ca_account',0,0,'Organisation (management account)',{box:[20,20,1380,760]});const root=add('i_cloudarch_account',700,90,'Org root · guardrails',{data:{notes:'preventive policies + detective rules'}});
+  const org=add('z_ca_account',0,0,'Organisation (management account)',{box:[20,20,1380,800]});const root=add('i_cloudarch_account',700,90,'Org root · guardrails',{data:{notes:'preventive policies + detective rules'}});
   const ous=[['Security','#dc4a4a',60],['Infrastructure','#3b74e0',400],['Workloads','#23a06f',740],['Sandbox','#cf8d17',1080]];
-  ous.forEach(([n,c,x])=>add('z_group',0,0,`OU: ${n}`,{box:[x,170,300,580],style:{color:c}}));
-  const acct=(x,y,n,c)=>add('z_ca_account',0,0,n,{box:[x,y,260,240],style:{color:c}});
-  acct(80,220,'Log archive','#dc4a4a');acct(80,490,'Security tooling','#dc4a4a');acct(420,220,'Network hub','#3b74e0');acct(420,490,'Shared services','#3b74e0');acct(760,220,'Production','#23a06f');acct(760,490,'Development','#23a06f');acct(1100,220,'Sandbox','#cf8d17');
-  const logs=add('i_cloudarch_bucket',210,330,'Immutable log bucket',{data:{crit:'critical'}}),aud=add('i_cloudarch_cloudlog',210,410,'Org audit trail'),cspm=add('i_cloudarch_shieldcheck',150,610,'Posture (CSPM)'),siem=add('i_soc_siem',280,610,'SIEM');
-  const tgw=add('i_cloudarch_hub',550,320,'Transit hub'),egr=add('i_cloudarch_natinst',550,410,'Central egress'),dns=add('i_cloudarch_dns',490,610,'Private DNS'),idp=add('i_ident_idp',620,610,'SSO / IdP');
-  const app=add('i_cloudarch_container',830,330,'App services'),db=add('i_cloudarch_db',960,330,'Managed DB'),dev=add('i_cloudarch_container',890,610,'Dev services'),sb=add('i_cloudarch_lambda',1230,330,'Experiments');
-  const L=(a,c,o={})=>link(a,c,o);L(aud,logs,{sp:'n',tp:'s'});L(app,tgw,{sp:'w',tp:'e'});L(dev,tgw,{sp:'w',tp:'s'});L(tgw,egr,{sp:'s',tp:'n'});L(app,db,{sp:'e',tp:'w',preset:'Encrypted (TLS)'});
+  ous.forEach(([n,c,x])=>add('z_group',0,0,`OU: ${n}`,{box:[x,170,300,630],style:{color:c}}));
+  const acct=(x,y,n,c)=>add('z_ca_account',0,0,n,{box:[x,y,260,y<300?280:240],style:{color:c}});
+  acct(80,220,'Log archive','#dc4a4a');acct(80,540,'Security tooling','#dc4a4a');acct(420,220,'Network hub','#3b74e0');acct(420,540,'Shared services','#3b74e0');acct(760,220,'Production','#23a06f');acct(760,540,'Development','#23a06f');acct(1100,220,'Sandbox','#cf8d17');
+  const logs=add('i_cloudarch_bucket',210,300,'Immutable log bucket',{data:{crit:'critical'}}),aud=add('i_cloudarch_cloudlog',210,435,'Org audit trail'),cspm=add('i_cloudarch_shieldcheck',150,660,'Posture (CSPM)'),siem=add('i_soc_siem',280,660,'SIEM');
+  const tgw=add('i_cloudarch_hub',550,300,'Transit hub'),egr=add('i_cloudarch_natinst',550,435,'Central egress'),dns=add('i_cloudarch_dns',490,660,'Private DNS'),idp=add('i_ident_idp',620,660,'SSO / IdP');
+  const app=add('i_cloudarch_container',830,330,'App services'),db=add('i_cloudarch_db',960,330,'Managed DB'),dev=add('i_cloudarch_container',890,660,'Dev services'),sb=add('i_cloudarch_lambda',1230,330,'Experiments');
+  const L=(a,c,o={})=>link(a,c,o);L(aud,logs,{sp:'n',tp:'s'});L(app,tgw,{sp:'w',tp:'e'});L(dev,tgw,{sp:'w',tp:'e'});L(tgw,egr,{sp:'s',tp:'n'});L(app,db,{sp:'e',tp:'w',preset:'Encrypted (TLS)'});
   L(logs,siem,{sp:'e',tp:'n',label:'forward'});L(cspm,siem,{sp:'e',tp:'w'});[app,dev,sb,tgw].forEach(n=>L(n,aud,{sp:'n',tp:'e',style:{dash:'4 4'},label:''}));L(root,idp,{sp:'s',tp:'n',style:{dash:'5 4'},label:'identity'});
   add('s_note_basic',1480,300,'Every account sends audit logs to the log-archive account (write-once). Workloads reach the internet only through the hub’s central egress. Sandbox is outside the hub and has spend limits.',{w:260,h:150});
   return b.p;}},

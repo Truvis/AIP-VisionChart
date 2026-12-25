@@ -68,10 +68,12 @@ const _nmT0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){if(tagHidde
   if(hlTag&&hlTag.g!=='vlan'&&!forExport&&!itemTagIds(n,groupById(hlTag.g)||{tags:[]},p).includes(hlTag.id))m=`<g opacity="${n.kind==='container'?.35:.16}">${m}</g>`;return m;};
 // Connectors: hidden ones render nothing, tag names join the label, and highlights fade the rest.
 // The connector is copied before changes, so rendering never modifies the document.
-const _emT0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){if(tagHidden(e,p))return'';let v=e;
-  const gen=TG().filter(g=>g.kind!=='vlan');const names=[];for(const g of gen){if(!g.chips)continue;for(const id of itemTagIds(e,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)names.push(t.name);}}
+function cableTags(e,p){const names=[];for(const g of TG()){if(g.kind==='vlan'||!g.chips)continue;for(const id of itemTagIds(e,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)names.push(t.name);}}return names;}
+const withTags=(e,p)=>{const names=cableTags(e,p);return names.length?Object.assign({},e,{data:Object.assign({},e.data,{proto:[e.data?.proto,names.join(', ')].filter(Boolean).join(' · ')})}):e;};
+const _sdT0=shownData;shownData=(e,p)=>_sdT0(withTags(e,p),p);
+const _emT0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){if(tagHidden(e,p))return'';let v=withTags(e,p);
   const dim=hlTag&&hlTag.g!=='vlan'&&!forExport&&!itemTagIds(e,groupById(hlTag.g)||{tags:[]},p).includes(hlTag.id);
-  if(names.length||dim){v=Object.assign({},e,{data:Object.assign({},e.data),style:Object.assign({},e.style)});if(names.length)v.data.proto=[e.data?.proto,names.join(', ')].filter(Boolean).join(' · ');if(dim)v.style.opacity=.12;}
+  if(dim)v=Object.assign({},v,{style:Object.assign({},e.style,{opacity:.12})});
   return _emT0(v,p,forExport,z,hops);};
 // Status bar: the highlighted tag and how many tags are hidden.
 const _usT0=updateStatus;updateStatus=function(){_usT0.apply(this,arguments);const s=$('#stVlan');if(!s)return;const hid=TG().reduce((a,g)=>a+g.tags.filter(t=>t.hidden).length,0);

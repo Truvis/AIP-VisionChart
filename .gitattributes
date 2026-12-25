@@ -10,3 +10,6 @@ src/js/vendor/** linguist-vendored=true
 
 # Files as other programs wrote them, byte for byte.
 tools/test/samples/** -text linguist-vendored=true
+
+# A data volume of the first server release, byte for byte.
+server/testdata/** -text linguist-generated=true

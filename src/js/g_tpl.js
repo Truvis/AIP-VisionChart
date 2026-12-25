@@ -77,7 +77,7 @@ const TEMPLATES=[
   const adm=add('i_ident_user_gear',100,630,'Administrator');const vpn=add('i_net_vpn',260,630,'VPN gateway');const mfa=add('i_ident_mfa',420,630,'MFA');const jump=add('i_compute_terminal',640,630,'Jump host',{data:ip('bastion','10.0.99.5')});
   link(inet,efw,{label:'HTTPS',data:{proto:'TCP/443'}});link(efw,waf);link(waf,lb);link(lb,w1);link(lb,w2);link(w1,ifw,{label:'8443'});link(w2,ifw);link(ifw,a1);link(ifw,a2);
   link(a1,db,{preset:'Encrypted (TLS)',data:{proto:'TCP/5432 TLS'}});link(a2,db,{preset:'Encrypted (TLS)'});
-  link(adm,vpn);link(vpn,mfa,{style:{dash:'4 4'},label:'verify'});link(vpn,jump,{label:'SSH',pts:[{x:260,y:700},{x:640,y:700}],sp:'s',tp:'s'});link(jump,a2,{label:'SSH 22',style:{dash:'8 6'}});
+  link(adm,vpn);link(vpn,mfa,{style:{dash:'4 4'},label:'verify'});link(vpn,jump,{label:'SSH',pts:[{x:260,y:740},{x:640,y:740}],sp:'s',tp:'s'});link(jump,a2,{label:'SSH 22',style:{dash:'8 6'}});
   return b.p;}},
  {id:'zt',name:'Zero Trust architecture',desc:'Logical components from NIST SP 800-207: policy engine and administrator, enforcement point, and the data sources that feed decisions.',build(){
   const b=TB('Zero Trust (SP 800-207)',{route:'ortho',arrow:'arrow'});const{add,link}=b;
@@ -116,7 +116,7 @@ const TEMPLATES=[
   const db=add('s_datastore_dfd',895,200,'Orders DB',{data:{stride:{T:true,I:true}}});const cache=add('s_datastore_dfd',895,420,'Session cache',{data:{stride:{I:true}}});
   const pay=add('s_external_dfd',1200,300,'Payment provider');
   link(u,fe,{label:'HTTPS request',route:'straight'});link(fe,au,{label:'credentials'});link(au,cache,{label:'session token'});link(fe,api,{label:'JWT + order'});link(api,db,{label:'SQL over TLS'});link(api,pay,{label:'payment intent',route:'ortho'});
-  link(api,fe,{label:'response',pts:[{x:520,y:120}],route:'ortho',style:{dash:'4 4'}});
+  link(api,fe,{label:'response',route:'ortho',style:{dash:'4 4'}});
   add('s_note_basic',1220,520,'Open threats: token theft from cache (I), API mass assignment (E). Owner: AppSec.',{w:220,h:110});
   return b.p;}},
  {id:'triage',name:'Alert triage flowchart',desc:'Analyst decision flow from alert to containment, aligned with the NIST SP 800-61 incident lifecycle.',build(){
@@ -173,7 +173,9 @@ const TEMPLATES=[
 let DL=null;(async()=>{try{if(window.claude&&window.claude.use)DL=await window.claude.use('downloads');}catch(_){DL=null;}})();
 // Replace var(--name) references with the current computed values, so exported SVG keeps the
 // theme's colours when opened outside the app (unknown variables become grey).
-function resolveVars(s){const cs=getComputedStyle(document.documentElement);return s.replace(/var\(--([\w-]+)\)/g,(m,k)=>(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'"));}
+// The short form "font:600 13px …" is for browsers only; other programs would draw every text in one size.
+const longFonts=s=>s.replace(/style="[^"]*font:[^"]*"/g,m=>m.replace(/font:(italic )?(\d{3}) ([\d.]+)px ((?:'[^']*'|[^;"'])+)/g,(x,it,w,z,fam)=>`${it?'font-style:italic;':''}font-weight:${w};font-size:${z}px;font-family:${fam}`));
+function resolveVars(s){const cs=getComputedStyle(document.documentElement);return longFonts(s.replace(/var\(--([\w-]+)\)/g,(m,k)=>(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'")));}
 // Standalone SVG of a page: the page bounds plus a margin, an optional background rectangle and
 // the three scene layers in export mode (no editor hooks).
 function exportSVG(p=pg(),opt={}){const b=pageBounds(p)||{x:0,y:0,w:400,h:300};const pad=opt.pad??28;const sp=sceneParts(p,true);const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
@@ -279,7 +281,7 @@ function thumb(t){if(thumbCache[t.id])return thumbCache[t.id];const p=t.build();
 function openTemplates(){
   openDialog('Templates',`<div class="tgrid">${TEMPLATES.map(t=>`<div class="tcard"><div class="thumb">${thumb(t)}</div><div class="meta"><b>${esc(t.name)}</b><p>${esc(t.desc)}</p></div><div class="acts"><button class="btn primary" data-tp="${t.id}" data-mode="new">Add as new page</button><button class="btn" data-tp="${t.id}" data-mode="replace">Replace page</button></div></div>`).join('')}</div>`,'');
   $('.tgrid').addEventListener('click',e=>{const b=e.target.closest('[data-tp]');if(!b)return;const t=TEMPLATES.find(x=>x.id===b.dataset.tp);const p=t.build();closeDialog();
-    if(b.dataset.mode==='replace'){p.id=pg().id;p.view=pg().view;doc.pages[doc.active]=p;sel.clear();commit();refreshAll();}else{doc.pages.push(p);commit();switchPage(doc.pages.length-1);}requestAnimationFrame(()=>fit());toast(t.name+' added');});}
+    if(b.dataset.mode==='replace'){p.id=pg().id;p.view=pg().view;doc.pages[doc.active]=p;sel.clear();joined(p);commit();refreshAll();}else{doc.pages.push(p);joined(p);commit();switchPage(doc.pages.length-1);}requestAnimationFrame(()=>fit());toast(t.name+' added');});}
 // Import from text: a dialog with an example topology. Keys typed in the box stay in the box
 // (except Escape), so editor shortcuts do not fire while typing.
 function openFromText(){

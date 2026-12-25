@@ -115,9 +115,10 @@ goes for exposure: a database in a public container is listed as "on a public ho
 makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures.
 
 **Hide before sharing** is offered by the export dialog (print and file names included), the homelab YAML export,
-the report builder and the visual reports. It hides internet names, public addresses, MACs, Wi-Fi names, owners,
-e-mail addresses and, if you want, all private addresses. It works on patterns, so read the result before you
-publish it: a company or street name in a label, a serial number in a note or anything inside an embedded picture
+the report builder and the visual reports. It hides internet names, public addresses, MACs, Wi-Fi names, owners and
+other people in fields, e-mail addresses, passwords and keys and, if you want, all private addresses. Pictures are left
+out, too, among them the photo under a diagram that was made from it; a checkbox keeps them for one export. It works on
+patterns, so read the result before you publish it: a company or street name in a label or a serial number in a note
 stays. The quick **Copy** and **Download** buttons in the network report always give you the full data.
 
 ### Search and checks
@@ -335,7 +336,7 @@ browser.
 
 **Proving there is no network.** The CSP below makes the browser refuse every outbound request.
 That alone could hide an app that keeps trying, so the live check also runs the app with the CSP
-removed: zero requests there means the code never even attempts one. See [Checks](#checks).
+removed: zero requests there means the code never even attempts one. See [Checks](#checks-and-tests).
 
 ## Feature reference
 
@@ -450,7 +451,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 117 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 122 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -522,7 +523,7 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `h_ctx.js` | floating selection toolbar, format painter, legend, presentation mode |
 | `j_more.js` | tables, zones, drill-down links, rulers, checks, saved copies, draw.io import and export, print |
 | `ja_layout.js` | automatic layout that keeps zones around their members |
-| `ja_route.js` | leads cables around shapes after an import or Auto layout |
+| `ja_route.js` | after an import or Auto layout: leads cables around shapes and names, keeps twin cables and labels apart |
 | `jb_import.js` | text, Mermaid flowchart and CSV import, CSV export, icon guessing |
 | `jc_graph.js` | shared part of all readers for other tools: ZIP, XML, colours, building the page, the report |
 | `jd_office.js` | Visio, PowerPoint, LibreOffice Draw, Excel, Word |
@@ -576,12 +577,12 @@ repeat it: [docs/BROWSERS.md](docs/BROWSERS.md).
 
 ## Verification for this release
 
-Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated with the commands above.
+Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated with the commands above.
 
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 117 of 117 pass. Every example file imports without warnings; a 51-asset CSV comes back
+- **Functional tests.** 122 of 122 pass. Every example file imports without warnings; a 51-asset CSV comes back
   the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
@@ -593,11 +594,18 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **Pictures.** In 28 drawn test pictures (line widths, colours, areas, dashes, labels, arrow heads) every shape and
   connector is found. In 72 simulated photos that were not used for tuning, all 432 boxes and 315 of 324 lines are
   found, with 9 wrong lines. Real photos were not measured; look the result over.
+- **Readable drawings.** In 48 imported diagrams and the 24 templates that are not drawn line by line no cable runs through a
+  shape or a name, and no label covers a shape, a name or another label, apart from one port name on its own switch. On pages with 800 and more shapes some cables still
+  run through a shape, because the search for a way around stops after 2.5 seconds.
+- **Exported SVG.** 36 drawings were also drawn by [resvg](https://github.com/linebender/resvg), which is not a browser, and
+  compared text by text and pixel by pixel: the same picture apart from the finest lines.
 - **Damaged files.** 6,139 files, made by cutting, shuffling and mixing real ones at random: each is opened, or refused with a
   message, and none stops the app. All regular expressions were checked with
   [recheck](https://makenowjust-labs.github.io/recheck/); the two whose run time grew exponentially are gone.
 - **Odd values.** 14,924 variants of six diagrams, each with one field replaced by something it should not be, all
   open, draw, export and check without an error.
+- **Files made to do harm.** 42 files with deep nesting, 60,000 shapes, entity bombs or names such as `__proto__` are opened
+  or refused with a plain message, the slowest in three seconds.
 - **Hostile files.** No script payload became live in any template, dialog, report or import format, and with the
   app's own escaping bypassed the policy still stopped all of them. Files in 16 formats of other tools were
   also opened with the policy switched off: nothing ran.
@@ -607,8 +615,11 @@ Run on 24 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   new Compose volume with the documented command.
 - **Full disk.** With the volume really full nothing stored was damaged, all diagrams stayed readable, the server
   started again, and the waiting change was saved once two diagrams were deleted.
-- **Upgrades.** 33 or more pages made with each of the three earlier versions, among them all templates, open unchanged in
-  this one, from the browser's storage and from a file, and open again in the old version after editing.
+- **Upgrades.** 32 pages made with each of three earlier versions, among them all templates, keep their contents in this one
+  and open again in the old version after editing. The container was updated from the same three versions with the commands
+  in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#updating), and set back again: diagrams, versions, trash and the generated password are
+  kept, and a tab that was open meanwhile stored its change after signing in.
+- **Known vulnerabilities.** `govulncheck` finds none in the server, and none is listed for js-yaml 4.3.3.
 - **Several people.** Six browsers changed one diagram at the same time, with 26 conflicts: every confirmed change is
   in the history or was replaced by the same person's next one.
 - **Long sessions.** 3,000 edits on a 300-shape page leave memory and speed where they were.

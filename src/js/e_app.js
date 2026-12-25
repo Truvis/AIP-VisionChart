@@ -77,7 +77,7 @@ function render(){_canvas=null;canvasRect();
 // on the rest of the page (VLAN colours from the zone a shape is over, legend, overview map) catches
 // up with the full redraw when the drag ends. Line jumps depend on every connector, so pages that
 // show them are redrawn in full.
-function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();const cont=[],nodes=[],edges=[];
+function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();_ends.p=null;const cont=[],nodes=[],edges=[];
   for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p))(n.kind==='container'?cont:nodes).push([id,itemMarkup(n,p,false)]);}
   for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p))edges.push([e.id,itemMarkup(e,p,false,p.view.z)]);
   for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}

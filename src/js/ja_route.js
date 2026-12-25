@@ -9,7 +9,7 @@
  * each cable uses those near its two ends and a sample of those between (pick). Running totals (sums) tell whether
  * a shape stands in a stretch that is stepped over.
  */
-const ROUTE={gap:18,near:8,lanes:[28,38],bend:45,share:.6,label:1.5,cells:4e6,all:150,reach:280,between:30};
+const ROUTE={gap:18,near:8,lanes:[28,38],bend:45,share:.6,label:30,cells:4e6,all:150,reach:280,between:30};
 
 // Everything the bends depend on: where the ends are to each other, their size and ports, and the first bend.
 function routeMark(e,p){const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||!e.pts.length)return 0;let h=7;
@@ -22,17 +22,41 @@ function shapesHit(pts,boxes){let n=0;for(const b of boxes){const x1=b.x+1,y1=b.
     for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];if(Math.max(a.x,c.x)>x1&&Math.min(a.x,c.x)<x2&&Math.max(a.y,c.y)>y1&&Math.min(a.y,c.y)<y2){n++;break;}}}return n;}
 
 // Give every elbow connector in edges that would hit a shape a way around. Returns how many got one.
-function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+ms;
+function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,ms),t=sideBySide(p,edges);if(edges===p.edges)placeLabels(p);return n+t;}
+
+// The size of the label on a cable, as edgeMarkup draws it.
+function cableLabel(e,p=pg()){const fs=e.style.fs||11,d=shownData(e,p),L=e.label?String(e.label).split('\n'):[],m=[d.proto,d.attack].filter(Boolean);if(!L.length&&!m.length)return null;return{w:Math.max(...L.map(t=>measure(t,fs,true)),...m.map(t=>t.length*(fs-1)*.6))+12,h:(L.length+m.length)*fs*1.25+6};}
+// Several cables between the same two shapes that face each other: side by side, or they would look like one.
+function sideBySide(p,edges){const twins=new Map(),want=new Set(edges);for(const e of p.edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||[e.s.port,e.t.port].some(q=>q&&q!=='auto')||!visible(e,p))continue;const k=[e.s.id,e.t.id].sort().join(' ');if(!twins.has(k))twins.set(k,[]);twins.get(k).push(e);}
+  let done=0,solid=null;for(const T of twins.values()){if(T.length<2||T.length>12||!T.some(e=>want.has(e)))continue;const a=nodeById(T[0].s.id,p),b=nodeById(T[0].t.id,p);if(!a||!b||a.rot||b.rot)continue;const ca=center(a),cb=center(b),down=Math.abs(cb.y-ca.y)>Math.abs(cb.x-ca.x);if(Math.abs(down?ca.x-cb.x:ca.y-cb.y)>12)continue;
+    const[u,l]=(down?ca.y<cb.y:ca.x<cb.x)?[a,b]:[b,a],under=down&&nameBox(u),from=(down?(under?under.y+under.h+2:u.y+u.h):u.x+u.w)+18,to=(down?l.y:l.x)-18;if(to<from-14)continue;const S=T.map(e=>cableLabel(e,p)),step=Math.max(24,...S.map(q=>q?(down?q.w:q.h)+6:0)),mid=down?(ca.x+cb.x)/2:(ca.y+cb.y)/2;
+    solid=solid||boxIndex(p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).flatMap(n=>[Object.assign({n},nodeBox(n)),...(nameBox(n)?[Object.assign({n},nameBox(n))]:[])]));const lanes=T.map((e,i)=>mid+(i-(T.length-1)/2)*step);if(lanes.some(v=>[from,(from+to)/2,to].some(w=>solid(down?{x:v,y:w}:{x:w,y:v},8).some(o=>o.n!==a&&o.n!==b&&boxNear(down?{x:v,y:w}:{x:w,y:v},o)<8))))continue;
+    T.forEach((e,i)=>{const v=lanes[i],q=[from,Math.max(from,to)].map(w=>down?{x:v,y:w}:{x:w,y:v});if(e.s.id!==u.id)q.reverse();e.pts=Math.abs(v-mid)<1?[{x:(q[0].x+q[1].x)/2,y:(q[0].y+q[1].y)/2}]:q;e.auto=routeMark(e,p);done++;});}
+  return done;}
+// A label that would cover a shape, a name or another label moves along its cable. Places chosen by
+// the user stay: labelAuto remembers what was set here.
+// Pages that have just joined the document: the names of their VLANs are known only now, so labels are placed again.
+function joined(...pages){try{syncVlans();}catch(_){}pages.forEach(placeLabels);}
+function placeLabels(p){const S=boxIndex(p.nodes.filter(n=>n.type!=='text'&&visible(n,p)).flatMap(n=>n.kind==='container'?titleBoxes(n):[nodeBox(n),nameBox(n)].filter(Boolean)),120),put=new Map(),key=(x,y)=>Math.floor(x/200)+' '+Math.floor(y/200),near=q=>{const o=[];for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)o.push(...put.get(key(q.x+i*200,q.y+j*200))||[]);return o;},add=b=>{const k=key(b.x+b.w/2,b.y+b.h/2);if(!put.has(k))put.set(k,[]);put.get(k).push(b);};
+  _ends.p=null;const L=[],lines=[];let order=0;for(const e of p.edges){if(!visible(e,p))continue;order++;const g=edgeGeom(e,p).pts;for(let i=1;i<g.length;i++)lines.push({x:Math.min(g[i-1].x,g[i].x),y:Math.min(g[i-1].y,g[i].y),w:Math.abs(g[i].x-g[i-1].x),h:Math.abs(g[i].y-g[i-1].y),a:g[i-1],b:g[i],order});const z=cableLabel(e,p),d=shownData(e,p);for(const[t,end]of[[d.sport,false],[d.tport,true]]){const q=nameSpot(t,e,p,g,end,e.style.sw||1.75);if(q)add({x:q.x-q.w/2,y:q.y-q.h/2,w:q.w,h:q.h});}if(!z)continue;const at=t=>{const q=pointAt(g,t);return{x:q.x-z.w/2,y:q.y-z.h/2,w:z.w,h:z.h};};if(e.labelPos!=null&&e.labelPos!==e.labelAuto)add(at(e.labelPos));else L.push({e,at,order,len:polyLen(g)});}
+  const cover=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));L.sort((a,b)=>a.len-b.len);if(L.length>4000)return;
+  const cross=boxIndex(lines,160);   // cables drawn later would cross the label out
+  for(const{e,at,order}of L){let best=.5,low=Infinity;for(const t of[.5,.42,.58,.34,.66,.26,.74,.18,.82,.9]){const b=at(t),c={x:b.x+b.w/2,y:b.y+b.h/2},A=b.w*b.h;let v=Math.abs(t-.5)*.4;for(const o of S(c,Math.max(b.w,b.h)/2))v+=cover(b,o)/A*8;for(const o of near(c))v+=cover(b,o)/A*9;if(v<low)for(const o of cross(c,Math.max(b.w,b.h)/2))if(o.order>order&&shapesHit([o.a,o.b],[b])){v+=.6;break;}if(v<low-1e-6){low=v;best=t;}if(low<.02)break;}
+    if(best!==.5)e.labelPos=e.labelAuto=best;else if(e.labelAuto!=null){delete e.labelPos;delete e.labelAuto;}add(at(best));}}
+function routeCables(p,edges,ms){const end=performance.now()+ms;
   let solid=p.nodes.filter(n=>n.kind!=='container'&&visible(n,p)).map(n=>({n,...nodeBox(n)}));
   // Something with several shapes on it (a floor plan) is a background.
   if(solid.length<4000)solid=solid.filter(b=>{let k=0;if(b.w*b.h>40000)for(const o of solid)if(o!==b&&inside(o,b)&&++k>1)return false;return true;});
+  // A cable that runs through the name under an icon is worth a better way, too. Those
+  // come last: on a large page the time goes to cables that run through a shape first.
+  const under=new Map(solid.map(b=>[b.n.id,nameBox(b.n)])),names=[...under.values()].filter(Boolean).map(b=>({x:b.x+2,y:b.y+2,w:b.w-4,h:b.h-4})),bad=pts=>shapesHit(pts,solid)*10+shapesHit(pts,names),from_=(n,side)=>{const q=portPos(n,side),b=side==='s'&&under.get(n.id);return b?Object.assign(q,{y:b.y+b.h+2}):q;};
   const todo=[],calm=[];
   for(const e of edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||a.rot||b.rot)continue;
-    e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=shapesHit(pts,solid);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
+    e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=bad(pts);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
   if(!todo.length)return 0;
   // The lines: through the middle of every shape (ports) and beside it, with a few lanes for parallel cables.
-  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])if(q&&q!=='auto'){const k=portPos(n,q);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}
-  const axis=(o,s,lanes)=>{const must=new Set(fixed.map(k=>k[o])),more=[];for(const b of solid){must.add(b[o]+b[s]/2);must.add(b[o]-G);must.add(b[o]+b[s]+G);for(const l of lanes)more.push(b[o]-l,b[o]+b[s]+l);}
+  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])if(q&&q!=='auto'){const k=from_(n,q);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}
+  const axis=(o,s,lanes)=>{const must=new Set(fixed.map(k=>k[o])),more=[];for(const b of solid){const u=under.get(b.n.id),low=u&&o==='y'?u.y+u.h+2:b[o]+b[s];must.add(b[o]+b[s]/2);must.add(b[o]-G);must.add(low+G);for(const l of lanes)more.push(b[o]-l,low+l);if(u&&o==='x'&&u.w>b.w+2*G-4)more.push(u.x-6,u.x+u.w+6);}   // below a name, not through it
     const v=[...must].sort((x,y)=>x-y),out=[...v];for(const m of more){let lo=0,hi=v.length;while(lo<hi){const k=(lo+hi)>>1;if(v[k]<m)lo=k+1;else hi=k;}if(!(lo<v.length&&v[lo]-m<6)&&!(lo>0&&m-v[lo-1]<6))out.push(m);}
     out.sort((x,y)=>x-y);return out.filter((x,i)=>!i||x-out[i-1]>.01);};
   let X=axis('x','w',ROUTE.lanes),Y=axis('y','h',ROUTE.lanes);if(X.length*Y.length>ROUTE.cells){X=axis('x','w',[]);Y=axis('y','h',[]);}const W=X.length,H=Y.length;if(W*H>ROUTE.cells)return 0;
@@ -41,7 +65,7 @@ function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+m
   const wall=[new Uint8Array(W*H),new Uint8Array(W*H)],used=[new Uint8Array(W*H),new Uint8Array(W*H)];
   const mark=(b,near,bit)=>{const x1=b.x-near,x2=b.x+b.w+near,y1=b.y-near,y2=b.y+b.h+near,i0=Math.max(0,at(X,x1)-1),j0=Math.max(0,at(Y,y1)-1);
     for(let j=j0;j<H&&Y[j]<y2;j++)for(let i=i0;i<W&&X[i]<x2;i++){const c=j*W+i;if(Y[j]>y1&&i+1<W&&X[i+1]>x1)wall[0][c]|=bit;if(X[i]>x1&&j+1<H&&Y[j+1]>y1)wall[1][c]|=bit;}};
-  for(const b of solid){mark(b,ROUTE.near,1);mark(labelBox(b.n),-2,2);}
+  for(const b of solid){mark(b,ROUTE.near,1);const u=under.get(b.n.id);if(u)mark({x:u.x,y:u.y,w:u.w,h:u.h+15},-2,2);}   // and a little air below the name
   const use=pts=>{for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],v=Math.abs(a.x-b.x)<1,V=v?X:Y,L=v?Y:X,c=v?a.x:a.y,lo=v?Math.min(a.y,b.y):Math.min(a.x,b.x),hi=v?Math.max(a.y,b.y):Math.max(a.x,b.x);
       for(let i=at(V,c-4);i<V.length&&V[i]<=c+4;i++)for(let j=at(L,lo);j<L.length&&L[j]<hi-.5;j++){const q=v?j*W+i:i*W+j;if(used[+v][q]<9)used[+v][q]++;}}};
   calm.forEach(use);
@@ -51,7 +75,7 @@ function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+m
   const pick=(V,a,b,reach)=>{if(V.length<=ROUTE.all)return[...V.keys()];const a1=Math.min(...a)-reach,a2=Math.max(...a)+reach,b1=Math.min(...b)-reach,b2=Math.max(...b)+reach,lo=Math.min(a2,b2),hi=Math.max(a1,b1);
     const mid=hi>lo?at(V,hi)-at(V,lo):0,every=Math.ceil(mid/ROUTE.between)||1,out=[];for(let i=at(V,Math.min(a1,b1));i<V.length&&V[i]<=Math.max(a2,b2);i++){const v=V[i];if((v>=a1&&v<=a2)||(v>=b1&&v<=b2)||i%every===0)out.push(i);}return out;};
   let cost=new Float32Array(0),from,seen;let run=0,done=0;
-  const ends=(n,port)=>(port&&port!=='auto'?[port]:['n','e','s','w']).map(k=>{const q=portPos(n,k);if(Math.abs(q.dx)+Math.abs(q.dy)!==1)return null;const x=q.x+q.dx*G,y=q.y+q.dy*G,i=at(X,x),j=at(Y,y);
+  const ends=(n,port)=>(port&&port!=='auto'?[port]:['n','e','s','w']).map(k=>{const q=from_(n,k);if(Math.abs(q.dx)+Math.abs(q.dy)!==1)return null;const x=q.x+q.dx*G,y=q.y+q.dy*G,i=at(X,x),j=at(Y,y);
       return i<W&&j<H&&Math.abs(X[i]-x)<.02&&Math.abs(Y[j]-y)<.02?{q,c:j*W+i,dir:q.dx?0:1}:null;}).filter(Boolean);
   const find=(A,B,b,reach)=>{const px=l=>l.map(k=>X[k.c%W]),py=l=>l.map(k=>Y[(k.c/W)|0]),I=pick(X,px(A),px(B),reach),J=pick(Y,py(A),py(B),reach),w=I.length,h=J.length;
     if(cost.length<w*h*2){cost=new Float32Array(w*h*2);from=new Int32Array(w*h*2);seen=new Int32Array(w*h*2);run=0;}run++;const own=k=>J.indexOf((k.c/W)|0)*w+I.indexOf(k.c%W);
@@ -66,12 +90,12 @@ function routeAround(p=pg(),edges=p.edges,ms=2500){const end=performance.now()+m
         visit(to*2+dir,g+len*(1+ROUTE.label*label+ROUTE.share*Math.min(3,used[dir][p]))+(dir===d?0:ROUTE.bend),s);};
       if(i+1<w)step(c+1,0,y*W+x,y*W+I[i+1],I[i+1]-x);if(i)step(c-1,0,y*W+I[i-1],y*W+x,x-I[i-1]);if(j+1<h)step(c+w,1,y*W+x,J[j+1]*W+x,J[j+1]-y);if(j)step(c-w,1,J[j-1]*W+x,y*W+x,y-J[j-1]);}
     return null;};
-  todo.sort((a,b)=>a.far-b.far);const aim=todo.length>600?1.3:1;   // leaning towards the goal is faster, with more bends
+  todo.sort((a,b)=>(b.hit>9)-(a.hit>9)||a.far-b.far);const aim=todo.length>600?1.3:1;   // leaning towards the goal is faster, with more bends
   for(const{e,a,b,hit}of todo){const plain=()=>{e.pts=[];delete e.auto;use(edgeGeom(e,p).pts);};if(performance.now()>end){plain();continue;}
     const A=ends(a,e.s.port),B=ends(b,e.t.port),box=nodeBox(b),r=A.length&&B.length&&(find(A,B,box,ROUTE.reach)||find(A,B,box,ROUTE.reach*4));if(!r){plain();continue;}
     const s=r.path[0],q=A.find(k=>Math.abs(X[k.c%W]-s.x)<.02&&Math.abs(Y[(k.c/W)|0]-s.y)<.02).q,all=simplify([q,...r.path,r.t.q]),R=v=>Math.round(v*100)/100;
     e.pts=(all.length>2?all.slice(1,-1):[{x:(all[0].x+all[1].x)/2,y:(all[0].y+all[1].y)/2}]).map(k=>({x:R(k.x),y:R(k.y)}));
-    const pts=edgeGeom(e,p).pts;if(shapesHit(pts,solid)<hit){e.auto=routeMark(e,p);use(pts);done++;}else plain();}
+    const pts=edgeGeom(e,p).pts;if(bad(pts)<hit){e.auto=routeMark(e,p);use(pts);done++;}else plain();}
   return done;}
 
 // Before a change is recorded: connectors whose bends no longer fit get new ones.

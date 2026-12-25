@@ -330,6 +330,46 @@ func TestTrash(t *testing.T) {
 	r.want(404, "POST", "/api/trash/"+m.ID+"/restore", nil)
 }
 
+// testdata/volume-1 is a data volume as the first released server wrote it. It must stay readable, with every
+// version, and work goes on from there. Do not regenerate it: the point is that it is old.
+func TestVolumeOfTheFirstRelease(t *testing.T) {
+	r := newRig(t, func(c *config) {
+		if err := os.CopyFS(c.data, os.DirFS("testdata/volume-1")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	r.signIn()
+	list := parse[[]Meta](t, r.want(200, "GET", "/api/diagrams", nil))
+	if len(list) != 1 || list[0].Title != "Büro 東京" || list[0].Rev != 3 {
+		t.Fatalf("%+v", list)
+	}
+	m := parse[Meta](t, r.want(200, "GET", "/api/diagrams/"+list[0].ID+"/versions", nil))
+	notes := []string{"first", "step 2", "step 3"}
+	if len(m.Versions) != len(notes) {
+		t.Fatalf("%+v", m)
+	}
+	for i, v := range m.Versions {
+		var d struct {
+			Pages []struct{ Nodes []struct{ Label string } }
+		}
+		if err := json.Unmarshal(r.want(200, "GET", fmt.Sprintf("/api/diagrams/%s/versions/%d", m.ID, v.Rev), nil), &d); err != nil {
+			t.Fatal(err)
+		}
+		if v.Note != notes[i] || len(d.Pages) != 1 || len(d.Pages[0].Nodes) != i+1 || d.Pages[0].Nodes[i].Label != fmt.Sprint("Host ", i) {
+			t.Fatalf("version %d: %+v %+v", v.Rev, v, d)
+		}
+	}
+	if n := r.save(m, "Büro 東京", false, "after the update"); n.Rev != 4 {
+		t.Fatalf("%+v", n)
+	}
+	old := parse[[]Meta](t, r.want(200, "GET", "/api/trash", nil))
+	if len(old) != 1 || old[0].Title != "Thrown away" {
+		t.Fatalf("%+v", old)
+	}
+	r.want(200, "POST", "/api/trash/"+old[0].ID+"/restore", nil)
+	r.want(200, "GET", "/api/diagrams/"+old[0].ID, nil)
+}
+
 func TestBadInput(t *testing.T) {
 	r := newRig(t, nil)
 	r.signIn()

@@ -13,6 +13,12 @@
  * everything else that is left out is counted with lose() and reported.
  */
 const FILE_READERS=[];   // {id, name, test(c), read(c) -> {pages, lost}}; c = {name, ext, text, zip, json, xml}
+// What went wrong, in words for the user. The details of an internal error go to the console.
+function plainError(err){const m=String(err&&err.message||err);if(err instanceof RangeError||/call stack|too much recursion/i.test(m)){console.warn(err);return'it is nested too deeply';}if(err instanceof TypeError||err instanceof ReferenceError){console.warn(err);return'it is damaged, or not what its name says';}return m;}
+// The smallest x or y. Math.min(...list) fails with some 100,000 entries.
+const least=(L,k)=>{let m=Infinity;for(const o of L)if(o[k]<m)m=o[k];return m;};
+// Browsers need a time that grows with the square of the depth to read nested HTML: 11 s for 20,000 levels.
+function deepHtml(t,most=3000){let d=0;for(let i=t.indexOf('<');i>=0;i=t.indexOf('<',i+1)){const c=t.charCodeAt(i+1)|32;if(t[i+1]==='/')d=Math.max(0,d-1);else if(c>96&&c<123&&!/^(?:br|hr|img|input|meta|link|col|area|wbr|source)\b/i.test(t.substr(i+1,7))&&++d>most)return true;}return false;}
 const lose=(lost,what,n=1)=>{lost.set(what,(lost.get(what)||0)+n);};
 
 /* ---------- reading ---------- */
@@ -68,7 +74,7 @@ function graphPage(g,lost){checkSize(g.nodes.length,g.edges.length);const p=newP
   const layer=i=>(p.layers[i]||p.layers.find(l=>l.id===p.activeLayer)||p.layers[0]).id,free=g.nodes.filter(n=>!known(n.x)||!known(n.y)),placed=g.nodes.length>0&&!free.length;
   const parents=new Set(g.nodes.map(n=>n.parent).filter(x=>x!=null)),ids=new Map(),made=[],zones=[],parentOf=new Map();
   // Drawings in other units arrive with shapes of a few pixels or a few thousand.
-  let sc=1,ox=0,oy=0;if(placed){const ws=g.nodes.filter(n=>!n.zone&&n.w>0).map(n=>Math.max(n.w,n.h)).sort((a,b)=>a-b),m=ws[ws.length>>1]||100;if(m<24||m>700)sc=110/m;const pts=[...g.nodes,...g.edges.flatMap(e=>[e.s,e.t,...e.pts||[]].filter(q=>q&&known(q.x)))];ox=40-Math.min(...pts.map(q=>q.x))*sc;oy=40-Math.min(...pts.map(q=>q.y))*sc;}
+  let sc=1,ox=0,oy=0;if(placed){const ws=g.nodes.filter(n=>!n.zone&&n.w>0).map(n=>Math.max(n.w,n.h)).sort((a,b)=>a-b),m=ws[ws.length>>1]||100;if(m<24||m>700)sc=110/m;const pts=[...g.nodes,...g.edges.flatMap(e=>[e.s,e.t,...e.pts||[]].filter(q=>q&&known(q.x)))];ox=40-least(pts,'x')*sc;oy=40-least(pts,'y')*sc;}
   const X=v=>Math.round(v*sc+ox),Y=v=>Math.round(v*sc+oy);
   // Plain boxes become icons when this is about infrastructure: at least half of them name a device.
   const plain=g.nodes.filter(n=>!n.shape&&!n.lib&&!n.zone&&!n.src&&!n.cells&&!parents.has(n.id)),first=n=>String(n.label||'').split('\n')[0],infra=!placed&&plain.length>0&&plain.filter(n=>n.hint&&guessIcon(n.hint)||guessIcon(first(n))).length*2>=plain.length;

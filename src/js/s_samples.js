@@ -93,5 +93,5 @@ TPL_CATS.find(c=>c[0]==='net')[2].push('office');TPL_CATS.find(c=>c[0]==='elec')
 /* Help → Add example pages: brings the samples into an existing document without replacing anything */
 // Help > Add example pages: append the office, sensor board and charts samples to the open
 // document as new pages (nothing is replaced).
-function addExamplePages(){const ids=['office','sensorboard','charts'];let k=0;for(const id of ids){const t=TEMPLATES.find(x=>x.id===id);if(!t)continue;const p=t.build();doc.pages.push(p);k++;}commit();switchPage(doc.pages.length-k);renderPages();requestAnimationFrame(()=>fit());toast(`Added ${k} example pages`);}
+function addExamplePages(){const ids=['office','sensorboard','charts'];let k=0;for(const id of ids){const t=TEMPLATES.find(x=>x.id===id);if(!t)continue;const p=t.build();doc.pages.push(p);joined(p);k++;}commit();switchPage(doc.pages.length-k);renderPages();requestAnimationFrame(()=>fit());toast(`Added ${k} example pages`);}
 (function(){const h=MENUS[6][1];MENUS[6][1]=()=>{const a=h();a.unshift({l:'Add example pages (office VLANs, circuit board, charts)',a:addExamplePages},'-');return a;};})();
