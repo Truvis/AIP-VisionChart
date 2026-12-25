@@ -145,9 +145,11 @@ const portEndsMode=p=>{const v=(p.settings||{}).portEnds;return v===false||v==='
 // Port names at line ends: 'auto' shows them only where ports are spaced widely enough for the
 // text.
 const endWanted=(n,id,mode)=>{const L=n&&portLayout(n);if(!L||!L.byId[id])return false;return mode==='on'||(mode==='auto'&&L.pitch>=Math.max(28,portShort(n,id).length*6.4));};
-const _emP0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){const mode=portEndsMode(p);if(mode==='off')return _emP0(e,p,forExport,z,hops);
-  const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);const sa=!e.data?.sport&&endWanted(a,e.s.port,mode),tb=!e.data?.tport&&endWanted(b,e.t.port,mode);if(!sa&&!tb)return _emP0(e,p,forExport,z,hops);
-  const v=Object.assign({},e,{data:Object.assign({},e.data)});if(sa)v.data.sport=portShort(a,e.s.port);if(tb)v.data.tport=portShort(b,e.t.port);return _emP0(v,p,forExport,z,hops);};
+function withPorts(e,p){const mode=portEndsMode(p);if(mode==='off')return e;
+  const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);const sa=!e.data?.sport&&endWanted(a,e.s.port,mode),tb=!e.data?.tport&&endWanted(b,e.t.port,mode);if(!sa&&!tb)return e;
+  const v=Object.assign({},e,{data:Object.assign({},e.data)});if(sa)v.data.sport=portShort(a,e.s.port);if(tb)v.data.tport=portShort(b,e.t.port);return v;}
+const _sdP0=shownData;shownData=(e,p)=>_sdP0(withPorts(e,p),p);
+const _emP0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){return _emP0(withPorts(e,p),p,forExport,z,hops);};
 /* a switch port with a matching interface gives the link its VLANs */
 // A connector on a switch port whose name matches one of the switch's interfaces is treated as
 // using that interface, so it gets the interface's VLANs.
@@ -289,7 +291,7 @@ const ppCSS=document.createElement('style');ppCSS.textContent=`.pplist{display:g
 TEMPLATES.push({id:'cabling',name:'Structured cabling (switch → patch panel → wall jacks)',desc:'An access switch patched to a 24-port panel, horizontal runs to wall plates on the office floor, and the devices on each jack. Every line lands on a real port; trace any run end to end.',build(){
   const b=TB('Structured cabling',{route:'ortho',arrow:'none',grid:'square'});const{p,add,link}=b;
   add('z_group',0,0,'Comms room · rack R1',{box:[20,20,660,330],style:{color:'#3b74e0'}});add('z_group',0,0,'Office floor 2',{box:[720,20,760,620],style:{color:'#23a06f'}});
-  const core=add('i_net_router',110,270,'Core / firewall',{data:{host:'core-fw',ip:'10.0.0.1'}});
+  const core=add('i_net_router',58,270,'Core / firewall',{data:{host:'core-fw',ip:'10.0.0.1'}});
   const sw=add('s_sw24_ports',380,250,'SW-ACC-01',{data:{host:'sw-acc-01',ip:'10.0.99.11'}});
   const pp=add('s_pp24_ports',380,110,'PP-A (Cat6)');
   sw.ifaces=[];const vl={1:'10',2:'10',3:'40',4:'10',5:'',6:'30'};for(let k=1;k<=24;k++)ifNew(sw,{name:'Gi1/0/'+k,mode:k===5?'trunk':'access',vlan:k===5?'99':vl[k]||'',vlans:k===5?'10,30,40,99':''});

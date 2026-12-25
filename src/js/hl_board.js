@@ -219,19 +219,35 @@ const _vrB0=vrBuild;vrBuild=function(opt){const f={board:vbBoard,catalogue:vbCat
 /* ---------- redaction for ordinary exports ---------- */
 // Choices in the Export dialog. "basic" hides what identifies you or can be attacked from outside;
 // "all" also hides private addressing.
-const SHARE_LEVELS=[['none','Nothing: export as it is'],['basic','Domain, public IPs, MACs, Wi-Fi names, owners and e-mails'],['all','The above and all private IP addresses']];
+const SHARE_LEVELS=[['none','Nothing: export as it is'],['basic','Domain, public IPs, MACs, Wi-Fi names, people, passwords and pictures'],['all','The above and all private IP addresses']];
 // The same list as a form field, and its last choice, for every dialog that exports.
 const shareLevel=()=>{const v=LS.get('patchbay.share');return SHARE_LEVELS.some(([k])=>k===v)?v:'none';};
-const shareField=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+// Pictures can show anything, so they are left out unless the user keeps them for this one export. Icons of an icon set
+// and drawings without a word in them are no risk.
+let keepPics=false;
+function picWords(src){if(!/^data:image\/svg/i.test(src))return true;let t='';try{const i=src.indexOf(','),b=decodeURIComponent(src.slice(i+1));t=/;base64/i.test(src.slice(0,i))||/^[A-Za-z0-9+/=\s]+$/.test(b)?new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s+/g,'')),c=>c.charCodeAt(0))):b;}catch(_){return true;}return/<(?:\w+:)?(?:text|image|foreignObject|title|desc|script)\b|<!--/i.test(t);}
+const setIcons=()=>new Set(LIB.filter(i=>i.kind==='image'&&i.src).map(i=>i.src));
+const picHidden=(src,sets)=>!keepPics&&/^data:image\//i.test(src||'')&&!sets.has(src)&&picWords(src);
+const ownPictures=()=>{const S=setIcons();return doc.pages.reduce((n,p)=>n+p.nodes.filter(o=>o.kind==='image'&&/^data:image\//i.test(o.src||'')&&!S.has(o.src)&&picWords(o.src)).length,0);};
+document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-keeppics]'))keepPics=e.target.checked;});
+const shareField=id=>{keepPics=false;const n=ownPictures();return shareSelect(id)+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything</label>`:'');};
+const shareSelect=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
 // A redacted copy of the document, made with the visual report's redactor, so all exports hide the same things.
 // Every text goes through it except the few keys that are references inside the file. Owners and links are
 // emptied when owners / domains are hidden; a field called mac is masked whatever it looks like. Embedded
-// pictures are left alone (a picture can show anything: look at it).
+// pictures are left out, see picHidden.
 const REDACT_REF=new Set(['id','kind','type','layer','group','parent','port','route','src','pageId','nodeId','activeLayer']);
-function redactDoc(X){const on=new Set(X.on);
-  const walk=(v,k)=>{if(typeof v==='string')return!v||REDACT_REF.has(k)?v:(k==='owner'||k==='author')&&on.has('owner')?'':k==='url'&&on.has('domain')?'':k==='mac'&&on.has('mac')?'xx:xx:xx:xx:xx:xx':X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));
+const FIELD_PERSON=/\b(owner|contact|responsib\w*|assign\w*|admin(istrator)?|author|e-?mail|phone|tel(ephone)?|mobile|person|people|technician|engineer|manager|customer|client|user(name)?|login)\b/i,FIELD_SECRET=/passw|passphrase|secret|token|api.?key|private.?key|\bpsk\b|\bpin\b|\bpwd\b|credential|community/i;
+const fieldGone=(k,on)=>{const t=String(k||'').replace(/[_-]+/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2');return FIELD_SECRET.test(t)?'hidden':on.has('owner')&&FIELD_PERSON.test(t)?'':null;};
+function redactDoc(X){const on=new Set(X.on),sets=setIcons();
+  const walk=(v,k)=>{if(typeof v==='string'&&/^data:image\//i.test(v))return on.size&&picHidden(v,sets)?'':v;if(typeof v==='string')return!v||REDACT_REF.has(k)?v:(k==='owner'||k==='author')&&on.has('owner')?'':k==='url'&&on.has('domain')?'':k==='mac'&&on.has('mac')?'xx:xx:xx:xx:xx:xx':X.f(v);if(k==='custom'&&Array.isArray(v))return v.map(f=>{const g=on.size&&Array.isArray(f)?fieldGone(f[0],on):null;return g==null?walk(f,''):[X.f(f[0]),g];});
+    if(k==='cells'&&Array.isArray(v)&&v.length>1&&on.size){const head=(v[0]||[]).map(h=>fieldGone(h,on));return v.map((row,i)=>(row||[]).map((c,j)=>i&&head[j]!=null&&c?head[j]:walk(c,'')));}
+    if(Array.isArray(v))return v.map(x=>walk(x,k));
     if(v&&typeof v==='object'){const o={};for(const[kk,vv]of Object.entries(v))o[k==='data'?X.f(kk):kk]=walk(vv,kk);return o;}return v;};
-  const d=walk(doc);if(d.homelab&&d.homelab.domain&&on.has('domain'))d.homelab.domain='redacted.com';return d;}
+  const d=walk(doc);
+  // A hidden picture goes; where cables end on it or it has a name, an empty box stays in its place.
+  if(on.size)d.pages.forEach((p,i)=>{const was=new Map(doc.pages[i].nodes.map(n=>[n.id,n])),linked=new Set(p.edges.flatMap(e=>[e.s&&e.s.id,e.t&&e.t.id]));p.nodes=p.nodes.filter(n=>{if(n.kind!=='image'||n.src||!was.get(n.id)?.src)return true;if(!n.label&&!linked.has(n.id))return false;delete n.src;n.kind='shape';n.type='rect';n.style=Object.assign(defaultStyle('shape'),{dash:'4 4'});n.label=n.label||'Picture hidden';return true;});});
+  if(d.homelab&&d.homelab.domain&&on.has('domain'))d.homelab.domain='redacted.com';return d;}
 const redactedDoc=level=>redactDoc(vrRedactor(hlExtract({scope:'all'}),{domain:true,publicip:true,mac:true,ssid:true,owner:true,allip:level==='all'}));
 // Run f with d in place of the document and put the document back afterwards. f must read the diagram before
 // its first await (all exporters do: they build text or SVG first).

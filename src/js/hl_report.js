@@ -111,7 +111,7 @@ function vrName(n){const p=n.split('.'),tld=p[p.length-1].toLowerCase();if(VR_PU
 // addresses are masked (public ones only, or all of them keeping the last number) and so are global
 // IPv6 addresses; MAC addresses are masked; identifying SSIDs become "Wi-Fi n" consistently (generic
 // names such as "Guest" or "IoT" stay); e-mail addresses become name@redacted.
-function vrRedactor(m,R){const dom=(m.meta.domain||'').toLowerCase().trim().replace(/^\.+|\.+$/g,'');
+function vrRedactor(m,R){const any=Object.keys(R).some(k=>R[k]);const dom=(m.meta.domain||'').toLowerCase().trim().replace(/^\.+|\.+$/g,'');
   /* no lookbehind anywhere in this file: Safari before 16.4 rejects it, and in a regex literal that stops the whole app loading.
      The character before a match is captured instead and put back. */
   const reDom=dom&&R.domain&&dom!=='redacted.com'?new RegExp('(^|[^\\w-])'+vrReEsc(dom)+'(?![\\w-])','gi'):null;
@@ -121,7 +121,10 @@ function vrRedactor(m,R){const dom=(m.meta.domain||'').toLowerCase().trim().repl
   const reSsid=names.size?new RegExp('(^|[^\\w-])('+[...names.keys()].sort((a,b)=>b.length-a.length).map(vrReEsc).join('|')+')(?![\\w-])','gi'):null;const lower=new Map([...names].map(([k,v])=>[k.toLowerCase(),v]));
   const v6=(s,a)=>{if(!(s.includes('::')||s.split(':').length===8))return s;if(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s))return s;const parts=s.split(':');const first=parseInt(parts[0]||'0',16);
     const global=parts[0]!==''&&first>=0x2000&&first<=0x3fff;if(R.allip)return'x:x::'+(parts[parts.length-1]||'x');if(R.mac&&/^[0-9a-f]{0,2}ff$/i.test(parts[parts.length-3]||'')&&/^fe[0-9a-f]{2}$/i.test(parts[parts.length-2]))return parts[0]+'::x';   /* made from the MAC */return global?'x:x::x':s;};
-  const f=s=>{if(typeof s!=='string'||!s||s.startsWith('data:image/'))return s;let t=s;if(R.owner)t=t.replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})*/g,'name@redacted');
+  const f=s=>{if(typeof s!=='string'||!s||s.startsWith('data:image/'))return s;let t=s;
+    // Passwords and keys, always: "password: x", "PSK=x", and the ones inside links.
+    if(any)t=t.replace(/\b(pass(?:word|wd|phrase|code)|pwd|psk|secret|token|api[ _-]?key|private[ _-]?key|community(?: string)?|credentials?)(\s*[:=]\s*|\s+is\s+(?=\S*[\d!@#$%&*?]))(?:"[^"\n]{3,200}"|'[^'\n]{3,200}'|[^\s"',;]{3,})/gi,(m0,k,sep)=>k+sep+'hidden').replace(/(\b[a-z][a-z0-9+.-]{1,12}:\/\/)[^\s/@]{1,200}@/gi,'$1');
+    if(R.owner)t=t.replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})*/g,'name@redacted');
     if(reDom)t=t.replace(reDom,(m0,pre)=>pre+'redacted.com');if(R.domain)t=t.replace(VR_NAME,(m0,pre,n)=>pre+vrName(n));
     if(R.mac)t=t.replace(/\b[0-9a-f]{12}\b/gi,x=>/[a-f]/i.test(x)&&/\d/.test(x)?'xxxxxxxxxxxx':x).replace(/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,'xx:xx:xx:xx:xx:xx').replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,'xxxx.xxxx.xxxx');
     if(R.allip||R.publicip){t=t.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g,(ip,a,b,c,d)=>{if(R.allip)return`x.x.x.${d}`;return VR_PRIV(ip)?ip:'x.x.x.x';});
@@ -133,8 +136,8 @@ function vrRedactor(m,R){const dom=(m.meta.domain||'').toLowerCase().trim().repl
   return{f,on:Object.keys(R).filter(k=>R[k]),ssids:names.size};}
 // Apply redaction to a copy of the whole model (every string except ids, colours and enum fields),
 // before anything is drawn, so nothing unredacted can reach the poster.
-function vrRedact(m,R){const X=vrRedactor(m,R);const seen=new WeakMap();const keep=new Set(['icon','key','hostKey','pageId','nodeId','color','id','role','gkind','expose','medium','speed','mode']);
-  const walk=(v,k)=>{if(typeof v==='string')return keep.has(k)?v:X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));if(v&&typeof v==='object'){if(seen.has(v))return seen.get(v);const o={};seen.set(v,o);for(const[kk,vv]of Object.entries(v))o[kk]=kk==='icon'||kk==='key'||kk==='hostKey'||kk==='pageId'||kk==='nodeId'?vv:walk(vv,kk);return o;}return v;};
+function vrRedact(m,R){const X=vrRedactor(m,R),sets=setIcons();const seen=new WeakMap();const keep=new Set(['icon','key','hostKey','pageId','nodeId','color','id','role','gkind','expose','medium','speed','mode']);
+  const walk=(v,k)=>{if(typeof v==='string')return keep.has(k)?v:X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));if(v&&typeof v==='object'){if(seen.has(v))return seen.get(v);const o={};seen.set(v,o);for(const[kk,vv]of Object.entries(v))o[kk]=kk==='icon'&&X.on.length&&vv&&picHidden(vv.src,sets)?Object.assign({},vv,{src:''}):kk==='icon'||kk==='key'||kk==='hostKey'||kk==='pageId'||kk==='nodeId'?vv:walk(vv,kk);return o;}return v;};
   const out=walk(m);if(R.owner)for(const d of out.devices){d.owner='';for(const g of d.guests)g.owner='';}
   if(R.domain&&out.meta.domain)out.meta.domain='redacted.com';out._redact=X;return out;}
 /* ---------- the poster ---------- */

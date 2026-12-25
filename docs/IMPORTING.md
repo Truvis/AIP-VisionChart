@@ -10,6 +10,8 @@ Whatever the source, the result is an ordinary page:
 - Zones carry their contents. Subnets and VLANs in the file become zone data, so gateway, DNS and VLAN
   are inherited and **Reports → Check diagram** works straight away.
 - The import is one undo step. A file that cannot be read changes nothing and says why.
+- Cables lead around shapes and around the names below icons. Several cables between the same two shapes run side
+  by side, and labels move along their cable to a free place. A place you choose yourself stays.
 - **Nothing disappears silently.** Text without a place becomes a note beside the drawing, and everything else that
   could not be carried over is named in the message, for example “Not carried over: freehand strokes (3)”.
 
