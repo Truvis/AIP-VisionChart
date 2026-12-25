@@ -242,6 +242,12 @@ Subnets, inherited gateway / DNS / VLAN and the network checks are in `l_net.js`
 An address field may hold several addresses and ranges. `ipParts()` and `addrsOf()` read it for the checks, the Subnets report, the
 search and the IP plan alike, so they cannot disagree about what is in use. `netAssets()` counts devices, not interfaces.
 
+## What leaves the app
+
+Every export and report reads the diagram through `withRedaction()` or `buildReport()`, and both ask `shareDoc()` for the document:
+first `shownDoc()` leaves out what is hidden (layers, tags, and notes that name a hidden shape), then `redactedDoc()` applies the
+level of "Hide before sharing". A new export has to go through them, too. The JSON file is the exception described in `hl_board.js`.
+
 ## Security
 
 - **Escaping.** User text is passed through `esc()` wherever it is interpolated into markup.

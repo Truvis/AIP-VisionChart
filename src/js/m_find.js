@@ -10,27 +10,32 @@
 /* ---------- find & replace across labels AND item data ---------- */
 // Display names for field ids; unknown data keys are shown with their key, prettified.
 const FIELD_NAMES={label:'Label',cell:'Table cell',tag:'Zone tag',host:'Hostname',ip:'IP address',gateway:'Gateway',dns:'DNS servers',mac:'MAC address',vlan:'VLAN',cidr:'Subnet (CIDR)',dhcp:'DHCP range',nat:'NAT / public IP',
-  addr:'Addressing',iface:'Interface',ports:'Ports / services',os:'OS / version',owner:'Owner',notes:'Notes',attack:'ATT&CK techniques',url:'URL',proto:'Protocol / port',sport:'Source port label',tport:'Target port label',crit:'Criticality',zone:'Zone',if_name:'Interface name',if_ip:'Interface IP',if_vlan:'Interface VLAN',if_vlans:'Interface allowed VLANs',if_mac:'Interface MAC',if_note:'Interface note',value:'Value'};
-// Data keys never searched: page links (ids) and the STRIDE flag object.
-const FIND_SKIP=new Set(['link','stride']);               // page links are internal ids; STRIDE is a set of flags
+  addr:'Addressing',iface:'Interface',ports:'Ports / services',os:'OS / version',owner:'Owner',notes:'Notes',attack:'ATT&CK techniques',url:'URL',proto:'Protocol / port',sport:'Source port label',tport:'Target port label',crit:'Criticality',zone:'Zone',if_name:'Interface name',if_ip:'Interface IP',if_vlan:'Interface VLAN',if_vlans:'Interface allowed VLANs',if_mac:'Interface MAC',if_note:'Interface note',value:'Value',custom:'Custom fields',hw:'Hardware',services:'Services',apps:'Apps',ssids:'Wi-Fi networks',pools:'Storage pools',port_label:'Port label',port_vlan:'Port VLANs'};
+// Data keys never searched: page links and the interfaces a connector ends on (internal ids), and the STRIDE flags.
+const FIND_SKIP=new Set(['link','stride','sif','tif']);
+// Fields with a fixed choice of values. A replacement has to be one of them, or the field would hold something nobody can pick.
+const FIND_PICK={crit:()=>['','low','medium','high','critical'],addr:()=>['','static','dhcp','reserved'],gkind:()=>HL_GKIND.map(x=>x[0]),expose:()=>HL_EXPOSE.map(x=>x[0]),status:()=>HL_STATUS.map(x=>x[0]),medium:()=>HL_MEDIA.map(x=>x[0]),speed:()=>['',...HL_SPEEDS],role:()=>HL_ROLES.map(x=>x[0]),bond:()=>['','2','3','4','5','6','7','8']};
 // Fields that must hold an IPv4 address; a replacement that breaks one is flagged in red.
 const NET_ADDR=new Set(['ip','gateway','nat','cidr','if_ip']);
 const fieldName=f=>FIELD_NAMES[f]||f.replace(/[_-]+/g,' ').replace(/^./,c=>c.toUpperCase());
 /* every searchable string on one item → [{f, get, set}] */
 // Every searchable string on a node or edge: label, table cells (with their R1C1 position), a
-// zone's tag, interface fields, and each data value that is a string or a number. A number field
-// stays a number after replacement when the new text is numeric.
+// zone's tag, interface fields, port labels and VLANs, each data value that is a string or a number, custom fields, and the
+// texts in the homelab lists (hardware, services, apps, Wi-Fi, pools). A number field stays a number after replacement when the
+// new text is numeric.
 function itemFields(it,isEdge){const out=[];
   out.push({f:'label',lab:true,v:it.label??'',set:v=>{it.label=v;}});
   if(!isEdge&&it.cells)it.cells.forEach((row,r)=>row.forEach((c,ci)=>out.push({f:'cell',lab:true,v:c??'',at:`R${r+1}C${ci+1}`,set:v=>{it.cells[r][ci]=v;}})));
   if(!isEdge&&it.kind==='container'&&it.style&&it.style.tag!=null)out.push({f:'tag',v:it.style.tag,set:v=>{it.style.tag=v;}});
   if(!isEdge)for(const i of it.ifaces||[])for(const[k,f]of[['name','if_name'],['ip','if_ip'],['vlan','if_vlan'],['vlans','if_vlans'],['mac','if_mac'],['note','if_note']])if(i[k])out.push({f,v:String(i[k]),at:i.name||'',set:x=>{i[k]=x;}});
+  if(!isEdge)for(const[id,q]of Object.entries(it.portInfo||{}))for(const[k,f]of[['label','port_label'],['untagged','port_vlan'],['tagged','port_vlan']])if(q[k])out.push({f,v:String(q[k]),at:id+(k==='label'?'':' '+k),set:x=>{q[k]=x;}});
+  (Array.isArray(it.data?.custom)?it.data.custom:[]).forEach((r,i)=>[1,0].forEach(c=>{if(r[c])out.push({f:'custom',v:String(r[c]),at:c?String(r[0]||''):'name '+(i+1),n:i,set:x=>{r[c]=x;}});}));
+  for(const f of Object.keys(HL_LISTS)){const walk=(o,at,put)=>{if(typeof o==='string'){if(o)out.push({f,v:o,at,n:out.length,set:put});}else if(Array.isArray(o))o.forEach((x,i)=>walk(x,at,v=>{o[i]=v;}));else if(o&&typeof o==='object')for(const k of Object.keys(o)){const n0=out.length;walk(o[k],String(o.name||o.label||at),v=>{o[k]=v;});if(k==='pct'&&out.length>n0)out[n0].ok=v=>v.trim()!==''&&+v>=0&&+v<=100;}};if(it.data&&it.data[f])walk(it.data[f],'',()=>{});}
   for(const[k,v]of Object.entries(it.data||{})){if(FIND_SKIP.has(k)||v==null||typeof v==='object'||typeof v==='boolean')continue;
     out.push({f:k,v:String(v),num:typeof v==='number',set:x=>{it.data[k]=(typeof v==='number'&&x.trim()!==''&&!isNaN(+x))?+x:x;}});}
   return out;}
 // The fields that occur anywhere in the document, for the "field" filter (known fields first).
-function dataKeysInUse(){const s=new Set();for(const p of doc.pages){for(const n of p.nodes){for(const[k,v]of Object.entries(n.data||{}))if(!FIND_SKIP.has(k)&&v!=null&&typeof v!=='object'&&typeof v!=='boolean')s.add(k);if(n.kind==='container'&&n.style?.tag)s.add('tag');for(const i of n.ifaces||[])for(const[k,f]of[['name','if_name'],['ip','if_ip'],['vlan','if_vlan'],['vlans','if_vlans'],['mac','if_mac'],['note','if_note']])if(i[k])s.add(f);}
-  for(const e of p.edges)for(const[k,v]of Object.entries(e.data||{}))if(!FIND_SKIP.has(k)&&v!=null&&typeof v!=='object'&&typeof v!=='boolean')s.add(k);}
+function dataKeysInUse(){const s=new Set();for(const p of doc.pages)for(const[l,e]of[[p.nodes,false],[p.edges,true]])for(const it of l)for(const f of itemFields(it,e))if(!f.lab)s.add(f.f);
   const order=Object.keys(FIELD_NAMES);return[...s].sort((a,b)=>(order.indexOf(a)+1||99)-(order.indexOf(b)+1||99)||a.localeCompare(b));}
 // The search pattern: literal text (escaped) unless Regex is ticked; Whole value anchors it to the
 // entire value; case-insensitive unless Match case is ticked. Always global, so replace changes
@@ -39,7 +44,8 @@ function findRegex(q,o){if(!q)return null;let src=o.regex?q:q.replace(/[.*+?^${}
 /* all matches for the options → rows {pi,item,isEdge,fld,before,after} */
 // All matches for the options, as preview rows { page, item, field, before, after }. Options: scope
 // (this page, all pages, selection), where (labels, data or both), a single field, skip locked
-// items. The key identifies a row so the user can untick it.
+// items. The key identifies a row so the user can untick it. rows.fixed counts fields with a fixed choice that a replacement
+// does not fit and which therefore stay as they are.
 function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[];
   const pages=o.scope==='all'?doc.pages:[pg()];
   for(const p of pages){const pi=doc.pages.indexOf(p);const only=o.scope==='sel'?new Set(sel):null;
@@ -47,8 +53,10 @@ function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[]
       for(const fld of itemFields(it,isEdge)){if(o.field&&o.field!=='*'){if(fld.f!==o.field)continue;}
         else if(o.where==='labels'&&!fld.lab)continue;else if(o.where==='data'&&fld.lab)continue;
         const s=String(fld.v);re.lastIndex=0;if(!re.test(s))continue;re.lastIndex=0;
-        let after=s;if(repl!=null){try{after=s.replace(re,o.regex?repl:()=>repl);}catch(_){after=s;}}
-        rows.push({pi,item:it,isEdge,fld,before:s,after,key:`${pi}|${it.id}|${fld.f}|${fld.at||''}`});}};
+        let after=s;if(repl!=null){try{after=s.replace(re,o.regex?repl:()=>repl);}catch(_){after=s;}
+          if(fld.ok&&after!==s&&!fld.ok(after)){rows.fixed=(rows.fixed||0)+1;continue;}
+          const pick=FIND_PICK[fld.f]&&FIND_PICK[fld.f]();if(pick&&after!==s&&pick.includes(s)){const to=pick.find(v=>v.toLowerCase()===after.trim().toLowerCase());if(to===undefined){rows.fixed=(rows.fixed||0)+1;continue;}after=to;}}
+        rows.push({pi,item:it,isEdge,fld,before:s,after,key:`${pi}|${it.id}|${fld.f}|${fld.at||''}|${fld.n??''}`});}};
     p.nodes.forEach(n=>scan(n,false));p.edges.forEach(e=>scan(e,true));}
   return rows;}
 // Readable name for a preview row (connectors show "source → target").
@@ -107,10 +115,11 @@ openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.pa
   const segSync=()=>{$$('#fWhere button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.w===where));$('#fWhere').style.opacity=$('#fField').value==='*'?1:.45;};segSync();
   const opts=()=>{const o={where,field:$('#fField').value,scope:$('#fScope').value,cs:$('#replCase').checked,whole:$('#fWhole').checked,regex:$('#fRegex').checked,skipLocked:$('#fLocked').checked};LS.set('patchbay.find',JSON.stringify(o));return o;};
   const valid=()=>{try{findRegex(i.value||'x',opts());return true;}catch(err){$('#findMsg').textContent='Invalid regular expression: '+err.message;$('#fPrev').innerHTML='';return false;}};
+  const stay=n=>n?` ${n} field${n>1?'s':''} with a fixed choice (Criticality, Status…) stay${n>1?'':'s'} as ${n>1?'they are':'it is'}.`:'';
   const preview=()=>{if(!i.value){$('#fPrev').innerHTML='';return;}if(!valid())return;const rows=findAll(i.value,r.value,opts());fi=-1;
-    if(!rows.length){$('#findMsg').textContent='No matches.';$('#fPrev').innerHTML='';return;}
+    if(!rows.length){$('#findMsg').textContent=rows.fixed?'Nothing to replace.'+stay(rows.fixed):'No matches.';$('#fPrev').innerHTML='';return;}
     const bad=rows.filter(x=>x.after!==x.before&&badAddr(x.fld.f,x.after)).length;
-    $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}. Untick a row to leave it alone.${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
+    $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}. Untick a row to leave it alone.${stay(rows.fixed)}${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
     $('#fPrev').innerHTML=`<table><thead><tr><th></th>${opts().scope==='all'?'<th>Page</th>':''}<th>Item</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${rows.slice(0,500).map((x,k)=>`<tr data-fr="${k}" style="cursor:pointer"><td><input type="checkbox" data-key="${esc(x.key)}" ${excluded.has(x.key)?'':'checked'} aria-label="Include"></td>${opts().scope==='all'?`<td>${esc(doc.pages[x.pi].name)}</td>`:''}<td>${esc(itemName(x.item,x.isEdge,doc.pages[x.pi]))}</td><td>${esc(fieldName(x.fld.f))}${x.fld.at?' '+esc(x.fld.at):''}</td><td class="mono">${esc(x.before)}</td><td class="mono"${badAddr(x.fld.f,x.after)&&x.after!==x.before?' style="color:var(--danger)" title="Not a valid address"':''}>${x.after===''?'<span class="muted">(empty)</span>':esc(x.after)}</td></tr>`).join('')}</tbody></table>${rows.length>500?`<p class="muted">Showing 500 of ${rows.length}.</p>`:''}`;
     $$('#fPrev input[data-key]').forEach(cb=>cb.onchange=()=>{cb.checked?excluded.delete(cb.dataset.key):excluded.add(cb.dataset.key);});
     $$('#fPrev tr[data-fr]').forEach(tr=>tr.onclick=e=>{if(e.target.closest('input'))return;focusItem(rows[+tr.dataset.fr]);});};
@@ -121,10 +130,10 @@ openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.pa
   $('#findPrev').onclick=preview;
   $('#findGo').onclick=()=>{if(!i.value||!valid())return;const rows=findAll(i.value,null,opts());const items=[];const seen=new Set();for(const x of rows){const k=x.pi+'|'+x.item.id;if(!seen.has(k)){seen.add(k);items.push(x);}}
     if(!items.length){$('#findMsg').textContent='No matches.';return;}fi=(fi+1)%items.length;focusItem(items[fi]);$('#findMsg').textContent=`Match ${fi+1} of ${items.length} (${fieldName(items[fi].fld.f)}: ${items[fi].before})`;};
-  $('#replGo').onclick=()=>{if(!i.value||!valid())return;const rows=findAll(i.value,r.value,opts()).filter(x=>!excluded.has(x.key)&&x.after!==x.before);
-    if(!rows.length){$('#findMsg').textContent='Nothing to replace.';toast('No matches');return;}
+  $('#replGo').onclick=()=>{if(!i.value||!valid())return;const all=findAll(i.value,r.value,opts()),rows=all.filter(x=>!excluded.has(x.key)&&x.after!==x.before);
+    if(!rows.length){$('#findMsg').textContent='Nothing to replace.'+stay(all.fixed);toast('No matches');return;}
     rows.forEach(x=>x.fld.set(x.after));const bad=rows.filter(x=>badAddr(x.fld.f,x.after)).length;
     commit();refreshAll();excluded.clear();$('#fPrev').innerHTML='';
-    const items=new Set(rows.map(x=>x.pi+'|'+x.item.id)).size;$('#findMsg').innerHTML=`Replaced ${rows.length} value${rows.length>1?'s':''} in ${items} item${items>1?'s':''}. Ctrl+Z undoes it.${bad?` <b style="color:var(--danger)">${bad} now hold an invalid address — run Reports → Network report.</b>`:''}`;
+    const items=new Set(rows.map(x=>x.pi+'|'+x.item.id)).size;$('#findMsg').innerHTML=`Replaced ${rows.length} value${rows.length>1?'s':''} in ${items} item${items>1?'s':''}. Ctrl+Z undoes it.${stay(all.fixed)}${bad?` <b style="color:var(--danger)">${bad} now hold an invalid address — run Reports → Network report.</b>`:''}`;
     toast(`Replaced ${rows.length}`);};
   i.value=$('#find')?.value||'';i.focus();i.select();if(i.value)preview();};

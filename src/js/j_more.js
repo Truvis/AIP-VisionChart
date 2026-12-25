@@ -413,10 +413,10 @@ exportPNG=function(scale=2,transparent=false,selection=false){return new Promise
   const img=new Image();const url=URL.createObjectURL(new Blob([s],{type:'image/svg+xml'}));img.onload=()=>{const c=document.createElement('canvas');const sc=Math.min(scale,8000/Math.max(W,H));c.width=Math.round(W*sc);c.height=Math.round(H*sc);const x=c.getContext('2d');x.scale(sc,sc);x.drawImage(img,0,0);URL.revokeObjectURL(url);c.toBlob(bl=>bl?res(bl):rej(new Error('png')),'image/png');};img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('svg'));};img.src=url;});};
 // Export dialog, replacing g_tpl.js's: adds draw.io, print / save as PDF (standalone only), and
 // the options selection only, embed fonts in SVG and light colours (ignore the dark theme).
-openExport=function(){
+openExport=function(){freshHidden();
   const dl=!!DL||STANDALONE;const B=(id,l)=>`<button class="btn${id.endsWith('dl')?' primary':''}" data-ex="${id}">${l}</button>`;
   const cards=[['png','PNG image','Raster for slides, tickets and chat. Fonts are embedded.',[dl&&B('png-dl','Download'),B('png-view','Preview')]],['svg','SVG vector','Crisp at any size. Opens in browsers, Figma and Inkscape.',[dl&&B('svg-dl','Download'),B('svg-copy','Copy')]],
-    ['json','VisionChart file (.json)','Every page, layer and data field. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
+    ['json','VisionChart file (.json)','Every page, layer and data field, hidden ones too. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
     ['csv','Asset inventory (.csv)','Hostnames, IPs, VLANs, criticality and tags for every page. Imports back with File → Import CSV.',[dl&&B('csv-dl','Download'),B('csv-copy','Copy')]],
     ['mmd','Mermaid flowchart','Paste into Markdown, GitHub, Notion or Confluence. Zones become subgraphs.',[dl&&B('mmd-dl','Download .md'),B('mmd-copy','Copy')]],['md','Markdown report','Inventory, STRIDE flags, ATT&CK list and a Mermaid diagram per page.',[dl&&B('md-dl','Download'),B('md-copy','Copy')]],
     ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages'),B('print-big','Large, on several sheets')]]]:[])];
@@ -428,12 +428,12 @@ openExport=function(){
     <textarea id="exText" class="mono" rows="6" hidden aria-label="Export text"></textarea>${dl?'':'<p class="muted" style="margin:0">File downloads aren’t available in this view, so use Copy or the preview image.</p>'}`,'');
   $('.dlg .body').addEventListener('click',async e=>{const b=e.target.closest('[data-ex]');if(!b)return;const a=b.dataset.ex;window._exportLight=$('#exLight').checked;const tr=$('#exTrans').checked,sc=+$('#exScale').value,sl=$('#exSel').checked,fo=$('#exFonts').checked,red=$('#exRed').value;LS.set('patchbay.share',red);
     // Every export below reads the diagram through X, which swaps in a redacted copy when asked to.
-    const X=f=>withRedaction(red,f);
+    const X=f=>withRedaction(red,f),J=f=>red==='none'?f():X(f);
     try{const[title,name]=X(()=>[slug(doc.title),slug(doc.title)+(doc.pages.length>1?'-'+slug(pg().name):'')]);   // file names tell as much as the file
       if(a==='png-dl')offer(name+'.png',await X(()=>exportPNG(sc,tr,sl)));
       else if(a==='png-view'){const bl=await X(()=>exportPNG(sc,tr,sl));$('#pngPrev').src=URL.createObjectURL(bl);$('#exPrev').hidden=false;}
       else if(a==='svg-dl')offer(name+'.svg',X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})));else if(a==='svg-copy')copyText(X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})),'SVG');
-      else if(a==='json-dl')offer(title+'.visionchart.json',X(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(X(()=>JSON.stringify(doc)),'Diagram JSON');
+      else if(a==='json-dl')offer(title+'.visionchart.json',J(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(J(()=>JSON.stringify(doc)),'Diagram JSON');
       else if(a==='dio-dl')offer(title+(STANDALONE?'.drawio':'.drawio.txt'),X(exportDrawio));else if(a==='dio-copy')copyText(X(exportDrawio),'draw.io XML');
       else if(a==='csv-dl')offer(title+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
       else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+X(()=>exportMermaid())+'\n```\n');else if(a==='mmd-copy')copyText(X(()=>exportMermaid()),'Mermaid');

@@ -460,7 +460,7 @@ function vrPDF(jpeg,pw,ph,title){const enc=new TextEncoder();const parts=[];let 
 let vrLast=null;
 // Poster dialog: theme, scope, sections, pages to include as pictures, redaction, scale; a live
 // preview; export SVG, PNG or PDF.
-function openVisualReport(){const o=vrSettings();const meta=hlMeta();
+function openVisualReport(){freshHidden();const o=vrSettings();const meta=hlMeta();
   const pages=doc.pages.map(p=>[p.id,p.name]);const picSel=new Set(vrPicturePages().map(p=>p.id));
   const d=openDialog('Visual report',`<div class="vrwrap"><div class="vrleft">
       <div class="fld"><span>Title</span><input type="text" id="vrTitle" value="${esc(meta.title||doc.title||'My Homelab')}"></div>
@@ -472,8 +472,8 @@ function openVisualReport(){const o=vrSettings();const meta=hlMeta();
       ${VR_SECTIONS.map(([k,l])=>`<label class="chk" data-vrsec="${k}"><input type="checkbox" data-vrs="${k}"${o.sections[k]?' checked':''}> ${l}</label>`).join('')}
       <label class="chk" data-vrsec="flows"><input type="checkbox" id="vrFlows"${o.flows!==false?' checked':''}> Links and flows</label>
       <details class="vrpics" data-vrsec="pictures"><summary>Pages to show as pictures (${picSel.size})</summary>${pages.map(([id,n])=>`<label class="chk"><input type="checkbox" data-vrp="${id}"${picSel.has(id)?' checked':''}> ${esc(n)}</label>`).join('')}</details>
-      <h4>Hide before sharing</h4>${VR_REDACT.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrr="${k}"${o.redact[k]?' checked':''}> ${l}</label>`).join('')}
-    </div><div class="vrright"><div class="vrbar"><span class="muted" id="vrInfo"></span><span style="flex:1"></span><div class="seg" role="group" aria-label="Zoom"><button data-vrz="fit" aria-pressed="true">Fit</button><button data-vrz="1" aria-pressed="false">100%</button></div></div><div class="vrprev" id="vrPrev" role="img" aria-label="Visual report preview"></div></div></div>`,
+      <h4>Hide before sharing</h4>${VR_REDACT.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrr="${k}"${o.redact[k]?' checked':''}> ${l}</label>`).join('')}${hiddenField()}
+    </div><div class="vrright"><div class="vrbar"><span id="vrInfo" style="color:var(--ink);font-size:12px"></span><span style="flex:1"></span><div class="seg" role="group" aria-label="Zoom"><button data-vrz="fit" aria-pressed="true">Fit</button><button data-vrz="1" aria-pressed="false">100%</button></div></div><div class="vrprev" id="vrPrev" role="img" aria-label="Visual report preview"></div></div></div>`,
     `<label class="vrscale">PNG size <select id="vrScale" aria-label="PNG size">${[['1','1×'],['1.5','1.5×'],['2','2×']].map(([v,l])=>`<option value="${v}"${String(o.scale)===v?' selected':''}>${l}</option>`).join('')}</select></label><span style="flex:1"></span>
      <button class="btn" id="vrSvg">SVG</button><button class="btn" id="vrPng">PNG</button><button class="btn primary" id="vrPdf">PDF</button><button class="btn" data-x>Close</button>`,'xl');
   let zoom='fit';const prev=d.querySelector('#vrPrev');
@@ -491,7 +491,7 @@ function openVisualReport(){const o=vrSettings();const meta=hlMeta();
   d.addEventListener('click',e=>{let b=e.target.closest('[data-vrst]');if(b){o.style=b.dataset.vrst;d.querySelectorAll('[data-vrst]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));fitStyle();vrSave(o);later();return;}
     b=e.target.closest('[data-vrsc]');if(b){o.scope=b.dataset.vrsc;d.querySelectorAll('[data-vrsc]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));vrSave(o);later();return;}
     b=e.target.closest('[data-vrz]');if(b){zoom=b.dataset.vrz;d.querySelectorAll('[data-vrz]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw();return;}});
-  d.addEventListener('change',e=>{const t=e.target;if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){o.redact[t.dataset.vrr]=t.checked;}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
+  d.addEventListener('change',e=>{const t=e.target;if(t.dataset.withhidden!=null){later();return;}if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){o.redact[t.dataset.vrr]=t.checked;}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
       picSel.clear();vrPicturePages().forEach(q=>picSel.add(q.id));d.querySelector('.vrpics summary').textContent=`Pages to show as pictures (${picSel.size})`;later();return;}else if(t.id==='vrScale'){o.scale=t.value;}else if(t.id==='vrTheme'){o.theme=t.value;}else if(t.id==='vrFlows'){o.flows=t.checked;}else return;vrSave(o);later();});
   const title=()=>vrLast.model._redact.f(hlMeta().title||doc.title||'Homelab');const fname=ext=>slug(title())+'-'+{board:'architecture',poster:'poster',catalogue:'services',ipplan:'ip-plan'}[o.style]+'.'+ext;
   d.querySelector('#vrSvg').onclick=()=>{if(!vrLast||vrLast.empty)return;offer(fname('svg'),new Blob([vrStandalone(vrLast.svg)],{type:'image/svg+xml'}));};

@@ -90,7 +90,7 @@ function rptScope(){const scope=RPT.scope;const pages=scope==='page'||scope==='s
 // "empty cell" text.
 // hide: a level of SHARE_LEVELS. The document is swapped for its redacted copy only while a part is being read,
 // never across an await, so nothing else can see or save the copy.
-async function buildReport(withImages=true,hide=shareLevel()){const D=hide==='none'?doc:redactedDoc(hide),X=f=>withDoc(D,f);const S=rptScope();const secs=[];
+async function buildReport(withImages=true,hide=shareLevel()){const D=shareDoc(hide),X=f=>withDoc(D,f);const S=rptScope();const secs=[];
   for(const id of RPT.sections){const s=RPT_BY[id];if(!s)continue;
     if(s.image){if(!withImages){secs.push({title:s.name,images:X(()=>S.pages.map(pi=>({caption:pgName(pi),pending:true})))});continue;}const imgs=[];
       for(const pi of S.pages){try{const[shot,cap]=X(()=>{const cur=doc.active;doc.active=pi;try{return[exportPNG(2,false,S.sel),pgName(pi)];}finally{doc.active=cur;}});const b=await shot;const bm=await createImageBitmap(b);imgs.push({caption:cap,png:new Uint8Array(await b.arrayBuffer()),w:bm.width,h:bm.height,blob:b});}catch(_){}}
@@ -312,7 +312,7 @@ let rptOpen=new Set();
 // Report builder dialog: title, author, scope, format, paper and orientation, presets, then every
 // section with a checkbox, row count and its column choices and sort; a live HTML preview on the
 // right.
-function openReportBuilder(){const S=rptScope();const counts={};for(const s of RPT_SECTIONS){try{counts[s.id]=s.image?S.pages.length:s.rows(S).length;}catch(_){counts[s.id]=0;}}
+function openReportBuilder(){freshHidden();const S=rptScope();const counts={};withRedaction('none',()=>{for(const s of RPT_SECTIONS){try{counts[s.id]=s.image?S.pages.length:s.rows(S).length;}catch(_){counts[s.id]=0;}}});
   const order=[...RPT.sections.filter(id=>RPT_BY[id]),...RPT_SECTIONS.map(s=>s.id).filter(id=>!RPT.sections.includes(id))];
   const secHTML=order.map(id=>{const s=RPT_BY[id];const on=RPT.sections.includes(id);const open=rptOpen.has(id);
     return`<div class="rsec${on?' on':''}" data-rsec="${id}"><div class="rhead"><label class="rpick"><input type="checkbox" data-ron="${id}"${on?' checked':''}> <b>${xe(s.name)}</b> <span class="rcount">${counts[id]}${s.image?' page'+(counts[id]===1?'':'s'):' row'+(counts[id]===1?'':'s')}</span></label>
@@ -327,7 +327,7 @@ function openReportBuilder(){const S=rptScope();const counts={};for(const s of R
      ${shareField('rHide')}
      <div class="racts"><button class="btn" id="rPrev">Preview</button><button class="btn primary" id="rGo">Export</button></div><p class="muted rnote">Files are made in your browser. Nothing is uploaded.</p></div></div><div id="rPreview" hidden></div>`,'','lg');
   const keep=()=>{rptSave();};
-  d.addEventListener('change',async e=>{const t=e.target;
+  d.addEventListener('change',async e=>{const t=e.target;if(t.dataset.withhidden!=null){openReportBuilder();return;}
     if(t.dataset.ron){const id=t.dataset.ron;if(t.checked){if(!RPT.sections.includes(id))RPT.sections.push(id);}else RPT.sections=RPT.sections.filter(x=>x!==id);keep();openReportBuilder();return;}
     if(t.dataset.rcol){const[sid,c]=t.dataset.rcol.split('|');const cur=colsOf(RPT_BY[sid]).map(x=>x[0]);const all=RPT_BY[sid].cols.map(x=>x[0]);let next=t.checked?all.filter(k=>cur.includes(k)||k===c):cur.filter(k=>k!==c);if(!next.length){t.checked=true;toast('Keep at least one column');return;}RPT.cols[sid]=next;keep();openReportBuilder();return;}
     if(t.dataset.rsort){RPT.sort[t.dataset.rsort]=Object.assign(RPT.sort[t.dataset.rsort]||{},{col:t.value});keep();return;}if(t.dataset.rdir){RPT.sort[t.dataset.rdir]=Object.assign(RPT.sort[t.dataset.rdir]||{},{dir:t.value});keep();return;}

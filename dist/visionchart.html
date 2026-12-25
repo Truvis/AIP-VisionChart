@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Sua2iJID1EZRgWiLglhSCQYi+EzZjFMrN9BxqTEtfW4='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8NhRAMwaFQ7Ia0sbiVzRs/3x/oG5HgzrpwCukUb5R7s='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -549,6 +549,22 @@ body.tightbar .brand small,body.tightbar .brand .bname{display:none}body.tightba
 
 /* names for shapes found in a picture */
 .namegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:0 0 10px;max-height:52vh;overflow:auto}.nameitem{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--panel)}.nameitem img{max-width:100%;max-height:90px;object-fit:contain;margin:0 auto 8px;background:#fff;border-radius:4px}.nameitem input{width:100%}
+
+/* High contrast mode (Windows and others) replaces all colours. What a colour says has to stay: palettes, dots and samples keep
+   theirs, and what is switched on is marked with the system's own highlight colour. */
+@media (forced-colors:active){
+  .sw,.swatch,.dot,.bar,.lgdot,input[type=color]{forced-color-adjust:none}.swatch{border-color:CanvasText}
+  .swatch[aria-pressed=true]{outline:3px solid Highlight;outline-offset:1px}
+  button[aria-pressed=true]:not(.swatch):not(.thcard),.tab[aria-selected=true]{forced-color-adjust:none;background:Highlight!important;color:HighlightText!important;border-color:Highlight}
+  button[aria-pressed=true]:not(.swatch):not(.thcard)>svg{color:HighlightText;stroke:HighlightText}
+  .thcard[aria-pressed=true],.rfmt.on,.rsec.on,.vrstyles button[aria-pressed=true]{outline:3px solid Highlight;outline-offset:-1px}
+}
+/* Very low windows, such as a page zoomed to 400 %: a dialog fills the window and scrolls as a whole, under its title only. */
+@media (max-height:420px){
+  .scrim{padding:0}.dlg{max-height:100vh;border-radius:0;display:block;overflow:auto}.dlg .body{overflow:visible}
+  .dlg header{position:sticky;top:0;z-index:6;background:var(--panel);padding:4px 10px}.dlg .thbar{position:static}
+}
+@media (max-width:400px){.dlg .btn{max-width:100%;height:auto;min-height:32px;white-space:normal}}
 
 /* the canvas shows that it has the focus only to people who use the keyboard */
 #svg:focus{outline:none}.kbd #svg:focus{outline:3px solid var(--accent);outline-offset:-3px}
@@ -4151,10 +4167,10 @@ exportPNG=function(scale=2,transparent=false,selection=false){return new Promise
   const img=new Image();const url=URL.createObjectURL(new Blob([s],{type:'image/svg+xml'}));img.onload=()=>{const c=document.createElement('canvas');const sc=Math.min(scale,8000/Math.max(W,H));c.width=Math.round(W*sc);c.height=Math.round(H*sc);const x=c.getContext('2d');x.scale(sc,sc);x.drawImage(img,0,0);URL.revokeObjectURL(url);c.toBlob(bl=>bl?res(bl):rej(new Error('png')),'image/png');};img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('svg'));};img.src=url;});};
 // Export dialog, replacing g_tpl.js's: adds draw.io, print / save as PDF (standalone only), and
 // the options selection only, embed fonts in SVG and light colours (ignore the dark theme).
-openExport=function(){
+openExport=function(){freshHidden();
   const dl=!!DL||STANDALONE;const B=(id,l)=>`<button class="btn${id.endsWith('dl')?' primary':''}" data-ex="${id}">${l}</button>`;
   const cards=[['png','PNG image','Raster for slides, tickets and chat. Fonts are embedded.',[dl&&B('png-dl','Download'),B('png-view','Preview')]],['svg','SVG vector','Crisp at any size. Opens in browsers, Figma and Inkscape.',[dl&&B('svg-dl','Download'),B('svg-copy','Copy')]],
-    ['json','VisionChart file (.json)','Every page, layer and data field. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
+    ['json','VisionChart file (.json)','Every page, layer and data field, hidden ones too. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
     ['csv','Asset inventory (.csv)','Hostnames, IPs, VLANs, criticality and tags for every page. Imports back with File → Import CSV.',[dl&&B('csv-dl','Download'),B('csv-copy','Copy')]],
     ['mmd','Mermaid flowchart','Paste into Markdown, GitHub, Notion or Confluence. Zones become subgraphs.',[dl&&B('mmd-dl','Download .md'),B('mmd-copy','Copy')]],['md','Markdown report','Inventory, STRIDE flags, ATT&CK list and a Mermaid diagram per page.',[dl&&B('md-dl','Download'),B('md-copy','Copy')]],
     ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages'),B('print-big','Large, on several sheets')]]]:[])];
@@ -4166,12 +4182,12 @@ openExport=function(){
     <textarea id="exText" class="mono" rows="6" hidden aria-label="Export text"></textarea>${dl?'':'<p class="muted" style="margin:0">File downloads aren’t available in this view, so use Copy or the preview image.</p>'}`,'');
   $('.dlg .body').addEventListener('click',async e=>{const b=e.target.closest('[data-ex]');if(!b)return;const a=b.dataset.ex;window._exportLight=$('#exLight').checked;const tr=$('#exTrans').checked,sc=+$('#exScale').value,sl=$('#exSel').checked,fo=$('#exFonts').checked,red=$('#exRed').value;LS.set('patchbay.share',red);
     // Every export below reads the diagram through X, which swaps in a redacted copy when asked to.
-    const X=f=>withRedaction(red,f);
+    const X=f=>withRedaction(red,f),J=f=>red==='none'?f():X(f);
     try{const[title,name]=X(()=>[slug(doc.title),slug(doc.title)+(doc.pages.length>1?'-'+slug(pg().name):'')]);   // file names tell as much as the file
       if(a==='png-dl')offer(name+'.png',await X(()=>exportPNG(sc,tr,sl)));
       else if(a==='png-view'){const bl=await X(()=>exportPNG(sc,tr,sl));$('#pngPrev').src=URL.createObjectURL(bl);$('#exPrev').hidden=false;}
       else if(a==='svg-dl')offer(name+'.svg',X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})));else if(a==='svg-copy')copyText(X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})),'SVG');
-      else if(a==='json-dl')offer(title+'.visionchart.json',X(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(X(()=>JSON.stringify(doc)),'Diagram JSON');
+      else if(a==='json-dl')offer(title+'.visionchart.json',J(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(J(()=>JSON.stringify(doc)),'Diagram JSON');
       else if(a==='dio-dl')offer(title+(STANDALONE?'.drawio':'.drawio.txt'),X(exportDrawio));else if(a==='dio-copy')copyText(X(exportDrawio),'draw.io XML');
       else if(a==='csv-dl')offer(title+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
       else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+X(()=>exportMermaid())+'\n```\n');else if(a==='mmd-copy')copyText(X(()=>exportMermaid()),'Mermaid');
@@ -6299,27 +6315,32 @@ function openNetReport(tab){netTab=tab||netTab;const rows=netData(netTab);const 
 /* ---------- find & replace across labels AND item data ---------- */
 // Display names for field ids; unknown data keys are shown with their key, prettified.
 const FIELD_NAMES={label:'Label',cell:'Table cell',tag:'Zone tag',host:'Hostname',ip:'IP address',gateway:'Gateway',dns:'DNS servers',mac:'MAC address',vlan:'VLAN',cidr:'Subnet (CIDR)',dhcp:'DHCP range',nat:'NAT / public IP',
-  addr:'Addressing',iface:'Interface',ports:'Ports / services',os:'OS / version',owner:'Owner',notes:'Notes',attack:'ATT&CK techniques',url:'URL',proto:'Protocol / port',sport:'Source port label',tport:'Target port label',crit:'Criticality',zone:'Zone',if_name:'Interface name',if_ip:'Interface IP',if_vlan:'Interface VLAN',if_vlans:'Interface allowed VLANs',if_mac:'Interface MAC',if_note:'Interface note',value:'Value'};
-// Data keys never searched: page links (ids) and the STRIDE flag object.
-const FIND_SKIP=new Set(['link','stride']);               // page links are internal ids; STRIDE is a set of flags
+  addr:'Addressing',iface:'Interface',ports:'Ports / services',os:'OS / version',owner:'Owner',notes:'Notes',attack:'ATT&CK techniques',url:'URL',proto:'Protocol / port',sport:'Source port label',tport:'Target port label',crit:'Criticality',zone:'Zone',if_name:'Interface name',if_ip:'Interface IP',if_vlan:'Interface VLAN',if_vlans:'Interface allowed VLANs',if_mac:'Interface MAC',if_note:'Interface note',value:'Value',custom:'Custom fields',hw:'Hardware',services:'Services',apps:'Apps',ssids:'Wi-Fi networks',pools:'Storage pools',port_label:'Port label',port_vlan:'Port VLANs'};
+// Data keys never searched: page links and the interfaces a connector ends on (internal ids), and the STRIDE flags.
+const FIND_SKIP=new Set(['link','stride','sif','tif']);
+// Fields with a fixed choice of values. A replacement has to be one of them, or the field would hold something nobody can pick.
+const FIND_PICK={crit:()=>['','low','medium','high','critical'],addr:()=>['','static','dhcp','reserved'],gkind:()=>HL_GKIND.map(x=>x[0]),expose:()=>HL_EXPOSE.map(x=>x[0]),status:()=>HL_STATUS.map(x=>x[0]),medium:()=>HL_MEDIA.map(x=>x[0]),speed:()=>['',...HL_SPEEDS],role:()=>HL_ROLES.map(x=>x[0]),bond:()=>['','2','3','4','5','6','7','8']};
 // Fields that must hold an IPv4 address; a replacement that breaks one is flagged in red.
 const NET_ADDR=new Set(['ip','gateway','nat','cidr','if_ip']);
 const fieldName=f=>FIELD_NAMES[f]||f.replace(/[_-]+/g,' ').replace(/^./,c=>c.toUpperCase());
 /* every searchable string on one item → [{f, get, set}] */
 // Every searchable string on a node or edge: label, table cells (with their R1C1 position), a
-// zone's tag, interface fields, and each data value that is a string or a number. A number field
-// stays a number after replacement when the new text is numeric.
+// zone's tag, interface fields, port labels and VLANs, each data value that is a string or a number, custom fields, and the
+// texts in the homelab lists (hardware, services, apps, Wi-Fi, pools). A number field stays a number after replacement when the
+// new text is numeric.
 function itemFields(it,isEdge){const out=[];
   out.push({f:'label',lab:true,v:it.label??'',set:v=>{it.label=v;}});
   if(!isEdge&&it.cells)it.cells.forEach((row,r)=>row.forEach((c,ci)=>out.push({f:'cell',lab:true,v:c??'',at:`R${r+1}C${ci+1}`,set:v=>{it.cells[r][ci]=v;}})));
   if(!isEdge&&it.kind==='container'&&it.style&&it.style.tag!=null)out.push({f:'tag',v:it.style.tag,set:v=>{it.style.tag=v;}});
   if(!isEdge)for(const i of it.ifaces||[])for(const[k,f]of[['name','if_name'],['ip','if_ip'],['vlan','if_vlan'],['vlans','if_vlans'],['mac','if_mac'],['note','if_note']])if(i[k])out.push({f,v:String(i[k]),at:i.name||'',set:x=>{i[k]=x;}});
+  if(!isEdge)for(const[id,q]of Object.entries(it.portInfo||{}))for(const[k,f]of[['label','port_label'],['untagged','port_vlan'],['tagged','port_vlan']])if(q[k])out.push({f,v:String(q[k]),at:id+(k==='label'?'':' '+k),set:x=>{q[k]=x;}});
+  (Array.isArray(it.data?.custom)?it.data.custom:[]).forEach((r,i)=>[1,0].forEach(c=>{if(r[c])out.push({f:'custom',v:String(r[c]),at:c?String(r[0]||''):'name '+(i+1),n:i,set:x=>{r[c]=x;}});}));
+  for(const f of Object.keys(HL_LISTS)){const walk=(o,at,put)=>{if(typeof o==='string'){if(o)out.push({f,v:o,at,n:out.length,set:put});}else if(Array.isArray(o))o.forEach((x,i)=>walk(x,at,v=>{o[i]=v;}));else if(o&&typeof o==='object')for(const k of Object.keys(o)){const n0=out.length;walk(o[k],String(o.name||o.label||at),v=>{o[k]=v;});if(k==='pct'&&out.length>n0)out[n0].ok=v=>v.trim()!==''&&+v>=0&&+v<=100;}};if(it.data&&it.data[f])walk(it.data[f],'',()=>{});}
   for(const[k,v]of Object.entries(it.data||{})){if(FIND_SKIP.has(k)||v==null||typeof v==='object'||typeof v==='boolean')continue;
     out.push({f:k,v:String(v),num:typeof v==='number',set:x=>{it.data[k]=(typeof v==='number'&&x.trim()!==''&&!isNaN(+x))?+x:x;}});}
   return out;}
 // The fields that occur anywhere in the document, for the "field" filter (known fields first).
-function dataKeysInUse(){const s=new Set();for(const p of doc.pages){for(const n of p.nodes){for(const[k,v]of Object.entries(n.data||{}))if(!FIND_SKIP.has(k)&&v!=null&&typeof v!=='object'&&typeof v!=='boolean')s.add(k);if(n.kind==='container'&&n.style?.tag)s.add('tag');for(const i of n.ifaces||[])for(const[k,f]of[['name','if_name'],['ip','if_ip'],['vlan','if_vlan'],['vlans','if_vlans'],['mac','if_mac'],['note','if_note']])if(i[k])s.add(f);}
-  for(const e of p.edges)for(const[k,v]of Object.entries(e.data||{}))if(!FIND_SKIP.has(k)&&v!=null&&typeof v!=='object'&&typeof v!=='boolean')s.add(k);}
+function dataKeysInUse(){const s=new Set();for(const p of doc.pages)for(const[l,e]of[[p.nodes,false],[p.edges,true]])for(const it of l)for(const f of itemFields(it,e))if(!f.lab)s.add(f.f);
   const order=Object.keys(FIELD_NAMES);return[...s].sort((a,b)=>(order.indexOf(a)+1||99)-(order.indexOf(b)+1||99)||a.localeCompare(b));}
 // The search pattern: literal text (escaped) unless Regex is ticked; Whole value anchors it to the
 // entire value; case-insensitive unless Match case is ticked. Always global, so replace changes
@@ -6328,7 +6349,8 @@ function findRegex(q,o){if(!q)return null;let src=o.regex?q:q.replace(/[.*+?^${}
 /* all matches for the options → rows {pi,item,isEdge,fld,before,after} */
 // All matches for the options, as preview rows { page, item, field, before, after }. Options: scope
 // (this page, all pages, selection), where (labels, data or both), a single field, skip locked
-// items. The key identifies a row so the user can untick it.
+// items. The key identifies a row so the user can untick it. rows.fixed counts fields with a fixed choice that a replacement
+// does not fit and which therefore stay as they are.
 function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[];
   const pages=o.scope==='all'?doc.pages:[pg()];
   for(const p of pages){const pi=doc.pages.indexOf(p);const only=o.scope==='sel'?new Set(sel):null;
@@ -6336,8 +6358,10 @@ function findAll(q,repl,o){const re=findRegex(q,o);if(!re)return[];const rows=[]
       for(const fld of itemFields(it,isEdge)){if(o.field&&o.field!=='*'){if(fld.f!==o.field)continue;}
         else if(o.where==='labels'&&!fld.lab)continue;else if(o.where==='data'&&fld.lab)continue;
         const s=String(fld.v);re.lastIndex=0;if(!re.test(s))continue;re.lastIndex=0;
-        let after=s;if(repl!=null){try{after=s.replace(re,o.regex?repl:()=>repl);}catch(_){after=s;}}
-        rows.push({pi,item:it,isEdge,fld,before:s,after,key:`${pi}|${it.id}|${fld.f}|${fld.at||''}`});}};
+        let after=s;if(repl!=null){try{after=s.replace(re,o.regex?repl:()=>repl);}catch(_){after=s;}
+          if(fld.ok&&after!==s&&!fld.ok(after)){rows.fixed=(rows.fixed||0)+1;continue;}
+          const pick=FIND_PICK[fld.f]&&FIND_PICK[fld.f]();if(pick&&after!==s&&pick.includes(s)){const to=pick.find(v=>v.toLowerCase()===after.trim().toLowerCase());if(to===undefined){rows.fixed=(rows.fixed||0)+1;continue;}after=to;}}
+        rows.push({pi,item:it,isEdge,fld,before:s,after,key:`${pi}|${it.id}|${fld.f}|${fld.at||''}|${fld.n??''}`});}};
     p.nodes.forEach(n=>scan(n,false));p.edges.forEach(e=>scan(e,true));}
   return rows;}
 // Readable name for a preview row (connectors show "source → target").
@@ -6396,10 +6420,11 @@ openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.pa
   const segSync=()=>{$$('#fWhere button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.w===where));$('#fWhere').style.opacity=$('#fField').value==='*'?1:.45;};segSync();
   const opts=()=>{const o={where,field:$('#fField').value,scope:$('#fScope').value,cs:$('#replCase').checked,whole:$('#fWhole').checked,regex:$('#fRegex').checked,skipLocked:$('#fLocked').checked};LS.set('patchbay.find',JSON.stringify(o));return o;};
   const valid=()=>{try{findRegex(i.value||'x',opts());return true;}catch(err){$('#findMsg').textContent='Invalid regular expression: '+err.message;$('#fPrev').innerHTML='';return false;}};
+  const stay=n=>n?` ${n} field${n>1?'s':''} with a fixed choice (Criticality, Status…) stay${n>1?'':'s'} as ${n>1?'they are':'it is'}.`:'';
   const preview=()=>{if(!i.value){$('#fPrev').innerHTML='';return;}if(!valid())return;const rows=findAll(i.value,r.value,opts());fi=-1;
-    if(!rows.length){$('#findMsg').textContent='No matches.';$('#fPrev').innerHTML='';return;}
+    if(!rows.length){$('#findMsg').textContent=rows.fixed?'Nothing to replace.'+stay(rows.fixed):'No matches.';$('#fPrev').innerHTML='';return;}
     const bad=rows.filter(x=>x.after!==x.before&&badAddr(x.fld.f,x.after)).length;
-    $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}. Untick a row to leave it alone.${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
+    $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}. Untick a row to leave it alone.${stay(rows.fixed)}${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
     $('#fPrev').innerHTML=`<table><thead><tr><th></th>${opts().scope==='all'?'<th>Page</th>':''}<th>Item</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${rows.slice(0,500).map((x,k)=>`<tr data-fr="${k}" style="cursor:pointer"><td><input type="checkbox" data-key="${esc(x.key)}" ${excluded.has(x.key)?'':'checked'} aria-label="Include"></td>${opts().scope==='all'?`<td>${esc(doc.pages[x.pi].name)}</td>`:''}<td>${esc(itemName(x.item,x.isEdge,doc.pages[x.pi]))}</td><td>${esc(fieldName(x.fld.f))}${x.fld.at?' '+esc(x.fld.at):''}</td><td class="mono">${esc(x.before)}</td><td class="mono"${badAddr(x.fld.f,x.after)&&x.after!==x.before?' style="color:var(--danger)" title="Not a valid address"':''}>${x.after===''?'<span class="muted">(empty)</span>':esc(x.after)}</td></tr>`).join('')}</tbody></table>${rows.length>500?`<p class="muted">Showing 500 of ${rows.length}.</p>`:''}`;
     $$('#fPrev input[data-key]').forEach(cb=>cb.onchange=()=>{cb.checked?excluded.delete(cb.dataset.key):excluded.add(cb.dataset.key);});
     $$('#fPrev tr[data-fr]').forEach(tr=>tr.onclick=e=>{if(e.target.closest('input'))return;focusItem(rows[+tr.dataset.fr]);});};
@@ -6410,11 +6435,11 @@ openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.pa
   $('#findPrev').onclick=preview;
   $('#findGo').onclick=()=>{if(!i.value||!valid())return;const rows=findAll(i.value,null,opts());const items=[];const seen=new Set();for(const x of rows){const k=x.pi+'|'+x.item.id;if(!seen.has(k)){seen.add(k);items.push(x);}}
     if(!items.length){$('#findMsg').textContent='No matches.';return;}fi=(fi+1)%items.length;focusItem(items[fi]);$('#findMsg').textContent=`Match ${fi+1} of ${items.length} (${fieldName(items[fi].fld.f)}: ${items[fi].before})`;};
-  $('#replGo').onclick=()=>{if(!i.value||!valid())return;const rows=findAll(i.value,r.value,opts()).filter(x=>!excluded.has(x.key)&&x.after!==x.before);
-    if(!rows.length){$('#findMsg').textContent='Nothing to replace.';toast('No matches');return;}
+  $('#replGo').onclick=()=>{if(!i.value||!valid())return;const all=findAll(i.value,r.value,opts()),rows=all.filter(x=>!excluded.has(x.key)&&x.after!==x.before);
+    if(!rows.length){$('#findMsg').textContent='Nothing to replace.'+stay(all.fixed);toast('No matches');return;}
     rows.forEach(x=>x.fld.set(x.after));const bad=rows.filter(x=>badAddr(x.fld.f,x.after)).length;
     commit();refreshAll();excluded.clear();$('#fPrev').innerHTML='';
-    const items=new Set(rows.map(x=>x.pi+'|'+x.item.id)).size;$('#findMsg').innerHTML=`Replaced ${rows.length} value${rows.length>1?'s':''} in ${items} item${items>1?'s':''}. Ctrl+Z undoes it.${bad?` <b style="color:var(--danger)">${bad} now hold an invalid address — run Reports → Network report.</b>`:''}`;
+    const items=new Set(rows.map(x=>x.pi+'|'+x.item.id)).size;$('#findMsg').innerHTML=`Replaced ${rows.length} value${rows.length>1?'s':''} in ${items} item${items>1?'s':''}. Ctrl+Z undoes it.${stay(all.fixed)}${bad?` <b style="color:var(--danger)">${bad} now hold an invalid address — run Reports → Network report.</b>`:''}`;
     toast(`Replaced ${rows.length}`);};
   i.value=$('#find')?.value||'';i.focus();i.select();if(i.value)preview();};
 /*
@@ -6836,73 +6861,101 @@ EDGE_PRESETS.push(['Wire',{stroke:'auto',sw:1.6,dash:'',start:'none',end:'none',
   ['Sequence flow',{stroke:'auto',sw:1.6,dash:'',start:'none',end:'arrow',flow:false,halo:false}],['Message flow',{stroke:'auto',sw:1.4,dash:'6 4',start:'ocircle',end:'open',flow:false,halo:false}]);
 
 /* ---------------- data charts ---------------- */
-// Number from chart cell text: ignores thousands separators, spaces and currency or percent signs,
-// and accepts a k / m / b suffix. NaN for anything else.
-function numOf(v){if(v==null)return NaN;const s=String(v).replace(/[,\s%$€£]/g,'');if(/^[-+]?\d*\.?\d+(e[-+]?\d+)?[kmb]?$/i.test(s)){let x=parseFloat(s);const u=s.slice(-1).toLowerCase();if(u==='k')x*=1e3;if(u==='m')x*=1e6;if(u==='b')x*=1e9;return x;}return NaN;}
-// Round an axis maximum up to 1, 2, 2.5, 5 or 10 × 10^n.
-function niceMax(v){if(!(v>0))return 1;const e=Math.pow(10,Math.floor(Math.log10(v)));const f=v/e;return(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*e;}
-// Short axis numbers: 12.5k, 3M, 1.2B.
-const fmtN=v=>Math.abs(v)>=1e9?(v/1e9).toFixed(1).replace(/\.0$/,'')+'B':Math.abs(v)>=1e6?(v/1e6).toFixed(1).replace(/\.0$/,'')+'M':Math.abs(v)>=1e4?(v/1e3).toFixed(1).replace(/\.0$/,'')+'k':String(Math.round(v*100)/100);
-// Day number from an ISO date (YYYY-MM-DD) or a plain number, for Gantt charts and timelines.
-function dayOf(v){const s=String(v||'').trim();const m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return Date.UTC(+m[1],+m[2]-1,+m[3])/864e5;const n=numOf(s);return isNaN(n)?NaN:n;}
+// Do these cells write numbers with a decimal comma ("1,5", "1.234,56")? One clear cell decides for all of them; when no cell is
+// clear, or they contradict each other, commas separate thousands.
+function decimalComma(cells){let comma=0,point=0;for(const v of cells){const s=String(v??'').replace(/[^\d.,]/g,'');if(/^\d{1,3}(\.\d{3})+,\d+$/.test(s)||/^\d+,(\d{1,2}|\d{4,})$/.test(s)||/^0,\d+$/.test(s))comma++;else if(/^\d{1,3}(,\d{3})+\.\d+$/.test(s)||/^\d*\.(\d{1,2}|\d{4,})$/.test(s)||/^0\.\d+$/.test(s))point++;}return comma>0&&!point;}
+// Number from chart cell text: ignores thousands separators, spaces and currency or percent signs, accepts a k / m / b suffix,
+// a real minus sign and brackets for negative amounts. comma: the decimal sign is a comma. NaN for anything else.
+function numOf(v,comma=false){if(v==null)return NaN;let s=String(v).replace(/[\s%$€£¥₹'’]|CHF|EUR|USD|GBP/g,'').replace(/^[−–]/,'-');const br=/^\((.+)\)$/.exec(s);if(br)s='-'+br[1];s=comma===true?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
+  if(!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?[kmb]?$/i.test(s))return NaN;let x=parseFloat(s);const u=s.slice(-1).toLowerCase();if(u==='k')x*=1e3;if(u==='m')x*=1e6;if(u==='b')x*=1e9;return x;}
+// Short numbers: 0.0042, 12.5k, 3M, 1.2B.
+function fmtN(v){const a=Math.abs(v);for(const[f,u]of[[1e9,'B'],[1e6,'M'],[1e4,'k']]){const by=u==='k'?1e3:f;if(a>=f*(u==='k'?1:.99995))return(v/by).toFixed(1).replace(/\.0$/,'')+u;}return String(a>=1?Math.round(v*100)/100:+v.toPrecision(3));}
+// An axis from lo to hi that includes 0: round steps, and numbers with just enough decimals to tell the steps apart.
+function chartAxis(vals){const lo0=Math.min(0,...vals),hi0=Math.max(0,...vals),raw=((hi0-lo0)||1)/4,e=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/e,step=(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*e;
+  const from=Math.floor(lo0/step+1e-9),to=Math.max(from+1,Math.ceil(hi0/step-1e-9)),at=Array.from({length:to-from+1},(_,i)=>(from+i)*step),top=Math.max(Math.abs(at[0]),Math.abs(at[at.length-1]));
+  const[by,u]=top>=1e9?[1e9,'B']:top>=1e6?[1e6,'M']:top>=1e4?[1e3,'k']:[1,''];let d=0;while(d<12&&at.some(v=>Math.abs(+(v/by).toFixed(d)-v/by)>step/by*1e-6))d++;
+  return{lo:at[0],hi:at[at.length-1],at,say:v=>v===0?'0':(v/by).toFixed(d)+u};}
+const MONTHS='jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+// Day number from a date or a plain number, for Gantt charts. Dates: 2026-01-31, 2026/01/31, 31.01.2026, 31 Jan 2026 and
+// 31/01/2026 or 1/31/2026 (order: 'dmy' or 'mdy', from dayOrder). NaN for days that do not exist.
+function dayOf(v,order){const s=String(v??'').trim(),day=(y,m,d)=>{y=+y<100?2000+ +y:+y;const t=Date.UTC(y,m-1,+d),x=new Date(t);return x.getUTCMonth()===m-1&&x.getUTCDate()===+d?t/864e5:NaN;};let m;
+  if((m=/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/.exec(s)))return day(m[1],+m[2],m[3]);if((m=/^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})$/.exec(s)))return day(m[3],+m[2],m[1]);
+  if((m=/^(\d{1,2})[ \-.]+([a-z]{3})[a-z]*[ \-.,]+(\d{4}|\d{2})$/i.exec(s))||(m=/^([a-z]{3})[a-z]* (\d{1,2}),? (\d{4})$/i.exec(s))){const w=/^\d/.test(s)?[m[1],m[2]]:[m[2],m[1]],k=MONTHS.indexOf(w[1].toLowerCase());return k<0?NaN:day(m[3],k+1,w[0]);}
+  if((m=/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(s)))return order==='dmy'?day(m[3],+m[2],m[1]):order==='mdy'?day(m[3],+m[1],m[2]):NaN;return numOf(s);}
+// 31/01 or 01/31? A day above 12 anywhere decides; without one it stays open (null) and the dates are not guessed.
+function dayOrder(cells){let d=0,m=0;for(const v of cells){const q=/^\s*(\d{1,2})\/(\d{1,2})\/\d/.exec(String(v??''));if(q){if(+q[1]>12)d++;if(+q[2]>12)m++;}}return d&&!m?'dmy':m&&!d?'mdy':null;}
 // Chart node body, drawn from the node's cells (first row = series names, first column =
 // categories). Types: bar, horizontal bar, line, area, pie, donut, Gantt, timeline, KPI tiles and
 // progress bars. Layout adapts to the node size (legend wraps, pie legend moves beside the pie on
-// wide nodes); colours come from the node palette or the colour-by palette. Text is measured with
-// the same canvas metrics as other labels so nothing overflows the card.
+// wide nodes); colours come from the node palette or the colour-by palette. Names are shortened to the room they have. A
+// value is only written where it covers no other text, and with many rows only every second, third… name is shown: the bars
+// and points themselves are always all there.
 function chartMarkup(n){const w=n.w,h=n.h,s=n.style||{};const cells=(n.cells&&n.cells.length?n.cells:CHART_SAMPLES[n.type]||[['','']]);const head=cells[0]||[],rows=cells.slice(1).filter(r=>r&&r.some(c=>String(c??'').trim()!==''));
   const T='var(--d-text)',M='var(--d-muted)',fs=s.fs||12;const pal=i=>s.palette?.[i]||CB_PAL[i%CB_PAL.length];
+  const comma=decimalComma(rows.flatMap(r=>r.slice(1))),num=v=>numOf(v,comma);
   const tx=(t,x,y,o={})=>`<text x="${R1(x)}" y="${R1(y)}" text-anchor="${o.a||'middle'}" style="font:${o.b?600:400} ${o.fs||fs-1}px ${o.mono?'var(--f-mono)':'var(--f-ui)'};fill:${o.c||M}">${esc(String(t))}</text>`;
+  // Monospace is wider than the interface font that measure() knows. fit() shortens a text to a width.
+  const wide=(t,o={})=>o.mono?String(t).length*(o.fs||fs-1)*.61:measure(String(t),o.fs||fs-1,o.b)+1,fit=(t,max,o)=>{t=String(t??'');if(wide(t,o)<=max)return t;while(t.length>1&&wide(t+'…',o)>max)t=t.slice(0,-1);return t.length>1?t.trimEnd()+'…':'';};
+  // Texts already on the chart; put() adds one at the first of its places where it covers nothing, or leaves it out.
+  const taken=[],boxOf=(t,x,y,o)=>{const l=wide(t,o),f=o.fs||fs-1,x0=o.a==='start'?x:o.a==='end'?x-l:x-l/2;return{l:x0,r:x0+l,t:y-f*.95,b:y+f*.25};},hits=q=>q.l<2||q.r>w-2||q.t<2||q.b>h-1||taken.some(p=>p.l<q.r+2&&q.l<p.r+2&&p.t<q.b&&q.t<p.b);
+  const fix=(t,x,y,o={})=>{if(t==='')return'';taken.push(boxOf(t,x,y,o));return tx(t,x,y,o);},put=(t,places,o={})=>{for(const[x,y,a]of places){const q={...o,a:a||o.a};if(!hits(boxOf(t,x,y,q)))return fix(t,x,y,q);}return'';};
   let m=s.card!==false?`<rect width="${w}" height="${h}" rx="8" style="fill:var(--d-fill);stroke:var(--d-stroke);stroke-opacity:.35;stroke-width:1"/>`:`<rect width="${w}" height="${h}" style="fill:transparent"/>`;
   if(!rows.length)return m+tx('No data. Edit it in the inspector.',w/2,h/2);
   const pad=12;let top=pad,bot=h-pad,left=pad,right=w-pad;
-  const series=head.slice(1).map((nm,i)=>({nm:nm||`Series ${i+1}`,i:i+1})).filter(sr=>rows.some(r=>!isNaN(numOf(r[sr.i]))));
-  const legend=(items,y)=>{let x=left,o='';for(const it of items){const tw=measure(it.nm,fs-1)+22;if(x+tw>right&&x>left){y+=fs+4;x=left;}o+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+tx(it.nm,x+14,y,{a:'start'});x+=tw;}return{o,y};};
+  const series=head.slice(1).map((nm,i)=>({nm:nm||`Series ${i+1}`,i:i+1})).filter(sr=>rows.some(r=>!isNaN(num(r[sr.i]))));
+  // A legend in lines from y down to max; what does not fit is counted at the end.
+  const legend=(items,y,max=h)=>{let x=left,o='',k=0;for(const it of items){const nm=fit(it.nm,right-left-18),tw=wide(nm)+22;if(x+tw>right&&x>left){if(y+fs+4>max){o+=tx(`+${items.length-k}`,right,y,{a:'end'});break;}y+=fs+4;x=left;}o+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+fix(nm,x+14,y,{a:'start'});x+=tw;k++;}return{o,y};};
+  // Every how manyth name can be shown when each needs `need` pixels and has `has`.
+  const every=(need,has)=>Math.max(1,Math.ceil(need/Math.max(1,has)));
   const t=n.type;
   if(t==='bar'||t==='line'||t==='area'||t==='hbar'){if(!series.length)return m+tx('Add a numeric column to plot.',w/2,h/2);
-    if(series.length>1&&s.legend!==false){const L=legend(series.map((sr,k)=>({nm:sr.nm,c:pal(k)})),top+fs);m+=L.o;top=L.y+8;}
-    const vals=rows.flatMap(r=>series.map(sr=>numOf(r[sr.i]))).filter(v=>!isNaN(v));const lo=Math.min(0,...vals),hi=niceMax(Math.max(...vals,0));const span=(hi-lo)||1;
-    if(t==='hbar'){const lw=Math.min(w*.38,Math.max(...rows.map(r=>measure(String(r[0]||''),fs-1)))+10);left+=lw;bot-=fs+2;const band=(bot-top)/rows.length,bh=Math.min(28,band*.72/series.length);
-      for(let g=0;g<=4;g++){const x=left+(right-left)*g/4;m+=`<path d="M${R1(x)} ${R1(top)}V${R1(bot)}" style="stroke:${M};stroke-opacity:.2"/>`+tx(fmtN(lo+span*g/4),x,bot+fs+1,{mono:true,fs:fs-2});}
-      rows.forEach((r,ri)=>{const y0=top+band*ri+(band-bh*series.length)/2;m+=tx(r[0]||'',left-6,top+band*ri+band/2+4,{a:'end',c:T});
-        series.forEach((sr,k)=>{const v=numOf(r[sr.i]);if(isNaN(v))return;const x0=left+(0-lo)/span*(right-left),x1=left+(v-lo)/span*(right-left);m+=`<rect x="${R1(Math.min(x0,x1))}" y="${R1(y0+k*bh)}" width="${R1(Math.max(1,Math.abs(x1-x0)))}" height="${R1(bh-1)}" rx="2" style="fill:${pal(series.length>1?k:ri)}"/>`;
-          if(s.values!==false)m+=tx(fmtN(v),x1+4,y0+k*bh+bh/2+4,{a:'start',mono:true,fs:fs-2,c:T});});});return m;}
-    const yl=Math.max(...[0,1,2,3,4].map(g=>measure(fmtN(lo+span*g/4),fs-2)))+8;left+=yl;bot-=fs+4;const Y=v=>bot-(v-lo)/span*(bot-top);
-    for(let g=0;g<=4;g++){const y=top+(bot-top)*(1-g/4);m+=`<path d="M${R1(left)} ${R1(y)}H${R1(right)}" style="stroke:${M};stroke-opacity:${g?.18:.45}"/>`+tx(fmtN(lo+span*g/4),left-5,y+4,{a:'end',mono:true,fs:fs-2});}
-    const band=(right-left)/rows.length;rows.forEach((r,ri)=>m+=tx(String(r[0]||''),left+band*ri+band/2,bot+fs+2,{fs:fs-1}));
-    if(t==='bar'){const bw=Math.min(40,band*.7/series.length);rows.forEach((r,ri)=>series.forEach((sr,k)=>{const v=numOf(r[sr.i]);if(isNaN(v))return;const x=left+band*ri+(band-bw*series.length)/2+k*bw;const y0=Y(0),y1=Y(v);
-      m+=`<rect x="${R1(x)}" y="${R1(Math.min(y0,y1))}" width="${R1(bw-2)}" height="${R1(Math.max(1,Math.abs(y1-y0)))}" rx="2" style="fill:${pal(k)}"/>`;if(s.values!==false&&rows.length*series.length<=24)m+=tx(fmtN(v),x+bw/2-1,Math.min(y0,y1)-4,{mono:true,fs:fs-2,c:T});}));}
-    else series.forEach((sr,k)=>{const pts=rows.map((r,ri)=>({x:left+band*ri+band/2,v:numOf(r[sr.i])})).filter(p=>!isNaN(p.v));if(!pts.length)return;const d=pts.map((p,i)=>(i?'L':'M')+R1(p.x)+' '+R1(Y(p.v))).join('');
-      if(t==='area')m+=`<path d="${d}L${R1(pts[pts.length-1].x)} ${R1(Y(Math.max(0,lo)))}L${R1(pts[0].x)} ${R1(Y(Math.max(0,lo)))}Z" style="fill:${pal(k)};fill-opacity:.18;stroke:none"/>`;
-      m+=`<path d="${d}" style="fill:none;stroke:${pal(k)};stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round"/>`+pts.map(p=>`<circle cx="${R1(p.x)}" cy="${R1(Y(p.v))}" r="3" style="fill:var(--d-fill);stroke:${pal(k)};stroke-width:2"/>`).join('');
-      if(s.values!==false&&pts.length<=12)pts.forEach(p=>m+=tx(fmtN(p.v),p.x,Y(p.v)-8,{mono:true,fs:fs-2,c:T}));});
+    if(series.length>1&&s.legend!==false){const L=legend(series.map((sr,k)=>({nm:sr.nm,c:pal(k)})),top+fs,h*.4);m+=L.o;top=L.y+8;}
+    const vals=rows.flatMap(r=>series.map(sr=>num(r[sr.i]))).filter(v=>!isNaN(v)),{lo,hi,at,say}=chartAxis(vals),span=hi-lo,ax={mono:true,fs:fs-2},vo={mono:true,fs:fs-2,c:T};
+    if(t==='hbar'){const lw=Math.min(w*.38,Math.max(...rows.map(r=>wide(r[0]||'')))+10);left+=lw;bot-=fs+2;if(s.values!==false)right-=Math.max(0,...vals.filter(v=>v>0).map(v=>wide(fmtN(v),vo)))*.8;const band=(bot-top)/rows.length,bh=Math.min(28,band*.72/series.length),nth=every(fs+1,band);
+      const X=v=>left+(v-lo)/span*(right-left),gap=every(Math.max(...at.map(v=>wide(say(v),ax)))+8,(right-left)/(at.length-1));at.forEach((v,g)=>{m+=`<path d="M${R1(X(v))} ${R1(top)}V${R1(bot)}" style="stroke:${M};stroke-opacity:${v?.2:.45}"/>`+(g%gap?'':put(say(v),[[X(v),bot+fs+1],[w-3,bot+fs+1,'end']],ax));});
+      rows.forEach((r,ri)=>{if(ri%nth===0)m+=fix(fit(r[0]||'',lw-8),left-6,top+band*ri+band/2+4,{a:'end',c:T});});
+      rows.forEach((r,ri)=>{const y0=top+band*ri+(band-bh*series.length)/2;
+        series.forEach((sr,k)=>{const v=num(r[sr.i]);if(isNaN(v))return;const x0=X(0),x1=X(v),y=y0+k*bh+bh/2+4;m+=`<rect x="${R1(Math.min(x0,x1))}" y="${R1(y0+k*bh)}" width="${R1(Math.max(1,Math.abs(x1-x0)))}" height="${R1(Math.max(1,bh-1))}" rx="2" style="fill:${pal(series.length>1?k:ri)}"/>`;
+          if(s.values!==false)m+=put(fmtN(v),v<0?[[x1-4,y,'end'],[x0+4,y,'start']]:[[x1+4,y,'start']],vo);});});return m;}
+    const yl=Math.max(...at.map(v=>wide(say(v),ax)))+6;left+=yl;bot-=fs+4;const Y=v=>bot-(v-lo)/span*(bot-top),gy=every(fs+1,(bot-top)/(at.length-1));
+    at.forEach((v,g)=>{const y=Y(v);m+=`<path d="M${R1(left)} ${R1(y)}H${R1(right)}" style="stroke:${M};stroke-opacity:${v?.18:.45}"/>`+(g%gy?'':fix(say(v),left-5,y+4,{...ax,a:'end'}));});
+    const band=(right-left)/rows.length,names=rows.map(r=>String(r[0]||''));
+    // Shortened names under every place, as long as they can still be told apart; otherwise only every second, third… name.
+    const nth=band>=34&&new Set(names.map(q=>fit(q,band-4))).size===new Set(names).size?1:every(Math.min(Math.max(...names.map(q=>wide(q)))+6,64),band);
+    names.forEach((q,ri)=>{if(ri%nth)return;const x=left+band*ri+band/2,c=fit(q,Math.max(band*nth-4,20)),l=wide(c)/2+2,at=clamp(x,l,Math.max(l,w-l));if(Math.abs(at-x)<=Math.max(band/2,l*.8))m+=put(c,[[at,bot+fs+2]]);});
+    if(t==='bar'){const bw=Math.min(40,band*.7/series.length);const labels=[];rows.forEach((r,ri)=>series.forEach((sr,k)=>{const v=num(r[sr.i]);if(isNaN(v))return;const x=left+band*ri+(band-bw*series.length)/2+k*bw;const y0=Y(0),y1=Y(v);
+      m+=`<rect x="${R1(x)}" y="${R1(Math.min(y0,y1))}" width="${R1(Math.max(1,bw-2))}" height="${R1(Math.max(1,Math.abs(y1-y0)))}" rx="2" style="fill:${pal(k)}"/>`;labels.push([v,x+bw/2-1,v<0?y1+fs:y1-4,y0-4]);}));if(s.values!==false)for(const[v,x,y,y0]of labels)m+=put(fmtN(v),v<0?[[x,y],[x,y0]]:[[x,y]],vo);}
+    else{const labels=[];series.forEach((sr,k)=>{const pts=rows.map((r,ri)=>({x:left+band*ri+band/2,v:num(r[sr.i])})).filter(p=>!isNaN(p.v));if(!pts.length)return;const d=pts.map((p,i)=>(i?'L':'M')+R1(p.x)+' '+R1(Y(p.v))).join('');
+      if(t==='area')m+=`<path d="${d}L${R1(pts[pts.length-1].x)} ${R1(Y(0))}L${R1(pts[0].x)} ${R1(Y(0))}Z" style="fill:${pal(k)};fill-opacity:.18;stroke:none"/>`;
+      m+=`<path d="${d}" style="fill:none;stroke:${pal(k)};stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round"/>`+pts.map(p=>`<circle cx="${R1(p.x)}" cy="${R1(Y(p.v))}" r="3" style="fill:var(--d-fill);stroke:${pal(k)};stroke-width:2"/>`).join('');labels.push(...pts);pts.forEach(p=>taken.push({l:p.x-3,r:p.x+3,t:Y(p.v)-4,b:Y(p.v)+4}));});
+      if(s.values!==false)for(const p of labels)m+=put(fmtN(p.v),[[p.x,Y(p.v)-8],[p.x,Y(p.v)+fs+5]],vo);}
     return m;}
-  if(t==='pie'||t==='donut'){const sr=series[0];if(!sr)return m+tx('Add a numeric column.',w/2,h/2);const items=rows.map((r,i)=>({nm:String(r[0]||''),v:Math.max(0,numOf(r[sr.i])||0),c:pal(i)})).filter(x=>x.v>0);const tot=items.reduce((a,b)=>a+b.v,0)||1;
-    const side=w>h*1.25;const lw=side?Math.min(w*.45,Math.max(...items.map(i=>measure(i.nm+' 100%',fs-1)))+30):0;const ph=side?h-2*pad:h-2*pad-(fs+6)*Math.ceil(items.length/2);
+  if(t==='pie'||t==='donut'){const sr=series[0];if(!sr)return m+tx('Add a numeric column.',w/2,h/2);const items=rows.map((r,i)=>({nm:String(r[0]||''),v:Math.max(0,num(r[sr.i])||0),c:pal(i)})).filter(x=>x.v>0);const tot=items.reduce((a,b)=>a+b.v,0)||1;if(!items.length)return m+tx('No positive numbers to share out.',w/2,h/2);
+    const pc=it=>{const p=it.v/tot*100;return(p>0&&p<.5?'<1':Math.round(p))+'%';},side=w>h*1.25;const lw=side?Math.min(w*.45,Math.max(...items.map(i=>wide(i.nm+' 100%')))+30):0,lines=Math.min(Math.ceil(items.length/2),Math.max(1,Math.floor(h*.4/(fs+4)))),ph=side?h-2*pad:h-2*pad-(fs+6)*lines;
     const r=Math.max(10,Math.min((w-2*pad-lw)/2,ph/2)),cx=pad+(side?(w-2*pad-lw)/2:(w-2*pad)/2),cy=pad+(side?(h-2*pad)/2:ph/2);let a=-Math.PI/2;const ri=t==='donut'?r*.58:0;
     for(const it of items){const da=it.v/tot*Math.PI*2;const a2=a+da;const lg=da>Math.PI?1:0;const p=(rr,aa)=>`${R1(cx+rr*Math.cos(aa))} ${R1(cy+rr*Math.sin(aa))}`;
       m+=items.length===1?`<circle cx="${R1(cx)}" cy="${R1(cy)}" r="${R1(r)}" style="fill:${it.c}"/>`:`<path d="M${p(ri,a)}L${p(r,a)}A${R1(r)} ${R1(r)} 0 ${lg} 1 ${p(r,a2)}L${p(ri,a2)}${ri?`A${R1(ri)} ${R1(ri)} 0 ${lg} 0 ${p(ri,a)}`:''}Z" style="fill:${it.c};stroke:var(--d-fill);stroke-width:1.5"/>`;
-      if(s.values!==false&&da>.3){const am=(a+a2)/2,rr=ri?(r+ri)/2:r*.62;m+=tx(Math.round(it.v/tot*100)+'%',cx+rr*Math.cos(am),cy+rr*Math.sin(am)+4,{c:'#fff',b:true,fs:fs-1});}a=a2;}
-    if(t==='donut'){m+=`<circle cx="${R1(cx)}" cy="${R1(cy)}" r="${R1(ri-1)}" style="fill:var(--d-fill)"/>`+tx(fmtN(tot),cx,cy+2,{c:T,b:true,fs:Math.max(12,Math.min(28,ri*.5))})+tx(sr.nm,cx,cy+Math.max(12,ri*.5)*.5+10,{fs:fs-2});}
-    if(side){let y=h/2-items.length*(fs+6)/2+fs;const x=w-pad-lw+8;items.forEach(it=>{m+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+tx(it.nm,x+15,y,{a:'start',c:T})+tx(Math.round(it.v/tot*100)+'%',w-pad,y,{a:'end',mono:true,fs:fs-2});y+=fs+6;});}
-    else{const L=legend(items.map(i=>({nm:`${i.nm} ${Math.round(i.v/tot*100)}%`,c:i.c})),pad+ph+fs+6);m+=L.o;}return m;}
-  if(t==='gantt'){const lw=Math.min(w*.32,Math.max(...rows.map(r=>measure(String(r[0]||''),fs-1)))+12);left+=lw;top+=fs+8;const ds=rows.map(r=>[dayOf(r[1]),dayOf(r[2])]);const ok=ds.filter(d=>!isNaN(d[0])&&!isNaN(d[1]));
-    if(!ok.length)return m+tx('Use Start and End as dates (2026-01-31) or day numbers.',w/2,h/2);const d0=Math.min(...ok.map(d=>d[0])),d1=Math.max(...ok.map(d=>d[1]));const span=Math.max(1,d1-d0);const X=d=>left+(d-d0)/span*(right-left);
-    const isDate=/^\d{4}-/.test(String(rows[0][1]||''));const step=span>200?30:span>60?14:span>20?7:span>8?2:1;
-    for(let d=d0;d<=d1+.01;d+=step){const x=X(d);m+=`<path d="M${R1(x)} ${R1(top-4)}V${R1(bot)}" style="stroke:${M};stroke-opacity:.18"/>`;if(x<right-20){const lab=isDate?new Date(d*864e5).toISOString().slice(5,10):'d'+Math.round(d);m+=tx(lab,x+2,top-8,{a:'start',mono:true,fs:fs-3});}}
-    const groups=[...new Set(rows.map(r=>r[3]||''))];const band=(bot-top)/rows.length,bh=Math.min(22,band*.66);
-    rows.forEach((r,i)=>{const y=top+band*i;m+=tx(r[0]||'',pad,y+band/2+4,{a:'start',c:T});const d=ds[i];if(isNaN(d[0])||isNaN(d[1]))return;const x0=X(Math.min(d[0],d[1])),x1=X(Math.max(d[0],d[1]));const c=pal(groups.indexOf(r[3]||''));
-      m+=`<rect x="${R1(x0)}" y="${R1(y+(band-bh)/2)}" width="${R1(Math.max(4,x1-x0))}" height="${R1(bh)}" rx="4" style="fill:${c}"/>`;const lab=r[3]||'';if(lab&&x1-x0>measure(lab,fs-2)+10)m+=tx(lab,x0+6,y+band/2+4,{a:'start',c:'#fff',fs:fs-2,b:true});});
+      if(s.values!==false&&da>.3){const am=(a+a2)/2,rr=ri?(r+ri)/2:r*.62;m+=put(pc(it),[[cx+rr*Math.cos(am),cy+rr*Math.sin(am)+4]],{c:'#fff',b:true,fs:fs-1});}a=a2;}
+    if(t==='donut'){m+=`<circle cx="${R1(cx)}" cy="${R1(cy)}" r="${R1(ri-1)}" style="fill:var(--d-fill)"/>`+tx(fmtN(tot),cx,cy+2,{c:T,b:true,fs:Math.max(12,Math.min(28,ri*.5))})+tx(fit(sr.nm,ri*1.6,{fs:fs-2}),cx,cy+Math.max(12,ri*.5)*.5+10,{fs:fs-2});}
+    if(side){const gap=Math.min(fs+6,Math.max(fs+2,(h-2*pad)/items.length)),room=Math.max(1,Math.floor((h-2*pad)/gap)),show=items.length>room?items.slice(0,room-1):items;let y=h/2-Math.min(items.length,room)*gap/2+fs;const x=w-pad-lw+8;show.forEach(it=>{m+=`<rect x="${R1(x)}" y="${R1(y-fs+3)}" width="10" height="10" rx="2" style="fill:${it.c}"/>`+tx(fit(it.nm,lw-28-wide('100%',{mono:true,fs:fs-2})),x+15,y,{a:'start',c:T})+tx(pc(it),w-pad,y,{a:'end',mono:true,fs:fs-2});y+=gap;});if(show.length<items.length)m+=tx(`and ${items.length-show.length} more`,x+15,y,{a:'start'});}
+    else{const L=legend(items.map(i=>({nm:`${i.nm} ${pc(i)}`,c:i.c})),pad+ph+fs+6,h-4);m+=L.o;}return m;}
+  if(t==='gantt'){const lw=Math.min(w*.32,Math.max(...rows.map(r=>wide(r[0]||'')))+12);left+=lw;top+=fs+8;const order=dayOrder(rows.flatMap(r=>[r[1],r[2]])),ds=rows.map(r=>[dayOf(r[1],order),dayOf(r[2],order)]);const ok=ds.filter(d=>!isNaN(d[0])&&!isNaN(d[1]));
+    if(!ok.length)return m+tx('Use Start and End as dates (2026-01-31) or day numbers.',w/2,h/2);const d0=Math.min(...ok.flat()),d1=Math.max(...ok.flat());const span=Math.max(1,d1-d0);const X=d=>left+(d-d0)/span*(right-left);
+    const isDate=ok[0][0]>1e4&&isNaN(numOf(rows[ds.indexOf(ok[0])][1])),so={mono:true,fs:fs-3},long=isDate&&span>330,lab=d=>isDate?new Date(d*864e5).toISOString().slice(long?0:5,long?7:10):'d'+Math.round(d),need=wide(lab(d1),so)+6,step=[1,2,7,14,30,61,91,182,365,730,1826,3652].find(k=>k/span*(right-left)>=need)||span;
+    for(let d=d0;d<=d1+.01;d+=step){const x=X(d);m+=`<path d="M${R1(x)} ${R1(top-4)}V${R1(bot)}" style="stroke:${M};stroke-opacity:.18"/>`;if(x+need-6<w-2)m+=tx(lab(d),x+2,top-8,{...so,a:'start'});}
+    const groups=[...new Set(rows.map(r=>r[3]||''))];const band=(bot-top)/rows.length,bh=Math.min(22,band*.66),nth=every(fs+1,band);
+    rows.forEach((r,i)=>{const y=top+band*i;if(i%nth===0)m+=tx(fit(r[0]||'',lw-8),pad,y+band/2+4,{a:'start',c:T});const d=ds[i];if(isNaN(d[0])||isNaN(d[1])){m+=tx(fit(`not a date: ${isNaN(d[0])?r[1]||'(empty)':r[2]||'(empty)'}`,right-left),left+4,y+band/2+4,{a:'start',fs:fs-2});return;}const x0=X(Math.min(d[0],d[1])),x1=X(Math.max(d[0],d[1]));const c=pal(groups.indexOf(r[3]||''));
+      m+=`<rect x="${R1(x0)}" y="${R1(y+(band-bh)/2)}" width="${R1(Math.max(4,x1-x0))}" height="${R1(bh)}" rx="4" style="fill:${c}"/>`;const lab=r[3]||'';if(lab&&band>fs&&x1-x0>wide(lab,{fs:fs-2,b:true})+10)m+=tx(lab,x0+6,y+band/2+4,{a:'start',c:'#fff',fs:fs-2,b:true});});
     return m;}
   if(t==='timeline'){const y=h/2;m+=`<path d="M${left+4} ${y}H${right-4}" style="stroke:${M};stroke-width:2"/>`;const k=rows.length;rows.forEach((r,i)=>{const x=left+12+(right-left-24)*(k>1?i/(k-1):.5);const up=i%2===0;const c=pal(i);
       m+=`<circle cx="${R1(x)}" cy="${y}" r="6" style="fill:${c};stroke:var(--d-fill);stroke-width:2"/><path d="M${R1(x)} ${up?y-8:y+8}V${up?y-24:y+24}" style="stroke:${c};stroke-width:1.5"/>`;
       const lines=wrap(String(r[1]||''),Math.max(60,(right-left)/Math.max(1,k)*1.8),fs-1,true);const yy=up?y-30-(lines.length-1)*(fs+1):y+30+fs;
       const an=k>1&&i===0?'start':k>1&&i===k-1?'end':'middle',ax=an==='start'?x-6:an==='end'?x+6:x;m+=tx(r[0]||'',ax,up?yy-fs-2:yy-fs-3+(lines.length)*(fs+1)+fs+4,{mono:true,fs:fs-2,c:c,b:true,a:an});lines.forEach((l,j)=>m+=tx(l,ax,yy+j*(fs+1),{c:T,b:true,fs:fs-1,a:an}));});return m;}
-  if(t==='kpi'){const k=rows.length,cw=(right-left)/k;rows.forEach((r,i)=>{const x=left+cw*i;const ch=String(r[2]||'');const good=/^-/.test(ch)?(s.invert?false:null):/^\+/.test(ch)?true:null;
-      m+=(i?`<path d="M${R1(x)} ${top+6}V${bot-6}" style="stroke:${M};stroke-opacity:.25"/>`:'')+tx(r[0]||'',x+cw/2,top+fs+2,{fs:fs-1})+tx(r[1]||'',x+cw/2,top+(bot-top)/2+fs*.9,{c:T,b:true,fs:Math.min(34,(bot-top)*.38,cw/Math.max(3,String(r[1]||'').length)*1.6)})+(ch?tx(ch,x+cw/2,bot-4,{mono:true,fs:fs-1,c:/^-/.test(ch)?'#1f8a5b':/^\+/.test(ch)?'#3b74e0':M}):'');});return m;}
-  if(t==='progress'){const lw=Math.min(w*.4,Math.max(...rows.map(r=>measure(String(r[0]||''),fs-1)))+10);const band=(bot-top)/rows.length,bh=Math.min(14,band*.5);
-    rows.forEach((r,i)=>{const y=top+band*i+band/2;const v=Math.max(0,Math.min(100,numOf(r[1])||0));const x0=left+lw,x1=right-38;
-      m+=tx(r[0]||'',left,y+4,{a:'start',c:T})+`<rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1(x1-x0)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${M};fill-opacity:.18"/><rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1((x1-x0)*v/100)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${pal(i)}"/>`+tx(Math.round(v)+'%',right,y+4,{a:'end',mono:true,fs:fs-2,c:T});});return m;}
+  if(t==='kpi'){const k=rows.length,cw=(right-left)/k;rows.forEach((r,i)=>{const x=left+cw*i;const ch=String(r[2]||'');
+      m+=(i?`<path d="M${R1(x)} ${top+6}V${bot-6}" style="stroke:${M};stroke-opacity:.25"/>`:'')+tx(fit(r[0]||'',cw-8),x+cw/2,top+fs+2,{fs:fs-1})+tx(r[1]||'',x+cw/2,top+(bot-top)/2+fs*.9,{c:T,b:true,fs:Math.min(34,(bot-top)*.38,cw/Math.max(3,String(r[1]||'').length)*1.6)})+(ch?tx(ch,x+cw/2,bot-4,{mono:true,fs:fs-1,c:/^[-−]/.test(ch)?'#1f8a5b':/^\+/.test(ch)?'#3b74e0':M}):'');});return m;}
+  if(t==='progress'){const lw=Math.min(w*.4,Math.max(...rows.map(r=>wide(r[0]||'')))+10),po={mono:true,fs:fs-2,c:T},say=rows.map(r=>{const v=num(r[1]);return isNaN(v)?'–':fmtN(v)+'%';}),rw=Math.max(38,...say.map(t=>wide(t,po)+8));const band=(bot-top)/rows.length,bh=Math.min(14,band*.5),nth=every(fs+1,band);
+    rows.forEach((r,i)=>{const y=top+band*i+band/2;const v=Math.max(0,Math.min(100,num(r[1])||0));const x0=left+lw,x1=Math.max(x0+10,right-rw);   // the bar ends at 100 %, the number says what is there
+      if(i%nth===0)m+=tx(fit(r[0]||'',lw-6),left,y+4,{a:'start',c:T})+tx(say[i],right,y+4,{...po,a:'end'});m+=`<rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1(x1-x0)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${M};fill-opacity:.18"/><rect x="${R1(x0)}" y="${R1(y-bh/2)}" width="${R1((x1-x0)*v/100)}" height="${R1(bh)}" rx="${R1(bh/2)}" style="fill:${pal(i)}"/>`;});return m;}
   return m;}
 // Insert the chart body (and its title, drawn above the card) into the node's group.
 const _nmC0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const out=_nmC0(n,p,forExport);if(n.kind!=='chart')return out;
@@ -6912,18 +6965,23 @@ const _knC0=kindName;kindName=function(n){if(n&&n.kind==="chart")return(CHART_TY
 // Cells <-> CSV text for the chart data box. textToCells also accepts tab-separated text, so data
 // pasted from a spreadsheet works; short rows are padded and empty rows dropped.
 const cellsToText=c=>(c||[]).map(r=>r.map(v=>{v=String(v??'');return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}).join(',')).join('\n');
-function textToCells(t){const sep=t.includes('\t')?'\t':',';const rows=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
+function textToCells(t){const l1=t.split('\n').find(l=>l.trim())||'',count=c=>l1.replace(/"[^"]*"/g,'').split(c).length-1,sep=t.includes('\t')?'\t':count(';')>=Math.max(1,count(','))?';':',';   // Excel writes semicolons where the comma is the decimal sign
+ const rows=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
   if(q){if(ch==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=ch;continue;}if(ch==='"'){q=true;continue;}if(ch===sep){row.push(f.trim());f='';continue;}if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(f.trim());rows.push(row);row=[];f='';continue;}f+=ch;}
   if(f!==''||row.length){row.push(f.trim());rows.push(row);}const out=rows.filter(r=>r.some(c=>c!==''));const W=Math.max(1,...out.map(r=>r.length));return out.map(r=>{while(r.length<W)r.push('');return r;});}
 // What the data should look like for each chart type (shown under the data box).
 const CHART_HELP={bar:'First column: categories. Each further column is a series.',hbar:'First column: categories. Each further column is a series.',line:'First column: x labels. Each further column is a line.',area:'First column: x labels. Each further column is a series.',
   pie:'First column: slice names. Second column: values.',donut:'First column: segment names. Second column: values. The total shows in the middle.',gantt:'Task, Start, End, Group. Dates as 2026-01-31 or plain day numbers.',
   timeline:'When, Event. One row per event, in order.',kpi:'Metric, Value, Change (e.g. -27% or +8%).',progress:'Item, Done % (0–100).'};
+// What the chart could not read, so that a missing bar is no riddle.
+function chartNote(n){const rows=(n.cells||[]).slice(1),bad=[];if(['bar','hbar','line','area','pie','donut','progress'].includes(n.type)){const c=decimalComma(rows.flatMap(r=>r.slice(1)));for(const r of rows)for(const v of['pie','donut','progress'].includes(n.type)?r.slice(1,2):r.slice(1))if(String(v??'').trim()&&isNaN(numOf(v,c)))bad.push(v);}
+  else if(n.type==='gantt'){const o=dayOrder(rows.flatMap(r=>[r[1],r[2]]));for(const r of rows)for(const v of[r[1],r[2]])if(String(v??'').trim()&&isNaN(dayOf(v,o)))bad.push(v);}
+  return bad.length?`<p class="muted" role="status" style="margin:0">Not a ${n.type==='gantt'?'date':'number'}, so not drawn: ${bad.slice(0,4).map(v=>`“${esc(String(v))}”`).join(', ')}${bad.length>4?` and ${bad.length-4} more`:''}</p>`:'';}
 // Inspector: a Chart section for charts (type, card, legend, value labels, the data as CSV, load
 // sample data, copy the data into a table beside the chart).
 const _rpC0=renderProps;renderProps=function(){_rpC0.apply(this,arguments);const body=$('#propBody');const ns=selNodes();if(!body||!ns.length||!ns.every(n=>n.kind==='chart')||propTab.node!=='style')return;const one=ns.length===1&&sel.size===1?ns[0]:null;
   const h=`<div class="sec" id="chartSec"><h4>Chart</h4><div class="row"><span class="lbl">Type</span>${sel_('n','type',ns,CHART_TYPES)}</div>${chk('n','style.card',ns,'Card background')}${chk('n','style.legend',ns,'Legend')}${chk('n','style.values',ns,'Value labels')}
-    ${one?`<div class="fld"><span>Data (CSV, first row is the header)</span><textarea id="chartData" class="mono" rows="${Math.min(14,Math.max(5,(one.cells||[]).length+1))}" spellcheck="false" style="font-size:12px;white-space:pre;overflow-x:auto">${esc(cellsToText(one.cells))}</textarea></div><p class="muted" style="margin:0">${esc(CHART_HELP[one.type]||'')} You can paste straight from a spreadsheet.</p>
+    ${one?`<div class="fld"><span>Data (CSV, first row is the header)</span><textarea id="chartData" class="mono" rows="${Math.min(14,Math.max(5,(one.cells||[]).length+1))}" spellcheck="false" style="font-size:12px;white-space:pre;overflow-x:auto">${esc(cellsToText(one.cells))}</textarea></div><p class="muted" style="margin:0">${esc(CHART_HELP[one.type]||'')} You can paste straight from a spreadsheet.</p>${chartNote(one)}
     <div class="row2"><button class="btn" data-chart="sample">Load sample data</button><button class="btn" data-chart="table">Copy as table</button></div>`:''}</div>`;
   const first=body.querySelector('.sec');first?first.insertAdjacentHTML('afterend',h):body.insertAdjacentHTML('afterbegin',h);};
 // The chart data box is committed on change; keys typed in it never reach the editor shortcuts.
@@ -9137,7 +9195,7 @@ function rptScope(){const scope=RPT.scope;const pages=scope==='page'||scope==='s
 // "empty cell" text.
 // hide: a level of SHARE_LEVELS. The document is swapped for its redacted copy only while a part is being read,
 // never across an await, so nothing else can see or save the copy.
-async function buildReport(withImages=true,hide=shareLevel()){const D=hide==='none'?doc:redactedDoc(hide),X=f=>withDoc(D,f);const S=rptScope();const secs=[];
+async function buildReport(withImages=true,hide=shareLevel()){const D=shareDoc(hide),X=f=>withDoc(D,f);const S=rptScope();const secs=[];
   for(const id of RPT.sections){const s=RPT_BY[id];if(!s)continue;
     if(s.image){if(!withImages){secs.push({title:s.name,images:X(()=>S.pages.map(pi=>({caption:pgName(pi),pending:true})))});continue;}const imgs=[];
       for(const pi of S.pages){try{const[shot,cap]=X(()=>{const cur=doc.active;doc.active=pi;try{return[exportPNG(2,false,S.sel),pgName(pi)];}finally{doc.active=cur;}});const b=await shot;const bm=await createImageBitmap(b);imgs.push({caption:cap,png:new Uint8Array(await b.arrayBuffer()),w:bm.width,h:bm.height,blob:b});}catch(_){}}
@@ -9359,7 +9417,7 @@ let rptOpen=new Set();
 // Report builder dialog: title, author, scope, format, paper and orientation, presets, then every
 // section with a checkbox, row count and its column choices and sort; a live HTML preview on the
 // right.
-function openReportBuilder(){const S=rptScope();const counts={};for(const s of RPT_SECTIONS){try{counts[s.id]=s.image?S.pages.length:s.rows(S).length;}catch(_){counts[s.id]=0;}}
+function openReportBuilder(){freshHidden();const S=rptScope();const counts={};withRedaction('none',()=>{for(const s of RPT_SECTIONS){try{counts[s.id]=s.image?S.pages.length:s.rows(S).length;}catch(_){counts[s.id]=0;}}});
   const order=[...RPT.sections.filter(id=>RPT_BY[id]),...RPT_SECTIONS.map(s=>s.id).filter(id=>!RPT.sections.includes(id))];
   const secHTML=order.map(id=>{const s=RPT_BY[id];const on=RPT.sections.includes(id);const open=rptOpen.has(id);
     return`<div class="rsec${on?' on':''}" data-rsec="${id}"><div class="rhead"><label class="rpick"><input type="checkbox" data-ron="${id}"${on?' checked':''}> <b>${xe(s.name)}</b> <span class="rcount">${counts[id]}${s.image?' page'+(counts[id]===1?'':'s'):' row'+(counts[id]===1?'':'s')}</span></label>
@@ -9374,7 +9432,7 @@ function openReportBuilder(){const S=rptScope();const counts={};for(const s of R
      ${shareField('rHide')}
      <div class="racts"><button class="btn" id="rPrev">Preview</button><button class="btn primary" id="rGo">Export</button></div><p class="muted rnote">Files are made in your browser. Nothing is uploaded.</p></div></div><div id="rPreview" hidden></div>`,'','lg');
   const keep=()=>{rptSave();};
-  d.addEventListener('change',async e=>{const t=e.target;
+  d.addEventListener('change',async e=>{const t=e.target;if(t.dataset.withhidden!=null){openReportBuilder();return;}
     if(t.dataset.ron){const id=t.dataset.ron;if(t.checked){if(!RPT.sections.includes(id))RPT.sections.push(id);}else RPT.sections=RPT.sections.filter(x=>x!==id);keep();openReportBuilder();return;}
     if(t.dataset.rcol){const[sid,c]=t.dataset.rcol.split('|');const cur=colsOf(RPT_BY[sid]).map(x=>x[0]);const all=RPT_BY[sid].cols.map(x=>x[0]);let next=t.checked?all.filter(k=>cur.includes(k)||k===c):cur.filter(k=>k!==c);if(!next.length){t.checked=true;toast('Keep at least one column');return;}RPT.cols[sid]=next;keep();openReportBuilder();return;}
     if(t.dataset.rsort){RPT.sort[t.dataset.rsort]=Object.assign(RPT.sort[t.dataset.rsort]||{},{col:t.value});keep();return;}if(t.dataset.rdir){RPT.sort[t.dataset.rdir]=Object.assign(RPT.sort[t.dataset.rdir]||{},{dir:t.value});keep();return;}
@@ -10268,11 +10326,12 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
 function hlyExportText(scope){const m=hlExtract({scope});const y=hlyToYamlModel(m);
   return`# VisionChart homelab YAML — written ${todayISO()}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
 // Export dialog: whole document or this page and its sub-pages; copy or download.
-function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
+function openYamlExport(){freshHidden();const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
   const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>${shareField('hlyRed')}
     <textarea class="mono hly-out" readonly spellcheck="false" aria-label="Homelab YAML">${esc(t)}</textarea><p class="muted" style="margin:6px 0 0">${lines} lines. ${STANDALONE?'':'Saving .yaml files is not available inside claude.ai; copy it, or use the downloaded VisionChart file.'}</p>`,
     `<button class="btn" id="hlyCopy">Copy</button>${STANDALONE?`<button class="btn primary" id="hlySave">Save .yaml</button>`:''}<button class="btn" data-x>Close</button>`,'lg');
   d.querySelectorAll('[data-ys]').forEach(b=>b.onclick=()=>{LS.set('patchbay.yamlScope',b.dataset.ys);openYamlExport();});
+  d.querySelector('[data-withhidden]')?.addEventListener('change',()=>openYamlExport());
   d.querySelector('#hlyRed').onchange=e=>{LS.set('patchbay.share',e.target.value);openYamlExport();};
   d.querySelector('#hlyCopy').onclick=async()=>{try{await navigator.clipboard.writeText(t);toast('Homelab YAML copied');}catch(_){const ta=d.querySelector('textarea');ta.select();document.execCommand('copy');toast('Homelab YAML copied');}};
   const sv=d.querySelector('#hlySave');if(sv)sv.onclick=()=>offer(base+'.yaml',new Blob([t],{type:'text/yaml'}));}
@@ -10359,7 +10418,7 @@ const hlyCSS=document.createElement('style');hlyCSS.textContent=`.hly-sum{border
 .hly-mode{border:0;padding:0;margin:0;display:grid;gap:8px}.hly-mode input[type=radio]{width:18px;height:18px;margin:3px 6px 3px 2px;flex:none}.hly-mode legend{font-weight:600;font-size:12.5px;margin-bottom:4px}.hly-err{color:var(--danger);font-weight:500}
 .hly-out{width:100%;min-height:min(56vh,480px);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical}.hly-pick{display:flex;gap:10px;align-items:center;margin-bottom:10px}
 .hly-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.hly-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}.hly-card h4{margin:0;font-size:13px}.hly-card p{margin:0;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
-.hly-paste{width:100%;min-height:140px;font-size:12px;resize:vertical}@media (max-width:700px){.hly-cols{grid-template-columns:1fr}}`;document.head.appendChild(hlyCSS);
+.hly-paste{width:100%;min-height:140px;font-size:12px;resize:vertical}@media (max-width:700px){.hly-cols{grid-template-columns:minmax(0,1fr)}}`;document.head.appendChild(hlyCSS);
 /*
  * hl_json.js: import of Goblinmine homelab-diagram projects (.homelab.json, file format 1 to 3)
  *
@@ -11037,7 +11096,7 @@ function vrPDF(jpeg,pw,ph,title){const enc=new TextEncoder();const parts=[];let 
 let vrLast=null;
 // Poster dialog: theme, scope, sections, pages to include as pictures, redaction, scale; a live
 // preview; export SVG, PNG or PDF.
-function openVisualReport(){const o=vrSettings();const meta=hlMeta();
+function openVisualReport(){freshHidden();const o=vrSettings();const meta=hlMeta();
   const pages=doc.pages.map(p=>[p.id,p.name]);const picSel=new Set(vrPicturePages().map(p=>p.id));
   const d=openDialog('Visual report',`<div class="vrwrap"><div class="vrleft">
       <div class="fld"><span>Title</span><input type="text" id="vrTitle" value="${esc(meta.title||doc.title||'My Homelab')}"></div>
@@ -11049,8 +11108,8 @@ function openVisualReport(){const o=vrSettings();const meta=hlMeta();
       ${VR_SECTIONS.map(([k,l])=>`<label class="chk" data-vrsec="${k}"><input type="checkbox" data-vrs="${k}"${o.sections[k]?' checked':''}> ${l}</label>`).join('')}
       <label class="chk" data-vrsec="flows"><input type="checkbox" id="vrFlows"${o.flows!==false?' checked':''}> Links and flows</label>
       <details class="vrpics" data-vrsec="pictures"><summary>Pages to show as pictures (${picSel.size})</summary>${pages.map(([id,n])=>`<label class="chk"><input type="checkbox" data-vrp="${id}"${picSel.has(id)?' checked':''}> ${esc(n)}</label>`).join('')}</details>
-      <h4>Hide before sharing</h4>${VR_REDACT.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrr="${k}"${o.redact[k]?' checked':''}> ${l}</label>`).join('')}
-    </div><div class="vrright"><div class="vrbar"><span class="muted" id="vrInfo"></span><span style="flex:1"></span><div class="seg" role="group" aria-label="Zoom"><button data-vrz="fit" aria-pressed="true">Fit</button><button data-vrz="1" aria-pressed="false">100%</button></div></div><div class="vrprev" id="vrPrev" role="img" aria-label="Visual report preview"></div></div></div>`,
+      <h4>Hide before sharing</h4>${VR_REDACT.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrr="${k}"${o.redact[k]?' checked':''}> ${l}</label>`).join('')}${hiddenField()}
+    </div><div class="vrright"><div class="vrbar"><span id="vrInfo" style="color:var(--ink);font-size:12px"></span><span style="flex:1"></span><div class="seg" role="group" aria-label="Zoom"><button data-vrz="fit" aria-pressed="true">Fit</button><button data-vrz="1" aria-pressed="false">100%</button></div></div><div class="vrprev" id="vrPrev" role="img" aria-label="Visual report preview"></div></div></div>`,
     `<label class="vrscale">PNG size <select id="vrScale" aria-label="PNG size">${[['1','1×'],['1.5','1.5×'],['2','2×']].map(([v,l])=>`<option value="${v}"${String(o.scale)===v?' selected':''}>${l}</option>`).join('')}</select></label><span style="flex:1"></span>
      <button class="btn" id="vrSvg">SVG</button><button class="btn" id="vrPng">PNG</button><button class="btn primary" id="vrPdf">PDF</button><button class="btn" data-x>Close</button>`,'xl');
   let zoom='fit';const prev=d.querySelector('#vrPrev');
@@ -11068,7 +11127,7 @@ function openVisualReport(){const o=vrSettings();const meta=hlMeta();
   d.addEventListener('click',e=>{let b=e.target.closest('[data-vrst]');if(b){o.style=b.dataset.vrst;d.querySelectorAll('[data-vrst]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));fitStyle();vrSave(o);later();return;}
     b=e.target.closest('[data-vrsc]');if(b){o.scope=b.dataset.vrsc;d.querySelectorAll('[data-vrsc]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));vrSave(o);later();return;}
     b=e.target.closest('[data-vrz]');if(b){zoom=b.dataset.vrz;d.querySelectorAll('[data-vrz]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw();return;}});
-  d.addEventListener('change',e=>{const t=e.target;if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){o.redact[t.dataset.vrr]=t.checked;}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
+  d.addEventListener('change',e=>{const t=e.target;if(t.dataset.withhidden!=null){later();return;}if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){o.redact[t.dataset.vrr]=t.checked;}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
       picSel.clear();vrPicturePages().forEach(q=>picSel.add(q.id));d.querySelector('.vrpics summary').textContent=`Pages to show as pictures (${picSel.size})`;later();return;}else if(t.id==='vrScale'){o.scale=t.value;}else if(t.id==='vrTheme'){o.theme=t.value;}else if(t.id==='vrFlows'){o.flows=t.checked;}else return;vrSave(o);later();});
   const title=()=>vrLast.model._redact.f(hlMeta().title||doc.title||'Homelab');const fname=ext=>slug(title())+'-'+{board:'architecture',poster:'poster',catalogue:'services',ipplan:'ip-plan'}[o.style]+'.'+ext;
   d.querySelector('#vrSvg').onclick=()=>{if(!vrLast||vrLast.empty)return;offer(fname('svg'),new Blob([vrStandalone(vrLast.svg)],{type:'image/svg+xml'}));};
@@ -11320,8 +11379,29 @@ const setIcons=()=>new Set(LIB.filter(i=>i.kind==='image'&&i.src).map(i=>i.src))
 const picHidden=(src,sets)=>!keepPics&&/^data:image\//i.test(src||'')&&!sets.has(src)&&picWords(src);
 const ownPictures=()=>{const S=setIcons();return doc.pages.reduce((n,p)=>n+p.nodes.filter(o=>o.kind==='image'&&/^data:image\//i.test(o.src||'')&&!S.has(o.src)&&picWords(o.src)).length,0);};
 document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-keeppics]'))keepPics=e.target.checked;});
-const shareField=id=>{keepPics=false;const n=ownPictures();return shareSelect(id)+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything</label>`:'');};
+const shareField=id=>{keepPics=false;const n=ownPictures();return shareSelect(id)+hiddenField()+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything</label>`:'');};
 const shareSelect=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+// What you see is what you share: shapes on hidden layers or under hidden tags stay out of every export and report, unless
+// the box in the dialog is ticked. The choice holds for the open dialog only. The VisionChart file is the exception: as long as
+// nothing is to be hidden before sharing it is the complete document, or a backup would lose things without a word.
+let withHidden=false;
+const isHidden=(o,p)=>!visible(o,p)||tagHidden(o,p);
+const hiddenItems=()=>doc.pages.reduce((n,p)=>n+p.nodes.filter(o=>isHidden(o,p)).length,0),anyHidden=()=>doc.pages.some(p=>p.nodes.some(o=>isHidden(o,p))||p.edges.some(e=>isHidden(e,p)));
+const freshHidden=()=>{if(!document.querySelector('.dlg [data-withhidden]'))withHidden=false;};
+const hiddenField=()=>{if(!anyHidden())return'';const n=hiddenItems();return`<label class="chk" style="max-width:520px"><input type="checkbox" data-withhidden${withHidden?' checked':''}> Also export what is hidden: ${n?`${n} shape${n===1?'':'s'}`:'connectors'} on hidden layers or under hidden tags</label>`;};
+document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-withhidden]'))withHidden=e.target.checked;},true);
+// A copy of the document without anything hidden: shapes, connectors, the names of hidden layers and tags, and the homelab
+// notes that name a hidden shape. A connector you can see keeps its place when the shape at its end is hidden.
+function shownDoc(){const gone=new Set(),kept=new Set(),d=clone(doc);
+  d.pages.forEach((q,i)=>{const p=doc.pages[i],off=new Set([...p.nodes,...p.edges].filter(o=>isHidden(o,p)).map(o=>o.id));for(const n of p.nodes)(off.has(n.id)?gone:kept).add(String(n.label||'').split('\n')[0].trim());
+    q.nodes=q.nodes.filter(n=>!off.has(n.id));q.edges=q.edges.filter(e=>!off.has(e.id));for(const e of q.edges){let g=null;for(const[k,end,own]of[['s','A','sif'],['t','B','tif']])if(e[k].id&&off.has(e[k].id)){g=g||edgeGeom(p.edges.find(x=>x.id===e.id),p);e[k]={x:Math.round(g[end].x),y:Math.round(g[end].y)};if(e.data)delete e.data[own];}}
+    q.layers=q.layers.filter(l=>l.visible!==false);if(!q.layers.length)q.layers=[{id:'L1',name:'Base',visible:true,locked:false}];if(!q.layers.some(l=>l.id===q.activeLayer))q.activeLayer=q.layers[0].id;});
+  for(const g of d.tagGroups||[])g.tags=g.tags.filter(t=>!t.hidden);
+  for(const k of['forwards','flows','callouts'])if(d.homelab&&Array.isArray(d.homelab[k]))d.homelab[k]=d.homelab[k].filter(o=>!Object.values(o).some(v=>v&&gone.has(String(v).trim())&&!kept.has(String(v).trim())));
+  return d;}
+// The document as it is to be shared: without what is hidden, and with the chosen level of "Hide before sharing".
+function shareDoc(level){const base=withHidden||!anyHidden()?doc:shownDoc();return!level||level==='none'?base:withDoc(base,()=>redactedDoc(level));}
+const _vrB1=vrBuild;vrBuild=function(opt){return withHidden||!anyHidden()?_vrB1.apply(this,arguments):withDoc(shownDoc(),()=>_vrB1(opt));};
 // A redacted copy of the document, made with the visual report's redactor, so all exports hide the same things.
 // Every text goes through it except the few keys that are references inside the file. Owners and links are
 // emptied when owners / domains are hidden; a field called mac is masked whatever it looks like. Embedded
@@ -11342,7 +11422,7 @@ const redactedDoc=level=>redactDoc(vrRedactor(hlExtract({scope:'all'}),{domain:t
 // Run f with d in place of the document and put the document back afterwards. f must read the diagram before
 // its first await (all exporters do: they build text or SVG first).
 function withDoc(d,f){const real=doc;try{doc=d;return f();}finally{doc=real;}}
-function withRedaction(level,f){return!level||level==='none'?f():withDoc(redactedDoc(level),f);}
+function withRedaction(level,f){return withDoc(shareDoc(level),f);}
 /*
  * i_init.js — start-up (runs last, after every module has installed its extensions)
  */

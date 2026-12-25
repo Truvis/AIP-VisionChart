@@ -234,8 +234,29 @@ const setIcons=()=>new Set(LIB.filter(i=>i.kind==='image'&&i.src).map(i=>i.src))
 const picHidden=(src,sets)=>!keepPics&&/^data:image\//i.test(src||'')&&!sets.has(src)&&picWords(src);
 const ownPictures=()=>{const S=setIcons();return doc.pages.reduce((n,p)=>n+p.nodes.filter(o=>o.kind==='image'&&/^data:image\//i.test(o.src||'')&&!S.has(o.src)&&picWords(o.src)).length,0);};
 document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-keeppics]'))keepPics=e.target.checked;});
-const shareField=id=>{keepPics=false;const n=ownPictures();return shareSelect(id)+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything</label>`:'');};
+const shareField=id=>{keepPics=false;const n=ownPictures();return shareSelect(id)+hiddenField()+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything</label>`:'');};
 const shareSelect=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+// What you see is what you share: shapes on hidden layers or under hidden tags stay out of every export and report, unless
+// the box in the dialog is ticked. The choice holds for the open dialog only. The VisionChart file is the exception: as long as
+// nothing is to be hidden before sharing it is the complete document, or a backup would lose things without a word.
+let withHidden=false;
+const isHidden=(o,p)=>!visible(o,p)||tagHidden(o,p);
+const hiddenItems=()=>doc.pages.reduce((n,p)=>n+p.nodes.filter(o=>isHidden(o,p)).length,0),anyHidden=()=>doc.pages.some(p=>p.nodes.some(o=>isHidden(o,p))||p.edges.some(e=>isHidden(e,p)));
+const freshHidden=()=>{if(!document.querySelector('.dlg [data-withhidden]'))withHidden=false;};
+const hiddenField=()=>{if(!anyHidden())return'';const n=hiddenItems();return`<label class="chk" style="max-width:520px"><input type="checkbox" data-withhidden${withHidden?' checked':''}> Also export what is hidden: ${n?`${n} shape${n===1?'':'s'}`:'connectors'} on hidden layers or under hidden tags</label>`;};
+document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-withhidden]'))withHidden=e.target.checked;},true);
+// A copy of the document without anything hidden: shapes, connectors, the names of hidden layers and tags, and the homelab
+// notes that name a hidden shape. A connector you can see keeps its place when the shape at its end is hidden.
+function shownDoc(){const gone=new Set(),kept=new Set(),d=clone(doc);
+  d.pages.forEach((q,i)=>{const p=doc.pages[i],off=new Set([...p.nodes,...p.edges].filter(o=>isHidden(o,p)).map(o=>o.id));for(const n of p.nodes)(off.has(n.id)?gone:kept).add(String(n.label||'').split('\n')[0].trim());
+    q.nodes=q.nodes.filter(n=>!off.has(n.id));q.edges=q.edges.filter(e=>!off.has(e.id));for(const e of q.edges){let g=null;for(const[k,end,own]of[['s','A','sif'],['t','B','tif']])if(e[k].id&&off.has(e[k].id)){g=g||edgeGeom(p.edges.find(x=>x.id===e.id),p);e[k]={x:Math.round(g[end].x),y:Math.round(g[end].y)};if(e.data)delete e.data[own];}}
+    q.layers=q.layers.filter(l=>l.visible!==false);if(!q.layers.length)q.layers=[{id:'L1',name:'Base',visible:true,locked:false}];if(!q.layers.some(l=>l.id===q.activeLayer))q.activeLayer=q.layers[0].id;});
+  for(const g of d.tagGroups||[])g.tags=g.tags.filter(t=>!t.hidden);
+  for(const k of['forwards','flows','callouts'])if(d.homelab&&Array.isArray(d.homelab[k]))d.homelab[k]=d.homelab[k].filter(o=>!Object.values(o).some(v=>v&&gone.has(String(v).trim())&&!kept.has(String(v).trim())));
+  return d;}
+// The document as it is to be shared: without what is hidden, and with the chosen level of "Hide before sharing".
+function shareDoc(level){const base=withHidden||!anyHidden()?doc:shownDoc();return!level||level==='none'?base:withDoc(base,()=>redactedDoc(level));}
+const _vrB1=vrBuild;vrBuild=function(opt){return withHidden||!anyHidden()?_vrB1.apply(this,arguments):withDoc(shownDoc(),()=>_vrB1(opt));};
 // A redacted copy of the document, made with the visual report's redactor, so all exports hide the same things.
 // Every text goes through it except the few keys that are references inside the file. Owners and links are
 // emptied when owners / domains are hidden; a field called mac is masked whatever it looks like. Embedded
@@ -256,4 +277,4 @@ const redactedDoc=level=>redactDoc(vrRedactor(hlExtract({scope:'all'}),{domain:t
 // Run f with d in place of the document and put the document back afterwards. f must read the diagram before
 // its first await (all exporters do: they build text or SVG first).
 function withDoc(d,f){const real=doc;try{doc=d;return f();}finally{doc=real;}}
-function withRedaction(level,f){return!level||level==='none'?f():withDoc(redactedDoc(level),f);}
+function withRedaction(level,f){return withDoc(shareDoc(level),f);}

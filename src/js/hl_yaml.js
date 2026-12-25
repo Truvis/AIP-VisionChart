@@ -382,11 +382,12 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
 function hlyExportText(scope){const m=hlExtract({scope});const y=hlyToYamlModel(m);
   return`# VisionChart homelab YAML — written ${todayISO()}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
 // Export dialog: whole document or this page and its sub-pages; copy or download.
-function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
+function openYamlExport(){freshHidden();const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
   const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>${shareField('hlyRed')}
     <textarea class="mono hly-out" readonly spellcheck="false" aria-label="Homelab YAML">${esc(t)}</textarea><p class="muted" style="margin:6px 0 0">${lines} lines. ${STANDALONE?'':'Saving .yaml files is not available inside claude.ai; copy it, or use the downloaded VisionChart file.'}</p>`,
     `<button class="btn" id="hlyCopy">Copy</button>${STANDALONE?`<button class="btn primary" id="hlySave">Save .yaml</button>`:''}<button class="btn" data-x>Close</button>`,'lg');
   d.querySelectorAll('[data-ys]').forEach(b=>b.onclick=()=>{LS.set('patchbay.yamlScope',b.dataset.ys);openYamlExport();});
+  d.querySelector('[data-withhidden]')?.addEventListener('change',()=>openYamlExport());
   d.querySelector('#hlyRed').onchange=e=>{LS.set('patchbay.share',e.target.value);openYamlExport();};
   d.querySelector('#hlyCopy').onclick=async()=>{try{await navigator.clipboard.writeText(t);toast('Homelab YAML copied');}catch(_){const ta=d.querySelector('textarea');ta.select();document.execCommand('copy');toast('Homelab YAML copied');}};
   const sv=d.querySelector('#hlySave');if(sv)sv.onclick=()=>offer(base+'.yaml',new Blob([t],{type:'text/yaml'}));}
@@ -473,4 +474,4 @@ const hlyCSS=document.createElement('style');hlyCSS.textContent=`.hly-sum{border
 .hly-mode{border:0;padding:0;margin:0;display:grid;gap:8px}.hly-mode input[type=radio]{width:18px;height:18px;margin:3px 6px 3px 2px;flex:none}.hly-mode legend{font-weight:600;font-size:12.5px;margin-bottom:4px}.hly-err{color:var(--danger);font-weight:500}
 .hly-out{width:100%;min-height:min(56vh,480px);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical}.hly-pick{display:flex;gap:10px;align-items:center;margin-bottom:10px}
 .hly-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.hly-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}.hly-card h4{margin:0;font-size:13px}.hly-card p{margin:0;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
-.hly-paste{width:100%;min-height:140px;font-size:12px;resize:vertical}@media (max-width:700px){.hly-cols{grid-template-columns:1fr}}`;document.head.appendChild(hlyCSS);
+.hly-paste{width:100%;min-height:140px;font-size:12px;resize:vertical}@media (max-width:700px){.hly-cols{grid-template-columns:minmax(0,1fr)}}`;document.head.appendChild(hlyCSS);
