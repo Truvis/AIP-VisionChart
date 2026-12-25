@@ -210,7 +210,7 @@ function exportMermaid(p=pg()){const id=n=>'n_'+n.id.replace(/\W/g,'');const lab
 // pages) and one Mermaid diagram per page.
 // Text inside Markdown: names from a diagram stay text and cannot start a heading, a tag, a link or a table cell.
 const mdText=(s,line)=>{s=String(s??'').replace(/\\/g,'\\\\').replace(/</g,'&lt;').replace(/([|`\[\]])/g,'\\$1');return line?s.replace(/\s*[\r\n]+\s*/g,' '):s;};
-function exportMarkdown(){const r=invRows();let m=`# ${mdText(doc.title||'Diagram',1)}\n\nExported from VisionChart, ${new Date().toISOString().slice(0,10)}. ${doc.pages.length} page(s).\n\n## Asset inventory\n\n| Page | Label | Type | Host | IP | VLAN | Criticality |\n|---|---|---|---|---|---|---|\n`;
+function exportMarkdown(){const r=invRows();let m=`# ${mdText(doc.title||'Diagram',1)}\n\nExported from VisionChart, ${todayISO()}. ${doc.pages.length} page(s).\n\n## Asset inventory\n\n| Page | Label | Type | Host | IP | VLAN | Criticality |\n|---|---|---|---|---|---|---|\n`;
   r.forEach(x=>m+=`| ${[x.page,x.label,x.type,x.host,x.ip,x.vlan,x.crit].map(v=>mdText(v,1)).join(' | ')} |\n`);
   const st=r.filter(x=>x.stride);if(st.length){m+=`\n## STRIDE flags\n\n| Element | Threats |\n|---|---|\n`;st.forEach(x=>m+=`| ${mdText(x.label,1)} | ${x.stride} |\n`);}
   const at=attackMap();if(at.length){m+=`\n## ATT&CK techniques\n\n`;at.forEach(([t,els])=>m+=`- [${t}](${attackURL(t)}): ${mdText(els.join(', '),1)}\n`);}

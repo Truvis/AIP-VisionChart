@@ -386,7 +386,13 @@ function parseVal(el,raw){const t=el.dataset.t;if(t==='num'){let v=parseFloat(ra
 // them: an icon glyph must exist; an icon whose fill followed its colour keeps following it;
 // changing a rack's height in U resizes the rack (36 px of frame plus 20 px per U, times the rack
 // scale) and a device's U resizes the device; width and height never go below 8.
-function applyProp(scope,key,val){const objs=targets(scope).filter(o=>scope==='p'||editable(o));
+// What is locked keeps its place, size and angle here, too. A new X or Y takes the contents of a zone along; what belongs to it
+// is looked up once per edit, or a zone would pick up whatever it passes while a number is typed.
+let _along=null;
+function placeTyped(objs,key,val){if(!_along||_along.at!==hist.cur||_along.sel!==[...sel].join()){const own=new Map();for(const o of objs.slice().sort((a,b)=>b.w*b.h-a.w*a.h))for(const id of movingIds([o]))if(id===o.id||!sel.has(id))own.set(id,o.id);_along={at:hist.cur,sel:[...sel].join(),own};}
+  const d=new Map(objs.map(o=>[o.id,val-o[key]])),by=new Map();for(const[id,of]of _along.own)if(nodeById(id)&&d.has(of))by.set(id,key==='x'?[d.get(of),0]:[0,d.get(of)]);shiftNodes(by);}
+function applyProp(scope,key,val){const fixed=scope==='n'&&['x','y','w','h','rot'].includes(key),objs=targets(scope).filter(o=>scope==='p'||editable(o)&&!(fixed&&o.locked));
+  if(scope==='n'&&(key==='x'||key==='y')&&val!==null){placeTyped(objs,key,val);requestRender();return;}
   for(const o of objs){if(val===null)continue;
     if(key==='type'&&o.kind==='icon'&&!G[val])continue;
     if(key==='style.color'&&o.kind==='icon'&&o.style.fill===o.style.color)o.style.fill=val;
@@ -441,7 +447,7 @@ $('#pageTabs').addEventListener('contextmenu',e=>{const b=e.target.closest('[dat
 // Touch: long-press a page tab (520 ms) for the page menu.
 (function(){let t=0;$('#pageTabs').addEventListener('pointerdown',e=>{const b=e.target.closest('[data-pg]');if(!b||e.pointerType==='mouse')return;t=setTimeout(()=>{lastLongPress=performance.now();pageMenu(+b.dataset.pg,e.clientX,e.clientY-60);},520);});$('#pageTabs').addEventListener('pointerup',()=>clearTimeout(t));$('#pageTabs').addEventListener('pointercancel',()=>clearTimeout(t));})();
 // Page menu: rename, duplicate, move left / right, delete (asks first; needs two pages).
-function pageMenu(i,x,y){showMenu([{l:'Rename',a:()=>renamePage(i)},{l:'Duplicate',a:()=>{const c=clone(doc.pages[i]);c.id=uid();c.name+=' copy';doc.pages.splice(i+1,0,c);commit();switchPage(i+1);}},
+function pageMenu(i,x,y){showMenu([{l:'Rename',a:()=>renamePage(i)},{l:'Duplicate',a:()=>{const c=freshIds(clone(doc.pages[i]));c.id=uid();c.name+=' copy';doc.pages.splice(i+1,0,c);commit();switchPage(i+1);}},
   {l:'Move left',a:()=>{if(i<1)return;[doc.pages[i-1],doc.pages[i]]=[doc.pages[i],doc.pages[i-1]];doc.active=i-1;commit();renderPages();},dis:()=>i<1},{l:'Move right',a:()=>{if(i>=doc.pages.length-1)return;[doc.pages[i+1],doc.pages[i]]=[doc.pages[i],doc.pages[i+1]];doc.active=i+1;commit();renderPages();},dis:()=>i>=doc.pages.length-1},'-',
   {l:'Delete page',a:()=>confirmBox(`Delete “${doc.pages[i].name}”?`,'Its shapes and connectors go with it. You can undo this.','Delete page',()=>{doc.pages.splice(i,1);doc.active=clamp(doc.active>=i?doc.active-1:doc.active,0,doc.pages.length-1);commit();switchPage(doc.active);}),dis:()=>doc.pages.length<2}],x,y-10);}
 // Rename in place: the tab becomes an input; Enter or leaving the field saves, Escape cancels.

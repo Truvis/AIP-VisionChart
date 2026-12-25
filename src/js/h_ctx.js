@@ -222,7 +222,7 @@ function afterApply(noPop){commit();requestRender();renderProps();ctxKey='';if(p
 // and block labels are bold by default, so for them "on" means not explicitly off.
 function toggleStyle(k){const ns=S1().filter(n=>editable(n));if(!ns.length)return;const isOn=n=>k==='bold'&&['icon','iso'].includes(n.kind)?n.style.bold!==false:!!n.style[k];const v=!ns.every(isOn);ns.forEach(n=>n.style[k]=v);afterApply();}
 // Mirror shapes or icons horizontally (flipH) or vertically (flipV).
-function flip(k){const ns=S1().filter(n=>editable(n)&&['shape','icon'].includes(n.kind));if(!ns.length)return;const v=!ns.every(n=>n.style[k]);ns.forEach(n=>n.style[k]=v);afterApply();}
+function flip(k){const ns=S1().filter(n=>editable(n)&&!n.locked&&['shape','icon'].includes(n.kind));if(!ns.length)return;const v=!ns.every(n=>n.style[k]);ns.forEach(n=>n.style[k]=v);afterApply();}
 // Connect the selected shapes in reading order: sorted by x when the selection is wider than tall,
 // otherwise by y. Pairs that are already connected are skipped.
 function connectSequence(){const ns=S1().filter(n=>n.kind!=='container');if(ns.length<2)return toast('Select two or more shapes');const b=unionBox(ns.map(nodeBox));const key=b.w>=b.h?'x':'y';ns.sort((a,c)=>center(a)[key]-center(c)[key]);

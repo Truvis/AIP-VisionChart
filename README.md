@@ -456,7 +456,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 137 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 144 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -527,6 +527,7 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `g_tpl.js` | templates, exports, reports, import from text |
 | `h_ctx.js` | floating selection toolbar, format painter, legend, presentation mode |
 | `j_more.js` | tables, zones, drill-down links, rulers, checks, saved copies, draw.io import and export, print |
+| `jd_dio.js` | what draw.io cannot say (ports, interfaces, theme colours, tags) and how it comes back |
 | `ja_layout.js` | automatic layout that keeps zones around their members |
 | `ja_route.js` | after an import or Auto layout: leads cables around shapes and names, keeps twin cables and labels apart |
 | `jb_import.js` | text, Mermaid flowchart and CSV import, CSV export, icon guessing |
@@ -587,8 +588,8 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 137 of 137 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
-  the same after export and import, and so do the draw.io, Mermaid and YAML round trips.
+- **Functional tests.** 144 of 144 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
+  the same after export and import.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
   here, among them 37 with difficult names, and mxgraph, the library behind draw.io, reads 71 draw.io exports. Two to six
@@ -603,6 +604,12 @@ Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated wit
   shape or a name, and no label covers a shape, a name or another label, apart from one port name on its own switch. In made-up
   networks of 800, 2,000 and 3,000 hosts every cable finds a way around, too; with 5,000 the search runs out of time (2.5
   seconds) and a third of the cables still cross shapes.
+- **Round trips.** All 36 templates and examples are the same after a trip through JSON or draw.io: every shape, colour, port,
+  interface, tag and bend. 116 shapes and connectors were also loaded and saved by mxgraph, the library behind draw.io, and none
+  changed; what is edited there wins. draw.io itself was not part of the test. CSV brings back devices, zones, cables and
+  STRIDE flags, Mermaid the shapes and connections of one page.
+- **Arranging.** 1,790 random steps (align, distribute, arrow keys, X and Y fields, rotate, lock, match size, order) agree with a
+  second calculation, and 304 resizes with the mouse keep the opposite corner in place, also on turned shapes.
 - **Address checks.** 300 random networks with 2,216 mistakes give exactly the findings that Python's `ipaddress` module gives,
   as do 4,000 IPv4 and 5,000 IPv6 calculations. 1,490 searches find the same as a second, simple search.
 - **VLAN checks and cable tracing.** 7,000 made-up links, with interfaces, port settings and up to three patch panels in

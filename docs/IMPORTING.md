@@ -69,7 +69,8 @@ core-sw,switch,core-sw,10.0.10.2,10,Core,10.0.10.0/24,high,NetOps,pve01; nas01
   `Mgmt IP`, `Operating system`, `Team`, `Site`, `Uplink`, `Remarks` and so on.
 - When several columns could be the type (NetBox writes `Role` and `Type`), the one whose values are understood
   best is used, and the other becomes the model.
-- **Connects to** takes names, hostnames or IPs separated by `;`, each with an optional label in brackets.
+- **Connects to** takes names, hostnames or IPs separated by `;`, each with an optional label in brackets. A device listed twice gets two
+  cables. A cable listed on both of its devices is drawn once, unless the two labels differ.
   A zone name works too. Put a name that itself contains `;`, `,`, `|` or brackets in double quotes. Names that
   are not in the file are listed after the import.
 - **Zone** can be a path from the outside in: `Site A 10.1.0.0/16 > Guest`. Zones with the same name and different
@@ -131,8 +132,17 @@ lie behind other shapes, become zones, so connectors stay visible on top of them
 named `ip`, `host`, `vlan` and so on become data fields. Pictures are kept only when they are embedded in
 the file: a linked picture becomes a placeholder, because VisionChart never fetches anything.
 
-The export goes the other way: host data is written as shape properties (Edit → Edit Data in draw.io), and
-icons come back as icons when the file is imported again.
+**There and back.** Export a diagram, change it in draw.io, import it again: rack devices, ports, interfaces, tags, page links
+and theme colours are still there, and whatever you changed in draw.io (names, colours, places, data, bends) wins.
+
+- Host, IP, VLAN and the other plain fields are shape properties (Edit → Edit Data in draw.io). What draw.io has no field for
+  is in one more property, `visionchart`, as readable JSON. Nothing is hidden in the file, so check it there before you pass
+  it on, or choose a level under **Hide before sharing**: it applies to these properties, too.
+- Type and look are style keys that draw.io ignores (`vc`, `vcs`). A shape that you turn into another one in draw.io becomes that
+  other shape here.
+- Page links and tags use draw.io's own [link and tag attributes](https://www.drawio.com/docs/reference/file-format/), so they
+  work in draw.io as well.
+- Title, author and port forwards of the homelab reports are not in the file; JSON or YAML keep them.
 
 ## Visio, PowerPoint, LibreOffice
 

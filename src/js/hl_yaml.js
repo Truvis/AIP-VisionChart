@@ -380,7 +380,7 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
     vlans:m.vlans.map(v=>({id:+v.id,name:v.name,subnet:v.subnet,gateway:v.gateway,color:v.color,note:v.note})),networks:m.networks,devices,links,port_forwards:m.forwards,callouts:m.meta.callouts,
     racks:m.racks.map(r=>({name:r.name,units:r.units})),flows:(m.flows||[]).map(f=>({name:f.name,note:f.note,nodes:f.nodes.map(n=>({id:n.id,name:n.name!==n.id?n.name:undefined,role:n.role,note:n.note,ip:n.ip})),edges:f.edges.map(e=>({from:e.from,to:e.to,label:e.label}))}))};}
 function hlyExportText(scope){const m=hlExtract({scope});const y=hlyToYamlModel(m);
-  return`# VisionChart homelab YAML — written ${new Date().toISOString().slice(0,10)}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
+  return`# VisionChart homelab YAML — written ${todayISO()}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
 // Export dialog: whole document or this page and its sub-pages; copy or download.
 function openYamlExport(){const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
   const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>${shareField('hlyRed')}

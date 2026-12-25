@@ -197,7 +197,7 @@ parseCSV=function(t,d){t=String(t).replace(/^\uFEFF/,'');d=d||csvDelim(t);t=t.re
 const CSV_COLS={label:['label','name','device','asset','device name','asset name','title'],type:['type','device type','kind','role','device role','category','class'],host:['hostname','host','fqdn','dns name','computer name','host name'],ip:['ip','ip address','ipv4','ipv4 address','address','management ip','mgmt ip','primary ip','ipv6'],
   vlan:['vlan','vlan id','vid'],os:['os','operating system','os version','os / model','platform'],model:['model','hardware','product'],owner:['owner','team','responsible','contact'],crit:['criticality','crit','priority','severity','tier'],
   zone:['zone','segment','site','location','network zone','network','group'],subnet:['subnet','cidr','prefix','network address'],links:['connects to','connected to','connections','links','link','uplink','uplinks','peers','neighbors','neighbours','parent'],
-  mac:['mac','mac address'],gateway:['gateway','default gateway'],notes:['notes','note','description','comment','comments','remarks'],attack:['att&ck','attack','technique','techniques'],page:['page','diagram','sheet']};
+  mac:['mac','mac address'],gateway:['gateway','default gateway'],notes:['notes','note','description','comment','comments','remarks'],attack:['att&ck','attack','technique','techniques'],stride:['stride','threats'],page:['page','diagram','sheet']};
 // "AssetName" and "IPAddress" are also read as "asset name" and "ip address". rows help to pick the type column.
 function csvColumns(H,rows=[]){const words=h=>h.trim().toLowerCase().replace(/[_\s]+/g,' ');const heads=H.map(words),split=H.map(h=>words(h.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/([A-Z]{2,})([A-Z][a-z]{2,})/g,'$1 $2'))),C={},taken=new Set();
   // Several columns can say what a device is. NetBox has Role ("Access switch") and Type ("C9300-48P"): the one
@@ -235,7 +235,7 @@ importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0)
     for(const segs of where.values())segs.forEach((x,i)=>{const k=path(segs,i+1);if(!nets.has(k))nets.set(k,new Set());if(x.cidr)nets.get(k).add(x.cidr);});
     const zoneFor=segs=>{let up=null,key='';segs.forEach((x,i)=>{const n=nets.get(path(segs,i+1)),cidr=x.cidr||(n&&n.size===1?[...n][0]:'');key+='>'+norm(x.name)+'|'+cidr;if(!zones.has(key)){const z=Object.assign(addZone(p,x.name,zones.size,cidr),{_v:new Set()});zones.set(key,z);if(up)parentOf.set(z.id,up.id);}up=zones.get(key);});return up;};
     for(const r of list){const label=v(r,'label')||v(r,'host');const n=makeNode(guessItem(label+' '+v(r,'host'),v(r,'type')),0,0);n.layer=p.activeLayer;n.label=label;const cr=v(r,'crit').toLowerCase();const d={};
-      for(const k of['host','ip','vlan','os','model','owner','notes','attack','mac','gateway'])if(v(r,k))d[k]=k==='vlan'?csvVlan(v(r,k)):v(r,k);if(['low','medium','high','critical'].includes(cr))d.crit=cr;if(d.host||d.ip)d.show=true;n.data=d;made.push(n);
+      for(const k of['host','ip','vlan','os','model','owner','notes','attack','mac','gateway'])if(v(r,k))d[k]=k==='vlan'?csvVlan(v(r,k)):v(r,k);if(['low','medium','high','critical'].includes(cr))d.crit=cr;{const t=v(r,'stride').toUpperCase().replace(/[\s,;]+/g,'');if(/^[STRIDE]{1,6}$/.test(t))d.stride=Object.fromEntries([...t].map(c=>[c,true]));}if(d.host||d.ip)d.show=true;n.data=d;made.push(n);
       for(const k of[label,d.host,d.ip])if(k&&!byName.has(norm(k)))byName.set(norm(k),n);
       const segs=where.get(r),z=segs.length?zoneFor(segs):d.vlan?zoneFor([{name:'VLAN '+d.vlan,cidr:''}]):null;if(z){z._v.add(d.vlan||'');parentOf.set(n.id,z.id);}
       if(v(r,'links'))links.push([n,v(r,'links')]);}
@@ -244,8 +244,11 @@ importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0)
     // A link may also end on a zone: by its name, or by the whole path when the name is not enough.
     const zoneName=new Map();for(const[k,z]of zones){const full=k.slice(1).split('>').map(x=>x.split('|').filter(Boolean).join(' ')).join(' > ');for(const q of[full,k.slice(1).split('>').map(x=>x.split('|')[0]).join(' > '),norm(z.label)])if(!zoneName.has(q))zoneName.set(q,z);}
     const find=t=>byName.get(norm(t))||zoneName.get(norm(t));
-    const pair=new Set();for(const[n,txt]of links)for(const l of find(txt)?[{name:txt,label:''}]:csvLinks(txt)){let t=find(l.name),lab=l.label;const m=!t&&!l.exact&&l.name.match(/^(.*?)\s*\(([^)]*)\)$/);if(m){t=find(m[1]);lab=m[2];}
-        if(!t){missing.add(l.name);continue;}if(t===n)continue;const k=[n.id,t.id].sort().join();if(pair.has(k))continue;pair.add(k);const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}
+    // Two entries for the same device are two cables. Many inventories list a cable on both devices, though: an entry in the
+    // other direction is that same cable if its label is the same, or missing on one side.
+    const pair=new Map();for(const[n,txt]of links)for(const l of find(txt)?[{name:txt,label:''}]:csvLinks(txt)){let t=find(l.name),lab=l.label;const m=!t&&!l.exact&&l.name.match(/^(.*?)\s*\(([^)]*)\)$/);if(m){t=find(m[1]);lab=m[2];}
+        if(!t){missing.add(l.name);continue;}if(t===n)continue;const back=pair.get(t.id+' '+n.id)||[],same=back.findIndex(q=>q.label===lab),any=same>=0?same:back.findIndex(q=>!q.label||!lab);if(any>=0){const q=back.splice(any,1)[0];if(!q.label)q.label=lab;continue;}
+        const e=makeEdge({id:n.id,port:'auto'},{id:t.id,port:'auto'},{label:lab});{const k=n.id+' '+t.id;pair.has(k)?pair.get(k).push(e):pair.set(k,[e]);}e.style.end='none';e.layer=p.activeLayer;p.edges.push(e);}
     total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
   // Clean and lay out every page first, then add them together so one undo removes the import.
   for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);routeAround(p);}
@@ -267,7 +270,7 @@ exportCSV=function(){const H=['Page','Label','Type','Hostname','IP','VLAN','Zone
     for(const r of set.values()){const n=nodeById(r.id,p),d=n.data||{},z=zoneOf(n,p),zn=zoneNet(z);
       out.push([p.name,r.label,r.type,r.host,r.ip,r.vlan||zoneVlan(z),z?names.get(z.id)||'':'',zn?zn.cidr:'',r.os,d.model||'',d.mac||'',d.gateway||'',r.owner,r.crit,r.attack,r.stride,(to.get(r.id)||[]).join('; '),r.notes].map(csvq).join(','));}}
   return out.join('\n');};
-openImportCSV=function(){openDialog('Import asset inventory (CSV)',`<p class="muted" style="margin:0">One row per asset, separated by commas, semicolons or tabs (paste straight from a spreadsheet). Columns it knows: <span class="mono">Name, Type, Hostname, IP, VLAN, Zone, Subnet, OS, Model, MAC, Gateway, Owner, Criticality, Connects to, Notes</span>. Rows are grouped into zones, and “Connects to” (names, hostnames or IPs separated by <span class="mono">;</span>) becomes links. VisionChart’s own inventory export imports as it is.</p>
+openImportCSV=function(){openDialog('Import asset inventory (CSV)',`<p class="muted" style="margin:0">One row per asset, separated by commas, semicolons or tabs (paste straight from a spreadsheet). Columns it knows: <span class="mono">Name, Type, Hostname, IP, VLAN, Zone, Subnet, OS, Model, MAC, Gateway, Owner, Criticality, ATT&amp;CK, STRIDE, Connects to, Notes</span>. Rows are grouped into zones, and “Connects to” (names, hostnames or IPs separated by <span class="mono">;</span>) becomes links. VisionChart’s own inventory export imports as it is.</p>
   <textarea id="csvIn" class="mono" rows="10" aria-label="CSV text">Name,Type,Hostname,IP,VLAN,Zone,Subnet,Criticality,Owner,Connects to
 Edge firewall,firewall,fw01,10.0.0.1,,Perimeter,10.0.0.0/24,critical,NetOps,core-sw (trunk)
 core-sw,switch,core-sw,10.0.10.2,10,Core,10.0.10.0/24,high,NetOps,pve01; nas01

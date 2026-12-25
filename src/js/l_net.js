@@ -76,6 +76,8 @@ function networkIssues(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,
       if(d.vlan&&k.zoneObj&&zoneVlans(k.zoneObj).size&&![...parseVlans(d.vlan)].some(v=>zoneVlans(k.zoneObj).has(v)))add('warn',`${nm(n)} is tagged VLAN ${d.vlan} but sits in “${k.zoneObj.label}” (VLAN ${[...zoneVlans(k.zoneObj)].join(',')})`,pi,[n.id,k.zoneObj.id]);
       if(ipList(d.nat).some(x=>!ipv4(x)&&!isIPv6(x)))add('warn',`${nm(n)}: public/NAT address “${d.nat}” is not a valid IP address`,pi,[n.id]);
       if(d.dns)String(d.dns).split(/[\s,;]+/).filter(Boolean).forEach(x=>{if(!ipv4(x)&&!isIPv6(x))add('warn',`${nm(n)}: DNS server “${x}” is not a valid IP address`,pi,[n.id]);});}});
+  // A mistyped technique would be missing from the ATT&CK report without a word.
+  doc.pages.forEach((p,pi)=>{for(const o of[...p.nodes,...p.edges])for(const t of String(o.data?.attack||'').split(/[\s,;]+/))if(/^TA?\d/i.test(t)&&!/^T\d{4}(\.\d{3})?$/i.test(t))add('warn',`${o.kind?nm(o):o.label||'A connector'}: “${t}” is ${/^TA\d{4}$/i.test(t)?'a tactic, not':'not'} an ATT&CK technique (T1059 or T1059.001), so the ATT&CK report leaves it out`,pi,[o.id]);});
   // One finding for each page, which leads to all the devices on it.
   const twice=(l,msg)=>{if(clash(l))for(const pi of new Set(l.map(x=>x.pi)))add('error',msg,pi,l.filter(x=>x.pi===pi).map(x=>x.id));};
   for(const[ip,l]of Object.entries(ips))twice(l,`Duplicate IP ${ip}: ${l.map(x=>x.where).join(', ')}`);

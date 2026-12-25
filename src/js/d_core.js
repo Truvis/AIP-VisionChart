@@ -42,6 +42,14 @@ const COARSE=matchMedia('(pointer:coarse)').matches;
 const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}};
 
 // A fresh page: no content, one base layer, default settings and view.
+// Today's date here, not in Greenwich: YYYY-MM-DD.
+const todayISO=()=>{const d=new Date();return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+// Give everything on a page new ids. Reports, tags and the homelab model look shapes up by id across all pages, so two pages
+// must never share one: a copied page gets fresh ids, and so do pages of older files that were copied without (sanitizeDoc).
+function freshIds(p,only){const ids=new Map(),groups=new Map(),still=new Map(p.edges.filter(e=>e.auto!=null&&e.auto===routeMark(e,p)).map(e=>[e,1]));
+  for(const n of p.nodes){if(only&&!only.has(n.id))continue;const id=uid();ids.set(n.id,id);n.id=id;if(n.group){if(!groups.has(n.group))groups.set(n.group,uid());n.group=groups.get(n.group);}}
+  for(const e of p.edges){if(!only||only.has(e.id))e.id=uid();for(const k of['s','t'])if(e[k].id&&ids.has(e[k].id))e[k].id=ids.get(e[k].id);}
+  for(const e of still.keys())e.auto=routeMark(e,p);return p;}
 function newPage(name){return{id:uid(),name,nodes:[],edges:[],layers:[{id:'L1',name:'Base',visible:true,locked:false}],activeLayer:'L1',
   settings:{grid:'square',gridSize:20,snap:true,guides:true,bg:'auto',route:'ortho',arrow:'arrow'},view:{x:80,y:60,z:1}};}
 function newDoc(){return{app:'patchbay',version:1,title:'Untitled diagram',pages:[newPage('Page 1')],active:0};}
