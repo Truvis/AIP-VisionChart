@@ -16,7 +16,7 @@ function zoneVlans(z){const s=new Set();if(!z||z.kind!=='container')return s;if(
 zoneVlan=function(z){const s=[...zoneVlans(z)];return s.length?s[0]:'';};
 const _ncX0=nodeCarries;nodeCarries=function(n,p,v){if(n.kind==='container')return zoneVlans(n).has(String(v));return _ncX0(n,p,v);};
 // A zone acts as a trunk when it has several VLANs.
-const _eiX0=endInfo;endInfo=function(n,iface,p){if(n&&!iface&&n.kind==='container'){const s=zoneVlans(n);return s.size?{set:s,trunk:s.size>1,src:'zone'}:null;}return _eiX0(n,iface,p);};
+const _eiX0=endInfo;endInfo=function(n,iface,p,port){if(n&&!iface&&n.kind==='container'){const s=zoneVlans(n);return s.size?{set:s,trunk:s.size>1,src:'zone'}:null;}return _eiX0(n,iface,p,port);};
 const _itX0=itemTagIds;itemTagIds=function(item,g,p){if(g.kind==='vlan'&&item.kind==='container')return[...zoneVlans(item)];return _itX0(item,g,p);};
 const _evX0=explicitVlans;explicitVlans=function(item){if(item.kind==='container')return zoneVlans(item);return _evX0(item);};
 // Store a zone's VLAN set in data.vlan and rewrite the "VLAN(s) …" part of its tag text to match.

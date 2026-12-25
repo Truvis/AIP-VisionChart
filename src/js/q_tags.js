@@ -35,8 +35,8 @@ function tagText(g,t){if(g.kind==='vlan')return t.name?`VLAN ${t.id} · ${t.name
 // Connector label for its VLAN ("VLAN 20 · IoT" when the VLAN has a name).
 function vlanLabel(k){if(k.text==='routed')return'';if(!k.text||k.mismatch||k.trunk||!k.vlans||k.vlans.size!==1)return k.text;const t=tagOf(vlanGroup(),[...k.vlans][0]);return t&&t.name?`${k.text} · ${t.name}`:k.text;}
 /* which tags of a group an item carries */
-function itemTagIds(item,g,p){if(g.kind==='vlan'){if(item.s&&item.t){const k=edgeNet(item,p);return k.vlans?[...k.vlans]:[];}
-    const s=new Set();if(item.kind==='container'){const v=zoneVlan(item);if(v)s.add(v);}else{(item.ifaces||[]).forEach(i=>ifCarries(i).forEach(v=>s.add(v)));if(isAsset(item)||item.data?.vlan)parseVlans(isAsset(item)?netOf(item,p).vlan:item.data.vlan).forEach(v=>s.add(v));}return[...s];}
+function itemTagIds(item,g,p){if(g.kind==='vlan'){if(item.s&&item.t){const k=edgeNet(item,p);return k.vlans?k.vlans.size<4094?[...k.vlans]:g.tags.map(t=>String(t.id)):[];}
+    const s=new Set();if(item.kind==='container'){const v=zoneVlan(item);if(v)s.add(v);}else{(item.ifaces||[]).forEach(i=>{const c=ifCarries(i);if(c.size<4094)c.forEach(v=>s.add(v));else g.tags.forEach(t=>s.add(String(t.id)));});if(isAsset(item)||item.data?.vlan)parseVlans(isAsset(item)?netOf(item,p).vlan:item.data.vlan).forEach(v=>s.add(v));}return[...s];}
   const ids=new Set(g.tags.map(t=>t.id));return(item.tags||[]).filter(id=>ids.has(id));}
 // VLANs written on the item itself (not inherited), which is what the tag picker toggles.
 function explicitVlans(item){return item.s&&item.t?parseVlans(item.data?.vlan):item.kind==='container'?new Set(zoneVlan(item)?[zoneVlan(item)]:[]):parseVlans(item.data?.vlan);}

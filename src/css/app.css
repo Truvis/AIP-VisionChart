@@ -250,7 +250,7 @@ input[type=color]{width:28px;height:24px;border:1px solid var(--line-2);border-r
 .dlg.sm{width:min(440px,100%)}
 .dlg header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .dlg header h3{margin:0;font-family:var(--f-cond);font-weight:600;font-size:17px;letter-spacing:.01em;flex:1;text-wrap:balance}
-.dlg .body{padding:14px 16px;overflow:auto;display:grid;gap:14px}
+.dlg .body{padding:14px 16px;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .dlg footer{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
 .tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
 .tcard{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--canvas);display:flex;flex-direction:column}
@@ -338,7 +338,7 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
    stylesheet then shows only that area.
 */
 #printArea{display:none}
-@media print{body.printing>*:not(#printArea){display:none!important}body.printing{overflow:visible;background:#fff}body.printing #printArea{display:block}#printArea,#printArea *{font-variant-ligatures:none}#printArea section{page-break-after:always;break-after:page}#printArea h2{font:600 14px var(--f-ui);font-variant-ligatures:none;margin:0 0 8px}#printArea svg{width:100%;height:auto;max-height:92vh}}
+@media print{body.printing>*:not(#printArea){display:none!important}body.printing{overflow:visible;background:#fff}body.printing #printArea{display:block}#printArea,#printArea *{font-variant-ligatures:none}#printArea section{page-break-after:always;break-after:page}#printArea section:last-child{page-break-after:auto;break-after:auto}#printArea .prdef{position:absolute;width:0;height:0}#printArea h2{font:600 14px var(--f-ui);color:#111;font-variant-ligatures:none;margin:0 0 8px}#printArea section svg{width:100%;height:auto;max-height:calc(100vh - 34px)}}
 @media (max-width:600px){#dataLegend{bottom:calc(70px + env(safe-area-inset-bottom,0px))}}
 
 /* themes & network report */
@@ -352,6 +352,8 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
 /* Below 760 px the menubar collapses into one menu button. */
 #btnMenu{display:none}
 @media (max-width:760px){#menubar{display:none}#btnMenu{display:inline-grid}#topbar{justify-content:space-between}}
+/* Wider, but the menus still do not fit (fitMenubar in f_ui.js): first the name of the app goes, then one button takes over. */
+body.tightbar .brand small,body.tightbar .brand .bname{display:none}body.tightbar #docTitle{width:120px}body.menubtn #menubar{display:none}body.menubtn #btnMenu{display:inline-grid}body.menubtn #topbar{justify-content:space-between}
 #drawerScrim{display:none}
 @media (max-width:1100px){#find{width:120px}}
 @media (max-width:1180px) and (min-width:901px){#main{--libw:216px;--propw:256px}#main.nolib{--libw:0px}#main.noprops{--propw:0px}}
@@ -378,6 +380,8 @@ body.rulers #hint{top:26px;left:28px}body.rulers #dataLegend{left:28px}
   #minimap{display:none}
   #zoombox{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
   #tools{left:8px;right:8px;transform:none;max-width:none;justify-content:flex-start}
+  #tools .ibtn{flex:1 1 0;width:auto;min-width:32px}   /* all tools fit; none is hidden beyond the edge */
+  .toast{bottom:calc(136px + env(safe-area-inset-bottom,0px))}
   #hint{display:none}
 }
 

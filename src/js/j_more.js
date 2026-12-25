@@ -401,7 +401,7 @@ openExport=function(){
     ['json','VisionChart file (.json)','Every page, layer and data field. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
     ['csv','Asset inventory (.csv)','Hostnames, IPs, VLANs, criticality and tags for every page. Imports back with File → Import CSV.',[dl&&B('csv-dl','Download'),B('csv-copy','Copy')]],
     ['mmd','Mermaid flowchart','Paste into Markdown, GitHub, Notion or Confluence. Zones become subgraphs.',[dl&&B('mmd-dl','Download .md'),B('mmd-copy','Copy')]],['md','Markdown report','Inventory, STRIDE flags, ATT&CK list and a Mermaid diagram per page.',[dl&&B('md-dl','Download'),B('md-copy','Copy')]],
-    ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages')]]]:[])];
+    ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages'),B('print-big','Large, on several sheets')]]]:[])];
   openDialog('Export',`<div class="exgrid">${cards.map(([k,t,d,bs])=>`<div class="excard"><b>${t}</b><p>${d}</p><div class="acts">${bs.filter(Boolean).join('')}</div></div>`).join('')}</div>
     <div class="row3" style="max-width:640px"><label class="chk"><input type="checkbox" id="exTrans"> Transparent background</label><label class="chk"><input type="checkbox" id="exSel"${sel.size?'':' disabled'}> Selection only</label><label class="chk"><input type="checkbox" id="exFonts"> Embed fonts in SVG (+170 KB)</label><label class="chk"><input type="checkbox" id="exLight"> Light colours (ignore theme)</label></div>
     ${shareField('exRed')}
@@ -420,14 +420,24 @@ openExport=function(){
       else if(a==='csv-dl')offer(title+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
       else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+X(()=>exportMermaid())+'\n```\n');else if(a==='mmd-copy')copyText(X(()=>exportMermaid()),'Mermaid');
       else if(a==='md-dl')offer(title+'-report.md',X(exportMarkdown));else if(a==='md-copy')copyText(X(exportMarkdown),'Markdown report');
-      else if(a==='print-cur'){closeDialog();X(()=>printDiagram(false));}else if(a==='print-all'){closeDialog();X(()=>printDiagram(true));}}
+      else if(a==='print-cur'){closeDialog();X(()=>printDiagram(false));}else if(a==='print-all'){closeDialog();X(()=>printDiagram(true));}else if(a==='print-big'){closeDialog();X(()=>printDiagram(false,true));}}
     catch(err){toast('Export failed: '+(err.message||err));}});
 };
 // Print the current page or all pages through the browser's print dialog ("Save as PDF" there
 // gives a PDF). Each page is printed from its exported SVG in a temporary #printArea that the
-// print stylesheet shows instead of the app.
-function printDiagram(all){const old=document.getElementById('printArea');if(old)old.remove();
-  const area=document.createElement('div');area.id='printArea';const pages=all?doc.pages:[pg()];area.innerHTML=pages.map(p=>`<section><h2>${esc(p.name)}</h2>${exportSVG(p,{transparent:true})}</section>`).join('');document.body.appendChild(area);document.body.classList.add('printing');
+// print stylesheet shows instead of the app. Paper is white, so the light colours are used whatever the theme; the
+// sheet turns with the drawing. sheets: at reading size over as many sheets as that takes, with an overlap for gluing.
+function fillPrintArea(all,sheets){const old=document.getElementById('printArea');if(old)old.remove();const area=document.createElement('div');area.id='printArea';const light=window._exportLight;let html='',wide=0,n=0;
+  window._exportLight=true;try{(all?doc.pages:[pg()]).forEach((p,k)=>{const s=exportSVG(p,{transparent:true}),[x,y,W,H]=s.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number),land=W>H*1.05,add=(t,svg)=>{n++;if(land)wide++;html+=`<section class="${land?'wide':'tall'}"><h2>${esc(t)}</h2>${svg}</section>`;};
+      const over=30,size=land?[970,620]:[680,900],at=f=>{const[a,b]=size.map(v=>v*f);return[a,b,Math.max(1,Math.ceil((W-over)/(a-over))),Math.max(1,Math.ceil((H-over)/(b-over)))];};
+      // A little smaller often saves a whole row, and 40 sheets are enough.
+      let B=at(1);for(let f=1.05;f<=1.3||B[2]*B[3]>40;f*=1.05){const t=at(f);if(t[2]*t[3]<B[2]*B[3])B=t;}const[tw,th,c,r]=B;if(!sheets||c*r===1){add(p.name,s);return;}
+      // Sheets on which nothing is drawn are left out.
+      const things=[...p.nodes.filter(o=>visible(o,p)).map(labelBox),...p.edges.filter(e=>visible(e,p)).flatMap(e=>{const g=edgeGeom(e,p).pts;return g.slice(1).map((q,i)=>({x:Math.min(q.x,g[i].x),y:Math.min(q.y,g[i].y),w:Math.abs(q.x-g[i].x),h:Math.abs(q.y-g[i].y)}));})],x0=x-(c*(tw-over)+over-W)/2,y0=y-(r*(th-over)+over-H)/2,id='prn'+k;
+      html+=`<svg class="prdef" width="0" height="0"><defs><g id="${id}">${s.replace(/^<svg[^>]*>|<\/svg>$/g,'')}</g></defs></svg>`;
+      for(let i=0;i<r;i++)for(let j=0;j<c;j++){const v={x:x0+j*(tw-over),y:y0+i*(th-over),w:tw,h:th};if(things.some(o=>o.x<v.x+v.w&&o.x+o.w>v.x&&o.y<v.y+v.h&&o.y+o.h>v.y))add(`${p.name} · row ${i+1} of ${r}, column ${j+1} of ${c}`,`<svg viewBox="${[v.x,v.y,v.w,v.h].map(r1).join(' ')}" width="${Math.round(tw)}" height="${Math.round(th)}"><use href="#${id}"/></svg>`);}});}finally{window._exportLight=light;}
+  area.innerHTML=(wide?`<style>${wide===n?'@page{size:landscape}':'@page wide{size:landscape}@page tall{size:portrait}#printArea .wide{page:wide}#printArea .tall{page:tall}'}</style>`:'')+html;document.body.appendChild(area);document.body.classList.add('printing');return{area,n};}
+function printDiagram(all,sheets){const{area,n}=fillPrintArea(all,sheets);if(sheets)toast(n===1?'It fits on one sheet':`${n} sheets`);
   // The print layout stays until afterprint (Chrome 63, Firefox 6, Safari 13), or failing that the next press or key in the app.
   // No timer: print() returns before printing ends in some browsers (iOS Safari), and a timed clean-up would print the app instead.
   let gone=false;const done=()=>{if(gone)return;gone=true;area.remove();if(!document.getElementById('printArea'))document.body.classList.remove('printing');
@@ -435,6 +445,9 @@ function printDiagram(all){const old=document.getElementById('printArea');if(old
   window.addEventListener('afterprint',done);
   setTimeout(()=>{try{window.print();}catch(_){toast('Printing isn’t available here');done();return;}
     setTimeout(()=>{if(gone)return;window.addEventListener('pointerdown',done,true);window.addEventListener('keydown',done,true);},0);},60);}
+
+// Printing from the browser's own menu: the page as well, not the app around it.
+window.addEventListener('beforeprint',()=>{if(!STANDALONE||document.getElementById('printArea'))return;const{area}=fillPrintArea(false),done=()=>{area.remove();if(!document.getElementById('printArea'))document.body.classList.remove('printing');window.removeEventListener('afterprint',done);};window.addEventListener('afterprint',done);});
 
 /* ---------- menus ---------- */
 // Menubar additions: File (open any supported file, import CSV, saved copies, print), Edit (find

@@ -236,6 +236,9 @@ function openPanel(w){const m=$('#main');if(innerWidth<=900){m.classList.remove(
 function closePanel(w){const m=$('#main');if(innerWidth<=900)m.classList.remove(w==='lib'?'libopen':'propopen');else m.classList.add(w==='lib'?'nolib':'noprops');syncPanelBtns();}
 // The canvas changes size when a panel opens or closes, so re-render on the next tick.
 function togglePanel(w){panelOpen(w)?closePanel(w):openPanel(w);setTimeout(()=>requestRender(),0);}
+// Do all menus fit into the bar? If not, the name of the app makes room, and after that one button opens them all.
+function fitMenubar(){const m=$('#menubar'),c=document.body.classList,over=()=>m.clientWidth>0&&m.scrollWidth>m.clientWidth+1;c.remove('tightbar','menubtn');if(over()){c.add('tightbar');if(over())c.add('menubtn');}}
+window.addEventListener('resize',fitMenubar);try{document.fonts.addEventListener('loadingdone',fitMenubar);}catch(_){}
 function syncPanelBtns(){$('#btnLib').setAttribute('aria-pressed',panelOpen('lib'));$('#btnProps').setAttribute('aria-pressed',panelOpen('props'));}
 $('#btnLib').onclick=()=>togglePanel('lib');$('#btnProps').onclick=()=>togglePanel('props');
 $$('[data-close]').forEach(b=>b.onclick=()=>closePanel(b.dataset.close));$('#drawerScrim').onclick=()=>{closePanel('lib');closePanel('props');};

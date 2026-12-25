@@ -22,35 +22,45 @@ function parseVlans(s){const out=new Set();String(s||'').split(/[\s,;]+/).filter
   const m=t.match(/^(\d{1,4})(?:-(\d{1,4}))?$/);if(!m)return;let a=+m[1],b=m[2]!=null?+m[2]:a;if(a>b)[a,b]=[b,a];for(let v=Math.max(1,a);v<=Math.min(4094,b);v++)out.add(String(v));});return out;}
 // Set of ids -> compact text: runs of three or more become ranges ("10-12,20").
 function compactVlans(set){const a=[...set].map(Number).sort((x,y)=>x-y);const r=[];for(let i=0;i<a.length;){let j=i;while(j+1<a.length&&a[j+1]===a[j]+1)j++;r.push(j-i>=2?`${a[i]}-${a[j]}`:j>i?`${a[i]},${a[j]}`:`${a[i]}`);i=j+1;}return r.join(',');}
-// VLANs an interface carries: a trunk's allowed list plus its native VLAN, or the single access
-// VLAN.
-function ifCarries(i){if(!i)return null;if(isTrunkIf(i)){const s=parseVlans(i.vlans);if(i.vlan)s.add(String(i.vlan));return s;}return i.vlan?new Set([String(i.vlan)]):new Set();}
+// Every VLAN there is (0 and 4095 are reserved). Shared, so never changed.
+const ALL_VLANS=new Set(Array.from({length:4094},(_,i)=>String(i+1)));
+// VLANs an interface carries: a trunk's allowed list plus its native VLAN, or the single access VLAN. A trunk without
+// a list allows all, as switches do.
+function ifCarries(i){if(!i)return null;if(!isTrunkIf(i))return parseVlans(i.vlan);const l=String(i.vlans||'').trim();if(!l||/^all$/i.test(l))return ALL_VLANS;const s=parseVlans(l);if(s.size)parseVlans(i.vlan).forEach(v=>s.add(v));return s;}
 // Connectors attached to a given interface.
 function ifUsedBy(n,i,p=pg()){return p.edges.filter(e=>(e.s.id===n.id&&e.data?.sif===i.id)||(e.t.id===n.id&&e.data?.tif===i.id));}
+// A VLAN id as written in the sets: "010" and " 10 " are 10.
+const vid=v=>[...parseVlans(v)][0]||String(v||'');
 function ifLabel(i){if(!i)return'';return i.name||'(unnamed)';}
 
 /* what VLANs one end of a link carries */
-function endInfo(n,iface,p){if(!n)return null;if(iface){const s=ifCarries(iface);return{set:s,trunk:isTrunkIf(iface),src:'if'};}
+// { set, trunk, src: where it comes from, mode, native: the VLAN of untagged frames on a trunk } or null when nothing
+// is known. port: the port the cable is plugged into (hl_model.js looks at the settings of that port first).
+function endInfo(n,iface,p,port){if(!n)return null;if(iface){const s=ifCarries(iface);return{set:s,trunk:isTrunkIf(iface),src:'if',mode:iface.mode,native:isTrunkIf(iface)?[...parseVlans(iface.vlan)][0]||'':''};}
   if(n.kind==='container'){const v=zoneVlan(n);return v?{set:new Set([v]),trunk:false,src:'zone'}:null;}
   if(n.ifaces&&n.ifaces.length)return null;                     // multi-NIC device with no interface picked: unknown
   if(!isAsset(n))return null;const v=netOf(n,p).vlan;if(!v)return null;const set=parseVlans(v);return set.size?{set,trunk:set.size>1,src:'node'}:null;}
+const vlansText=(set,trunk)=>trunk?`trunk ${set.size>=4094?'all':compactVlans(set)}`:`VLAN ${[...set][0]}`;
 // The VLAN picture of one connector:
 //   explicit data.vlan on the connector   wins
-//   trunk to trunk                        VLANs both allow (none in common is a mismatch)
-//   trunk to access / host                the host's VLAN, a mismatch if the trunk lacks it
+//   trunk to trunk                        VLANs both allow; a mismatch if there are none, or if the native VLANs differ
+//   trunk to access / host                the host's VLAN, a mismatch if the trunk lacks it, or if an access port meets
+//                                         a trunk whose untagged frames belong to another VLAN
 //   access to access                      the source VLAN, a mismatch if they differ
 //   only one end known                    that end's VLANs
-// text is the short label drawn on the connector ("VLAN 20", "trunk 10-12,20" or the mismatch).
+// text is the short label drawn on the connector ("VLAN 20", "trunk 10-12,20" or the mismatch). A and B: what is known
+// about the two ends (endInfo).
 function edgeNet(e,p=pg()){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);const sI=ifById(a,e.data?.sif),tI=ifById(b,e.data?.tif);
-  const r={sI,tI,a,b,vlans:null,trunk:false,mismatch:null,explicit:false,text:''};
+  const r={sI,tI,a,b,A:null,B:null,vlans:null,trunk:false,mismatch:null,explicit:false,text:''};
   if(e.data?.vlan){const s=parseVlans(e.data.vlan);if(s.size){r.vlans=s;r.trunk=s.size>1;r.explicit=true;}}
-  else{const A=endInfo(a,sI,p),B=endInfo(b,tI,p);
-    if(A&&B&&A.set.size&&B.set.size){if(A.trunk&&B.trunk){r.vlans=new Set([...A.set].filter(v=>B.set.has(v)));r.trunk=true;if(!r.vlans.size)r.mismatch=`trunks share no VLANs`;}
-      else if(A.trunk||B.trunk){const T=A.trunk?A:B,X=A.trunk?B:A;const v=[...X.set][0];if(T.set.has(v))r.vlans=new Set([v]);else{r.vlans=new Set([v]);r.mismatch=`trunk doesn’t carry VLAN ${v}`;}}
+  else{const A=r.A=endInfo(a,sI,p,e.s.port),B=r.B=endInfo(b,tI,p,e.t.port);
+    if(A&&B&&A.set.size&&B.set.size){if(A.trunk&&B.trunk){r.vlans=new Set([...A.set].filter(v=>B.set.has(v)));r.trunk=true;if(!r.vlans.size)r.mismatch=`trunks share no VLANs`;
+          else if(A.mode==='trunk'&&B.mode==='trunk'&&A.native&&B.native&&A.native!==B.native)r.mismatch=`native VLAN ${A.native} ≠ ${B.native}`;}
+      else if(A.trunk||B.trunk){const T=A.trunk?A:B,X=A.trunk?B:A;const v=[...X.set][0];r.vlans=new Set([v]);if(!T.set.has(v))r.mismatch=`trunk doesn’t carry VLAN ${v}`;
+          else if(T.mode==='trunk'&&X.mode==='access'&&T.native&&T.native!==v)r.mismatch=`access VLAN ${v} on a trunk with native VLAN ${T.native}`;}
       else{const va=[...A.set][0],vb=[...B.set][0];r.vlans=new Set([va]);if(va!==vb)r.mismatch=`VLAN ${va} ≠ ${vb}`;}}
     else if(A&&A.set.size){r.vlans=A.set;r.trunk=A.trunk;}else if(B&&B.set.size){r.vlans=B.set;r.trunk=B.trunk;}}
-  if(r.vlans&&r.vlans.size)r.text=r.mismatch&&!r.trunk?r.mismatch:r.trunk?`trunk ${compactVlans(r.vlans)}`:`VLAN ${[...r.vlans][0]}`;
-  if(r.mismatch&&r.trunk)r.text=r.mismatch;return r;}
+  if(r.vlans&&r.vlans.size)r.text=vlansText(r.vlans,r.trunk);if(r.mismatch)r.text=r.mismatch;return r;}
 const edgeCarries=(e,p,v)=>{const k=edgeNet(e,p);return!!(k.vlans&&k.vlans.has(String(v)));};
 // True when a shape is in VLAN v: a zone with that VLAN, an interface carrying it, or the shape's
 // own (or inherited) VLAN.
@@ -71,7 +81,10 @@ function setHlVlan(v){hlVlan=v?String(v):'';requestRender();renderLegend();updat
 
 /* ---- rendering hooks ---- */
 const _rnd0=render;render=function(){_vpal=null;return _rnd0.apply(this,arguments);};
-const _rndS0=renderSome;renderSome=function(){_vpal=null;return _rndS0.apply(this,arguments);};
+// While a page is drawn, the VLANs of a cable are worked out once and not for every place that asks (wp_ports.js).
+let _nets=null;const oncePerDrawing=(p,f)=>{const was=_nets;_nets={p,by:new Map()};try{return f();}finally{_nets=was;}};
+const _rndS0=renderSome;renderSome=function(){_vpal=null;return oncePerDrawing(pg(),()=>_rndS0.apply(this,arguments));};
+const _sci0=sceneItems;sceneItems=function(p){return oncePerDrawing(p,()=>_sci0.apply(this,arguments));};
 // Connector rendering with VLAN information: interface names become the end labels (unless a
 // physical port is drawn), the VLAN text joins the protocol label, and with "colour lines by
 // VLAN" an access link takes its VLAN's colour, a trunk is drawn thicker and a mismatch turns red
@@ -229,16 +242,16 @@ const _ni0=networkIssues;networkIssues=function(){const out=_ni0();const add=(se
     for(const n of p.nodes){
       for(const i of n.ifaces||[]){const where=`${nm(n)} ${i.name||'(unnamed interface)'}`;
         if(i.ip&&!isIPv6(i.ip)){const a=ipv4(i.ip);if(!a){if(!isAsset(n)||!addrsOf(n).bad.some(x=>x.t===String(i.ip).trim()))add('error',`${where}: “${i.ip}” is not a valid IP address`,pi,[n.id]);}else{
-          if(i.vlan&&zv.has(String(i.vlan))){const zn=zoneNet(zv.get(String(i.vlan)));if(zn&&!inNet(a,zn))add('error',`${where}: ${i.ip} is outside VLAN ${i.vlan}’s subnet ${zn.cidr}`,pi,[n.id]);else if(zn&&(a.n===zn.network||a.n===zn.broadcast)&&zn.p<31)add('error',`${where}: ${i.ip} is the network or broadcast address`,pi,[n.id]);}}}
-        if(i.vlan&&!/^\d{1,4}$/.test(String(i.vlan))||(+i.vlan>4094))add('warn',`${where}: VLAN “${i.vlan}” isn’t a VLAN ID (1-4094)`,pi,[n.id]);
+          if(i.vlan&&zv.has(vid(i.vlan))){const zn=zoneNet(zv.get(vid(i.vlan)));if(zn&&!inNet(a,zn))add('error',`${where}: ${i.ip} is outside VLAN ${i.vlan}’s subnet ${zn.cidr}`,pi,[n.id]);else if(zn&&(a.n===zn.network||a.n===zn.broadcast)&&zn.p<31)add('error',`${where}: ${i.ip} is the network or broadcast address`,pi,[n.id]);}}}
+        if(i.vlan&&(!/^\s*\d{1,4}\s*$/.test(String(i.vlan))||+i.vlan>4094||+i.vlan<1))add('warn',`${where}: VLAN “${i.vlan}” isn’t a VLAN ID (1-4094)`,pi,[n.id]);
         if(isTrunkIf(i)&&i.vlans&&!parseVlans(i.vlans).size)add('warn',`${where}: allowed VLANs “${i.vlans}” couldn’t be read`,pi,[n.id]);
         if(i.parent&&!ifById(n,i.parent))add('warn',`${where}: its parent interface no longer exists`,pi,[n.id]);
-        if(i.parent&&i.vlan){const par=ifById(n,i.parent);if(par&&isTrunkIf(par)&&par.vlans&&!ifCarries(par).has(String(i.vlan)))add('warn',`${where}: VLAN ${i.vlan} isn’t allowed on ${par.name}`,pi,[n.id]);}
+        if(i.parent&&i.vlan){const par=ifById(n,i.parent);if(par&&isTrunkIf(par)&&!ifCarries(par).has(vid(i.vlan)))add('warn',`${where}: VLAN ${i.vlan} isn’t allowed on ${par.name}`,pi,[n.id]);}
         if(i.mac&&!MAC_RE.test(String(i.mac).trim()))add('warn',`${where}: “${i.mac}” isn’t a valid MAC address`,pi,[n.id]);
         const u=ifUsedBy(n,i,p);if(u.length>1&&!isTrunkIf(i)&&!i.parent)add('info',`${where} has ${u.length} lines attached`,pi,[n.id,...u.map(e=>e.id)]);}
       const names=Object.create(null);(n.ifaces||[]).forEach(i=>{if(i.name){if(names[i.name])add('warn',`${nm(n)} has two interfaces named ${i.name}`,pi,[n.id]);names[i.name]=1;}});}
-    for(const e of p.edges){const k=edgeNet(e,p);if(k.mismatch){const A=k.a?(k.a.label||kindName(k.a))+(k.sI?' '+k.sI.name:''):'?',B=k.b?(k.b.label||kindName(k.b))+(k.tI?' '+k.tI.name:''):'?';add('warn',`Link ${A} ↔ ${B}: ${k.mismatch}`,pi,[e.id]);}
-      if(e.data?.sif&&!ifById(k.a,e.data.sif)||e.data?.tif&&!ifById(k.b,e.data.tif))add('info','A line points at an interface that no longer exists',pi,[e.id]);}});
+    for(const e of p.edges){const own=edgeNet(e,p),k=own.run||own;if(k.mismatch){const A=k.a?(k.a.label||kindName(k.a))+(k.sI?' '+k.sI.name:''):'?',B=k.b?(k.b.label||kindName(k.b))+(k.tI?' '+k.tI.name:''):'?';add('warn',`Link ${A} ↔ ${B}: ${k.mismatch}`,pi,[e.id]);}
+      if(e.data?.sif&&!ifById(own.a,e.data.sif)||e.data?.tif&&!ifById(own.b,e.data.tif))add('info','A line points at an interface that no longer exists',pi,[e.id]);}});
   return out;};
 
 /* ---- report rows ---- */
