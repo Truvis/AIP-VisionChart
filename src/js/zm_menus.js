@@ -1,5 +1,5 @@
 /*
- * zm_menus.js — wide multi-column menubar menus, "New blank workspace", layout fixes for narrow
+ * zm_menus.js — wide multi-column menubar menus, "New diagram", layout fixes for narrow
  * canvases, focus handling for dialogs, and automatic accessible names for inspector controls
  */
 /* ============================== WIDE MENUS · BLANK WORKSPACE ============================== */
@@ -7,7 +7,7 @@
    sections flow into columns, so a long menu like View reads in one glance instead of a tall list. */
 // Section titles for blocks of menu items that start with these labels (blocks that already begin
 // with a heading keep it).
-const MENU_SECTION_NAMES={'New blank workspace…':'Start','New diagram':'Start','Import from text or notes…':'Import','Export & download…':'Save & export',
+const MENU_SECTION_NAMES={'New diagram':'Start','Import from text or notes…':'Import','Export & download…':'Save & export',
   'Undo':'History','Cut':'Clipboard','Select all':'Select','Copy style':'Style','Find & replace…':'Find','Find…':'Find',
   'Zoom in':'Zoom','Present':'Present','Shape library':'Panels','Themes…':'Theme',
   'Bring to front':'Order','Wrap selection in zone':'Group & transform','Fill missing zone gateways':'Network',
@@ -34,17 +34,14 @@ const _smM0=showMenu;showMenu=function(items,x,y,anchor){const mega=_megaNext;_m
   /* a height-capped multi-column box flows extra columns sideways out of view (phones, short windows): fall back to one scrolling column */
   if(m.scrollWidth>m.clientWidth+2){m.style.setProperty('--cols',1);m.style.columns='auto';m.style.width=Math.min(300,innerWidth-16)+'px';}
   (f||m.querySelector('button:not(:disabled)'))?.focus({preventScroll:true});const r=m.getBoundingClientRect();m.style.left=clamp(x,8,innerWidth-r.width-8)+'px';m.style.top=(y+r.height>innerHeight-8?Math.max(8,innerHeight-r.height-8):y)+'px';return m;};
-/* a blank workspace: one empty page, no example tabs */
-// New blank workspace: one empty page; optionally keeps the current diagram as a saved copy in this
-// browser first (the default).
-function newWorkspace(){const d=openDialog('New blank workspace',`<p style="margin:0;line-height:1.5">Starts with one empty page and no other tabs. The current diagram is replaced in this browser.</p>
-  <label class="chk"><input type="checkbox" id="nwKeep" checked> Keep the current diagram as a saved copy in this browser</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="nwGo">Start blank</button>`,'sm');
-  d.querySelector('#nwGo').onclick=()=>{if(d.querySelector('#nwKeep').checked){try{const l=libDocs();l.unshift({id:uid(),name:(doc.title||'Untitled diagram')+' (before blank workspace)',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});LS.set('patchbay.library',JSON.stringify(l.slice(0,30)));}catch(_){}}
-    const nd=newDoc();nd.title='Untitled workspace';nd.pages[0].name='Page 1';closeDialog();openDoc(nd,true);if(typeof navStack!=='undefined')navStack.length=0;try{updateBack();}catch(_){}toast('Blank workspace ready. Add a page with + when you need one.');};}
-newDiagram=newWorkspace;
-(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>fl().map(x=>x&&x.l==='New diagram'?Object.assign({},x,{l:'New blank workspace…',a:newWorkspace}):x);})();
+// A new diagram: one empty page. The one on screen is kept among the saved copies (zo_start.js), so there is nothing to ask.
+function newWorkspace(){}
+(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>{const a=fl().map(x=>x&&x.l==='New diagram'?Object.assign({},x,{a:()=>newWorkspace()}):x);const i=a.findIndex(x=>x&&x.l==='Templates…');a.splice(i<0?1:i+1,0,{l:'Open the examples',a:()=>openExamples()});return a;};})();
 // Register it as a shortcut command (no default key).
-try{KCMDS.push({id:'newWorkspace',g:'File',l:'New blank workspace',d:[],a:()=>newWorkspace()});KCMD.newWorkspace=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}
+try{KCMDS.push({id:'newWorkspace',g:'File',l:'New diagram',d:[],a:()=>newWorkspace()});KCMD.newWorkspace=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}
+// On empty canvas the right-click menu is that of the page, whatever is selected. Its builders look at the selection, so for them there is
+// none; the selection itself stays, and the items act on what is there when they are chosen.
+const _ocE0=openCtx;openCtx=function(x,y,hit){if(hit)return _ocE0(x,y,hit);const was=sel;sel=new Set();try{return _ocE0(x,y,null);}finally{sel=was;}};
 /* with a single page there is nothing to switch between, so the tab bar shows only “New page” */
 const _rpW0=renderPages;renderPages=function(){const r=_rpW0.apply(this,arguments);const one=doc.pages.length===1;document.body.classList.toggle('onepage',one);const b=$('#btnAddPage');b.title=one?'Add a page (this workspace has one page)':'Add page';return r;};
 $('#btnAddPage').insertAdjacentHTML('beforeend','<span class="addlbl">New page</span>');

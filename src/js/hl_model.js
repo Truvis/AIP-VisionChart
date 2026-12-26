@@ -45,11 +45,11 @@ const HL_ROLES=[['','Auto (from the icon)'],['internet','Internet'],['cloud','Cl
 const HL_ROLE_SET=new Set(HL_ROLES.map(r=>r[0]).filter(Boolean));
 // Repeating lists on a device (hardware, services, apps, Wi-Fi networks, storage pools):
 // title, item noun, and columns [key, heading, placeholder].
-const HL_LISTS={hw:{t:'Hardware',one:'part',cols:[['label','Part','CPU'],['value','Model','Ryzen 9 9900X'],['sub','Note','12 cores · 24 threads']]},
-  services:{t:'Services',one:'service',cols:[['name','Service','AdGuard Home'],['port','Port','53'],['cat','Category','network'],['note','Note','DNS for all VLANs'],['host','Hostname',''],['state','State','running']]},
-  apps:{t:'Apps inside',one:'app',cols:[['name','App','Sonarr'],['port','Port','8989'],['cat','Category','media'],['note','Note',''],['host','Hostname','sonarr.example.com'],['state','State','running']]},
+const HL_LISTS={hw:{t:'Hardware',one:'part',cols:[['label','Part','CPU'],['value','Model','Ryzen 9'],['sub','Note','12 cores']]},
+  services:{t:'Services',one:'service',cols:[['name','Service','Pi-hole'],['port','Port','53'],['cat','Category','network'],['note','Note','all VLANs'],['host','Hostname',''],['state','State','running']]},
+  apps:{t:'Apps inside',one:'app',cols:[['name','App','Sonarr'],['port','Port','8989'],['cat','Category','media'],['note','Note',''],['host','Hostname','tv.lan'],['state','State','running']]},
   ssids:{t:'Wi-Fi networks',one:'SSID',cols:[['name','SSID','Home'],['vlan','VLAN','10']]},
-  pools:{t:'Storage pools',one:'pool',cols:[['name','Pool','Vault'],['layout','Layout','7 HDD · RAIDZ1'],['pct','Used %','48'],['used','Usage','44 TiB free of 86']]}};
+  pools:{t:'Storage pools',one:'pool',cols:[['name','Pool','Vault'],['layout','Layout','RAIDZ1'],['pct','Used %','48'],['used','Usage','44 TB free']]}};
 const HL_POOL_GROUP=['kind','count','label','sub'],HL_POOL_DISK=['name','role','used','size','pct','free'];
 const hlPct=v=>{const p=parseFloat(String(v).replace(',','.'));return Number.isFinite(p)?String(Math.max(0,Math.min(100,Math.round(p*10)/10))):'';};
 // Cleaned text: control characters removed, length capped.
@@ -135,19 +135,21 @@ const hlIsGuestRole=r=>r==='vm'||r==='container';
 // swapped for the call and restored in finally, so the document is not modified.
 const _emH0=edgeMarkup;edgeMarkup=function(e,p){const P=p||pg();const sp=e&&e.data&&e.data.speed;
   if(sp&&P&&P.settings&&P.settings.speedWidth&&HL_SPEED_CANVAS[sp]){const o=e.style.sw;e.style.sw=HL_SPEED_CANVAS[sp];try{return _emH0.apply(this,arguments);}finally{e.style.sw=o;}}return _emH0.apply(this,arguments);};
-// VLANs set on a switch or patch-panel port (portInfo): untagged plus tagged.
-function hlPortVlans(n,port){if(!n||!port||!/^p\d+$/.test(port))return null;const pi=n.portInfo&&n.portInfo[port];if(!pi)return null;const s=new Set();
+// VLANs set on a port (portInfo), a numbered one or that of an interface: untagged plus tagged.
+function hlPortVlans(n,port){if(!n||!port||!/^(p\d+|if:.+)$/.test(port))return null;const pi=n.portInfo&&n.portInfo[port];if(!pi)return null;const s=new Set();
   parseVlans(pi.untagged).forEach(v=>s.add(v));const tg=parseVlans(pi.tagged||'');tg.forEach(v=>s.add(v));if(!s.size)return null;return{set:s,trunk:tg.size>0,native:pi.untagged||''};}
-// What is set on the port itself beats the interfaces, the device and its zone. A patch panel without settings is only
+// What is set on the port itself beats the device and its zone, and any interface but the one that belongs to this port: that one counts
+// first when it has a VLAN (portSays() in wp_ports.js). A patch panel without settings is only
 // wire: nothing is known about it.
-const _eiH0=endInfo;endInfo=function(n,iface,p,port){const v=hlPortVlans(n,port);if(v)return{set:v.set,trunk:v.trunk,src:'port',mode:v.trunk?'trunk':'access',native:v.trunk&&v.native?vid(v.native):''};return n&&!iface&&isPassThrough(n)?null:_eiH0(n,iface,p,port);};
+const _eiH0=endInfo;endInfo=function(n,iface,p,port){const v=hlPortVlans(n,port),q=v&&iface&&portOf(n,port);if(v&&!(q&&portIface(n,q)===iface&&ifCarries(iface).size))return{set:v.set,trunk:v.trunk,src:'port',mode:v.trunk?'trunk':'access',native:v.trunk&&v.native?vid(v.native):''};return n&&!iface&&isPassThrough(n)?null:_eiH0(n,iface,p,port);};
 /* ---------- inspector ---------- */
-let hlOpenLists=new Set(['hw','services','apps','ssids','pools']);
+// Lists somebody has opened or closed by hand; any other one is open when it holds something.
+const hlListOpen={};
 // Collapsible editor for one repeating list (add, edit and remove rows).
 function hlListEditor(n,k){const L=HL_LISTS[k],rows=Array.isArray(n.data&&n.data[k])?n.data[k]:[];
-  const per=L.cols.length>4?3:L.cols.length;
-  return`<details class="hlList" data-hlk="${k}"${rows.length||hlOpenLists.has(k)&&rows.length?' open':''}><summary>${L.t} <span class="hlCount">${rows.length||''}</span></summary>
-    <div class="hlRows${per<L.cols.length?' two':''}" style="--hlc:${per}">${rows.map((r,i)=>`<div class="hlRow">${L.cols.map(([c,lab,ph])=>`<input type="text" data-hl="${k}" data-i="${i}" data-c="${c}" value="${esc(r[c]??'')}" placeholder="${esc(ph||lab)}" aria-label="${esc(L.t+' '+(i+1)+' '+lab)}"${c==='pct'||c==='vlan'?' inputmode="numeric"':''}>`).join('')}<button class="ibtn" data-hldel="${k}" data-i="${i}" title="Remove" aria-label="Remove ${esc(L.one)} ${i+1}">×</button></div>`).join('')}</div>
+  const per=L.cols.length>2?2:L.cols.length;
+  return`<details class="hlList" data-hlk="${k}"${hlListOpen[k]??rows.length>0?' open':''}><summary>${L.t} <span class="hlCount">${rows.length||''}</span></summary>
+    <div class="hlRows${per<L.cols.length?' two':''}" style="--hlc:${per};--hlr:${Math.ceil(L.cols.length/per)}">${rows.map((r,i)=>`<div class="hlRow">${L.cols.map(([c,lab,ph])=>`<input type="text" data-hl="${k}" data-i="${i}" data-c="${c}" value="${esc(r[c]??'')}" ${ph?eg(ph):`placeholder="${esc(lab)}"`} aria-label="${esc(L.t+' '+(i+1)+' '+lab)}"${c==='pct'||c==='vlan'?' inputmode="numeric"':''}>`).join('')}<button class="ibtn" data-hldel="${k}" data-i="${i}" title="Remove" aria-label="Remove ${esc(L.one)} ${i+1}">×</button></div>`).join('')}</div>
     <button class="btn sm" data-hladd="${k}">Add ${L.one}</button></details>`;}
 // Inspector "Homelab" section for a device: role, type shown on report cards, model, guest kind
 // and VM / CT id, exposure, then the repeating lists that make sense for its role (others can be
@@ -156,36 +158,40 @@ function hlNodeSection(ns){const n=ns[0];const role=hlRole(n);const host=HL_HOST
   const lists=['hw','services','apps','ssids','pools'].filter(k=>(n.data&&Array.isArray(n.data[k])&&n.data[k].length)||(k==='hw'&&(host||role==='switch'||role==='workstation'))||(k==='services'&&host)||(k==='apps'&&(hlIsGuestRole(role)||n.data?.gkind))||(k==='ssids'&&role==='ap')||(k==='pools'&&(role==='nas'||hlIsGuestRole(role)||role==='hypervisor')));
   const more=['hw','services','apps','ssids','pools'].filter(k=>!lists.includes(k));
   return`<div class="sec" id="hlSec"><h4>Homelab</h4>
-    <div class="row2"><div class="fld"><span>Role</span>${sel_('n','data.role',ns,HL_ROLES.map(([v,l])=>[v,v?l:`Auto: ${(HL_ROLES.find(r=>r[0]===hlRole(Object.assign({},n,{data:Object.assign({},n.data,{role:''})})))||['','Other'])[1]}`]))}</div><div class="fld"><span>Type on cards</span>${inp('n','data.devtype',ns,'text',`placeholder="${esc(kindName(n))}"`)}</div></div>
-    <div class="row"><span class="lbl">Model</span>${inp('n','data.model',ns,'text','placeholder="MikroTik CRS310-8G+2S+"')}</div>
-    <div class="row2"><div class="fld"><span>Guest</span>${sel_('n','data.gkind',ns,HL_GKIND)}</div><div class="fld"><span>VM / CT ID</span>${inp('n','data.gid',ns,'text','class="mono" placeholder="149"')}</div></div>
+    <div class="row"><span class="lbl">Role</span>${sel_('n','data.role',ns,HL_ROLES.map(([v,l])=>[v,v?l:`Auto: ${(HL_ROLES.find(r=>r[0]===hlRole(Object.assign({},n,{data:Object.assign({},n.data,{role:''})})))||['','Other'])[1]}`]))}</div><div class="row"><span class="lbl">Type on cards</span>${inp('n','data.devtype',ns,'text',eg(kindName(n)))}</div>
+    <div class="row"><span class="lbl">Model</span>${inp('n','data.model',ns,'text',eg('MikroTik CRS310'))}</div>
+    <div class="row2"><div class="fld"><span>Guest</span>${sel_('n','data.gkind',ns,HL_GKIND)}</div><div class="fld"><span>VM / CT ID</span>${inp('n','data.gid',ns,'text','class="mono" '+eg('149'))}</div></div>
     <div class="row2"><div class="fld"><span>Exposure</span>${sel_('n','data.expose',ns,HL_EXPOSE)}</div><div class="fld"><span>Status</span>${sel_('n','data.status',ns,HL_STATUS)}</div></div>
-    <div class="row2"><div class="fld"><span>CPU / RAM</span>${inp('n','data.res',ns,'text','placeholder="4C / 8 GB"')}</div><div class="fld"><span>Uptime / note</span>${inp('n','data.uptime',ns,'text','placeholder="up 19 weeks"')}</div></div>
-    <div class="row"><span class="lbl">Count</span>${inp('n','data.count',ns,'text','placeholder="28/28 online, for a group of devices"')}</div>
+    <div class="row2"><div class="fld"><span>CPU / RAM</span>${inp('n','data.res',ns,'text',eg('4C / 8 GB'))}</div><div class="fld"><span>Uptime / note</span>${inp('n','data.uptime',ns,'text',eg('up 19 weeks'))}</div></div>
+    <div class="row"><span class="lbl">Count (for a group)</span>${inp('n','data.count',ns,'text',eg('28/28 online'))}</div>
     ${lists.map(k=>hlListEditor(n,k)).join('')}
     ${more.length?`<div class="hlMore"><span class="muted">Add:</span>${more.map(k=>`<button class="btn sm" data-hladd="${k}">${HL_LISTS[k].t}</button>`).join('')}</div>`:''}</div>`;}
-// Adds the Homelab section to the device Data tab, and speed / medium / native VLAN / carried VLANs
-// to the connector Data tab.
+// Adds the Homelab section to the device Data tab, and speed and medium to the connector Data tab. What is seldom needed for a
+// cable stands under More: the untagged VLAN, picking VLANs from the list, its layer, and other names for the ports it is on.
+function hlCableMore(es){const one=es.length===1?es[0]:null,p=pg(),known=one?['s','t'].filter(k=>{const n=one[k].id&&nodeById(one[k].id,p);return n&&(portOf(n,one[k].port)||n.ifaces&&n.ifaces.length);}):['s','t'];
+  const at=k=>{const n=one&&nodeById(one[k].id,p),key=k==='s'?'sport':'tport',drawn=one?shownData(one,p)[key]:'';return`<div class="fld"><span>${n?'Text at '+esc((n.label||kindName(n)).replace(/\s+/g,' ')):k==='s'?'Text at the start':'Text at the end'}</span>${inp('e','data.'+key,es,'text','class="mono" '+(drawn&&!one.data?.[key]?`placeholder="${esc(drawn)} (from the port)"`:eg(k==='s'?'Gi1/0/1':'eth0')))}</div>`;};
+  return`<div class="sec" id="hlCable"><h4>More</h4><div class="fld"><span>Untagged (native) VLAN</span>${inp('e','data.native',es,'text','class="mono" inputmode="numeric" '+eg('99'))}</div>
+    <div class="fld"><span>VLANs from the list</span>${tagSelectHTML(vlanGroup(),'props')}</div>${known.map(at).join('')}
+    <div class="row"><span class="lbl">Layer</span>${sel_('e','layer',es,p.layers.map(l=>[l.id,l.name]))}</div></div>`;}
 const _rpH0=renderProps;renderProps=function(){_rpH0.apply(this,arguments);const body=$('#propBody');if(!body)return;const ns=selNodes(),es=selEdges();
   try{
-    if(ns.length===1&&propTab.node==='data'&&isAsset(ns[0])&&!body.querySelector('#hlSec')){const secs=[...body.querySelectorAll('.sec')];const at=secs.find(s=>s.querySelector('h4')?.textContent==='Asset')||secs.find(s=>s.querySelector('h4')?.textContent==='Network');
-      at?at.insertAdjacentHTML('afterend',hlNodeSection(ns)):body.insertAdjacentHTML('beforeend',hlNodeSection(ns));}
+    if(ns.length===1&&propTab.node==='data'&&isAsset(ns[0])&&!body.querySelector('#hlSec'))body.insertAdjacentHTML('beforeend',hlNodeSection(ns));
     if(!ns.length&&es.length&&propTab.edge==='data'&&!body.querySelector('#hlLink')){const h=`<div class="sec" id="hlLink"><h4>Link</h4><div class="row2"><div class="fld"><span>Speed</span>${sel_('e','data.speed',es,[['','Not set'],...HL_SPEEDS.map(s=>[s,s])])}</div><div class="fld"><span>Medium</span>${sel_('e','data.medium',es,HL_MEDIA)}</div></div>
-        <div class="row2"><div class="fld"><span>VLANs carried</span>${inp('e','data.vlan',es,'text','class="mono" placeholder="from the ports"')}</div><div class="fld"><span>Untagged VLAN</span>${inp('e','data.native',es,'text','class="mono" placeholder="99" inputmode="numeric"')}</div></div>
-        <div class="row2"><div class="fld"><span>Bonded cables (LACP)</span>${sel_('e','data.bond',es,[['','Single cable'],...[2,3,4,5,6,7,8].map(k=>[String(k),k+' cables'])])}</div><div class="fld"><span>Traffic flow</span>${inp('e','data.flow',es,'text','placeholder="Backups"')}</div></div></div>`;
-      const first=body.querySelector('.sec');first?first.insertAdjacentHTML('afterend',h):body.insertAdjacentHTML('afterbegin',h);}
+        ${es.length>1?`<div class="fld"><span>VLANs on these links</span>${inp('e','data.vlan',es,'text','class="mono" '+eg('10,20,30-39'))}</div>`:''}
+        <div class="row2"><div class="fld"><span>Bonded cables (LACP)</span>${sel_('e','data.bond',es,[['','Single cable'],...[2,3,4,5,6,7,8].map(k=>[String(k),k+' cables'])])}</div><div class="fld"><span>Traffic flow</span>${inp('e','data.flow',es,'text',eg('Backups'))}</div></div></div>`;body.insertAdjacentHTML('beforeend',h+hlCableMore(es));}
     if(!ns.length&&!es.length&&propTab.page==='page'){const d=[...body.querySelectorAll('.sec')].find(s=>s.querySelector('h4')?.textContent==='Display');if(d&&!d.querySelector('[data-k="settings.speedWidth"]'))d.querySelector('label.chk')?.insertAdjacentHTML('afterend',chk('p','settings.speedWidth',[pg()],'Line width shows link speed')+chk('p','settings.flow',[pg()],'Explains a flow (not a list of devices)'));}
     if(ns.length===1&&propTab.node==='data'&&portLayout(ns[0])&&!body.querySelector('#hlPortBtn')){const ps=body.querySelector('#portSec')||[...body.querySelectorAll('.sec')].find(s=>/^Ports|Interface ports/.test(s.querySelector('h4')?.textContent||''));
       if(ps)ps.insertAdjacentHTML('beforeend',`<button class="btn" id="hlPortBtn" style="margin-top:6px">Port VLANs and speeds…</button>`);}
   }catch(err){console.warn(err);}};
 $('#propBody').addEventListener('change',e=>{const t=e.target.closest('[data-hl]');if(!t)return;const n=selNodes()[0];if(!n||!editable(n))return;const k=t.dataset.hl,i=+t.dataset.i,c=t.dataset.c;
   n.data=n.data||{};const a=Array.isArray(n.data[k])?n.data[k]:(n.data[k]=[]);if(!a[i]||typeof a[i]!=='object')a[i]={};const v=t.value.trim().slice(0,300);if(v)a[i][c]=v;else delete a[i][c];commit();requestRender();});
-$('#propBody').addEventListener('click',e=>{let b=e.target.closest('[data-hladd]');const n=selNodes()[0];if(b&&n&&editable(n)){e.stopPropagation();const k=b.dataset.hladd;n.data=n.data||{};if(!Array.isArray(n.data[k]))n.data[k]=[];n.data[k].push({});hlOpenLists.add(k);commit();renderProps();
+$('#propBody').addEventListener('click',e=>{let b=e.target.closest('[data-hladd]');const n=selNodes()[0];if(b&&n&&editable(n)){e.stopPropagation();const k=b.dataset.hladd;n.data=n.data||{};if(!Array.isArray(n.data[k]))n.data[k]=[];n.data[k].push({});hlListOpen[k]=true;commit();renderProps();
     setTimeout(()=>{const ins=$('#propBody').querySelectorAll(`[data-hl="${k}"]`);ins[ins.length-HL_LISTS[k].cols.length]?.focus();},0);return;}
   b=e.target.closest('[data-hldel]');if(b&&n&&editable(n)){e.stopPropagation();const k=b.dataset.hldel;if(Array.isArray(n.data?.[k])){n.data[k].splice(+b.dataset.i,1);if(!n.data[k].length)delete n.data[k];commit();renderProps();requestRender();}return;}
   if(e.target.closest('#hlPortBtn')){const n1=selNodes()[0];if(n1)openPortVlans(n1);}});
-// Remember which list editors are open (toggle does not bubble, hence the capture listener).
-$('#propBody').addEventListener('toggle',e=>{const d=e.target.closest&&e.target.closest('details[data-hlk]');if(d){d.open?hlOpenLists.add(d.dataset.hlk):hlOpenLists.delete(d.dataset.hlk);}},true);
+// Remember which list editors somebody opened or closed. The event "toggle" comes for lists the panel opens as well, so the
+// click on the heading is what counts (Enter and Space make one, too).
+$('#propBody').addEventListener('click',e=>{const s=e.target.closest('summary'),d=s&&s.parentElement;if(d&&d.dataset.hlk)hlListOpen[d.dataset.hlk]=!d.open;});
 /* per-port VLANs and speeds for switches / patch panels: a tall bar = untagged, short bars = tagged in the visual report */
 // Per-port VLANs and speeds for a switch or patch panel: one row per port with untagged VLAN,
 // tagged VLANs and speed.
@@ -222,8 +228,8 @@ function hlSetMeta(patch){const m=Object.assign({},hlMeta(),patch);for(const k o
 // Dialog for the document-level facts: title, author (also used as the report watermark), date,
 // your domain (so the report can redact it), internet speeds and a note, port forwards, and
 // networks that are not VLANs (VPN, WAN…).
-function openHomelabDetails(onDone){const m=hlMeta();const F=(k,l,ph,cls='')=>`<div class="fld"><span>${l}</span><input type="text" data-hm="${k}" value="${esc(m[k]||'')}" placeholder="${esc(ph)}"${cls?` class="${cls}"`:''}></div>`;
-  const tbl=(k,cols)=>`<table class="pvt hmt" data-hmt="${k}"><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${(m[k]||[]).map((r,i)=>`<tr>${cols.map(([c,l,ph])=>`<td><input type="text" data-c="${c}" value="${esc(r[c]||'')}" placeholder="${esc(ph)}" aria-label="${esc(l)} ${i+1}"></td>`).join('')}<td><button class="ibtn" data-hmdel title="Remove row" aria-label="Remove row ${i+1}">×</button></td></tr>`).join('')}</tbody></table><button class="btn sm" data-hmadd="${k}">Add row</button>`;
+function openHomelabDetails(onDone){const m=hlMeta();const F=(k,l,ph,cls='')=>`<div class="fld"><span>${l}</span><input type="text" data-hm="${k}" value="${esc(m[k]||'')}" ${eg(ph)}${cls?` class="${cls}"`:''}></div>`;
+  const tbl=(k,cols)=>`<table class="pvt hmt" data-hmt="${k}"><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${(m[k]||[]).map((r,i)=>`<tr>${cols.map(([c,l,ph])=>`<td><input type="text" data-c="${c}" value="${esc(r[c]||'')}" ${eg(ph)} aria-label="${esc(l)} ${i+1}"></td>`).join('')}<td><button class="ibtn" data-hmdel title="Remove row" aria-label="Remove row ${i+1}">×</button></td></tr>`).join('')}</tbody></table><button class="btn sm" data-hmadd="${k}">Add row</button>`;
   const FW=[['port','Port','80, 443'],['proto','Protocol','TCP'],['to','Goes to','Traefik'],['note','What for','every public site']],NW=[['name','Name','VPN'],['tag','Tag','WireGuard'],['subnet','Subnet','10.0.50.0/24'],['color','Colour','#39c5cf'],['note','Note','split tunnel']];
   const d=openDialog('Homelab details',`<p class="muted" style="margin:0 0 10px">Shown on the visual report and written to homelab YAML. Everything else comes from the shapes on your pages.</p>
     <div class="row2">${F('title','Title',doc.title||'My Homelab')}${F('author','Author / watermark','u/yourname')}</div>
@@ -237,13 +243,13 @@ function openHomelabDetails(onDone){const m=hlMeta();const F=(k,l,ph,cls='')=>`<
     const c=hlCleanDocMeta(Object.assign({},hlMeta(),patch));if(c.v)doc.homelab=c.v;else delete doc.homelab;commit();};
   d.addEventListener('change',save);
   d.addEventListener('click',e=>{const a=e.target.closest('[data-hmadd]');if(a){const k=a.dataset.hmadd;const cols=k==='forwards'?FW:NW;const tb=d.querySelector(`[data-hmt="${k}"] tbody`);const i=tb.children.length;
-      tb.insertAdjacentHTML('beforeend',`<tr>${cols.map(([c,l,ph])=>`<td><input type="text" data-c="${c}" placeholder="${esc(ph)}" aria-label="${esc(l)} ${i+1}"></td>`).join('')}<td><button class="ibtn" data-hmdel title="Remove row" aria-label="Remove row ${i+1}">×</button></td></tr>`);tb.lastElementChild.querySelector('input').focus();return;}
+      tb.insertAdjacentHTML('beforeend',`<tr>${cols.map(([c,l,ph])=>`<td><input type="text" data-c="${c}" ${eg(ph)} aria-label="${esc(l)} ${i+1}"></td>`).join('')}<td><button class="ibtn" data-hmdel title="Remove row" aria-label="Remove row ${i+1}">×</button></td></tr>`);tb.lastElementChild.querySelector('input').focus();return;}
     const x=e.target.closest('[data-hmdel]');if(x){x.closest('tr').remove();save();}});
   return d;}
 /* ---------- extraction: diagram → one normalized homelab model ---------- */
 const hlTrim=s=>String(s??'').trim();
 // The port or interface name at a connector end, for link records.
-function hlPortName(n,port,e,end){if(!port||port==='auto'||/^[nesw]$/.test(port)){const iid=end==='s'?e.data?.sif:e.data?.tif;const i=iid&&ifById(n,iid);if(i&&i.name)return i.name;return hlTrim(end==='s'?e.data?.sport:e.data?.tport);}if(/^p\d+$/.test(port))return portLabel(n,port)||port;
+function hlPortName(n,port,e,end){if(!port||port==='auto'||/^[nesw]$/.test(port)){const iid=end==='s'?e.data?.sif:e.data?.tif;const i=iid&&ifById(n,iid);if(i&&i.name)return i.name;return hlTrim(end==='s'?e.data?.sport:e.data?.tport);}if(/^p\d+$/.test(port))return portName(n,port)||port;
   if(port.startsWith('if:')){const i=ifById(n,port.slice(3));return i?(i.name||''):'';}return'';}
 function hlZoneOf(n,p){const c=center(n);let best=null;for(const z of p.nodes){if(z.kind!=='container'||z===n||isRack(z))continue;const b=nodeBox(z);if(c.x>=b.x&&c.x<=b.x+b.w&&c.y>=b.y&&c.y<=b.y+b.h){if(!best||b.w*b.h<best.w*best.h)best=Object.assign({z},b);}}return best?best.z:null;}
 function hlZones(n,p){const c=center(n);return p.nodes.filter(z=>z.kind==='container'&&!isRack(z)&&(()=>{const b=nodeBox(z);return c.x>=b.x&&c.x<=b.x+b.w&&c.y>=b.y&&c.y<=b.y+b.h;})()).sort((a,b)=>nodeBox(b).w*nodeBox(b).h-nodeBox(a).w*nodeBox(a).h);}
@@ -253,11 +259,39 @@ const HL_SKIP_SHAPES=new Set(['text','note','step','callout','arrowR','chevron',
 // managers and shelves.
 function hlIsDevice(n){if(n.kind==='container'||n.kind==='table'||n.kind==='chart')return false;if(n.kind==='shape'&&(HL_SKIP_SHAPES.has(n.type)||(n.type!=='portpanel'&&!n.data?.ip&&!n.data?.host&&!n.data?.role&&!n.data?.model)))return false;
   if(n.kind==='image'&&!n.data?.ip&&!n.data?.role)return false;if(n.kind==='rackdev'&&/^(blank|cable|shelf)/.test(n.type))return false;return true;}
-// VLAN records from the VLAN tag group, with subnet and gateway filled from zones when the tag has
-// none.
-function hlVlanInfo(){try{syncVlans();}catch(_){}const g=vlanGroup();const out=[];const zoneCidr={};for(const p of doc.pages)for(const z of p.nodes){if(z.kind!=='container')continue;const v=zoneVlan(z);const zn=v&&zoneNet(z);if(v&&zn&&!zoneCidr[v])zoneCidr[v]={cidr:zn.cidr||'',gateway:z.data?.gateway||''};}
-  for(const t of(g?g.tags:[])){if(!/^\d{1,4}$/.test(String(t.id)))continue;const zc=zoneCidr[t.id]||{};out.push({id:String(t.id),name:t.name||'',subnet:t.subnet||zc.cidr||'',gateway:t.gateway||zc.gateway||'',color:t.color||vlanColor(t.id),note:t.note||''});}
+// The subnets that zones give each VLAN: number -> [{ cidr, gateway }].
+function vlanZones(){const by={};for(const p of doc.pages)for(const z of p.nodes){if(z.kind!=='container')continue;const v=zoneVlan(z),zn=v&&zoneNet(z);if(zn)(by[v]=by[v]||[]).push({cidr:zn.cidr,gateway:z.data?.gateway||''});}return by;}
+// VLAN records from the VLAN tag group, with subnet and gateway filled from zones when the tag has none. The gateway comes from a zone
+// with the same subnet only: another site may use the same VLAN number for another network.
+function hlVlanInfo(){try{syncVlans();}catch(_){}const g=vlanGroup();const out=[];const by=vlanZones();
+  for(const t of(g?g.tags:[])){if(!/^\d{1,4}$/.test(String(t.id)))continue;const own=cidrOf(t.subnet),z=(by[t.id]||[]).find(z=>!t.subnet||own&&z.cidr===subnetInfo(own).cidr)||{};out.push({id:String(t.id),name:t.name||'',subnet:t.subnet||z.cidr||'',gateway:t.gateway||z.gateway||'',color:t.color||vlanColor(t.id),note:t.note||''});}
   return out.sort((a,b)=>+a.id-+b.id);}
+// The document with these pages only, and of the facts that belong to the whole document (VLANs, tags, other networks, port forwards,
+// flows and texts of the homelab details) only what these pages use. left: what stays behind, in words, for the dialog to say so.
+function pagesDoc(pis,left=[]){if(pis.length===doc.pages.length)return doc;
+  const pages=pis.map(i=>doc.pages[i]),D=Object.assign({},doc,{pages,active:Math.max(0,pis.indexOf(doc.active))}),items=pages.flatMap(p=>[...p.nodes,...p.edges]);
+  D.tagGroups=TG().map(g=>Object.assign({},g,{tags:g.kind==='vlan'?[]:g.tags.filter(t=>items.some(o=>(o.tags||[]).includes(t.id)))}));
+  // VLANs: what the pages name, with the settings of the document. Ports, Wi-Fi names and the untagged VLAN of a cable count as well.
+  const used=new Set(),few=x=>{const v=parseVlans(x);if(v.size<64)v.forEach(y=>used.add(String(y)));},zones=withDoc(D,()=>{syncVlans();vlanGroup().tags.forEach(t=>used.add(String(t.id)));return vlanZones();});
+  for(const o of items){for(const q of Object.values(o.portInfo||{})){few(q.untagged);few(q.tagged);}for(const q of Array.isArray(o.data?.ssids)?o.data.ssids:[])few(q&&q.vlan);few(o.data?.native);}
+  const G=vlanGroup();D.tagGroups.find(g=>g.kind==='vlan').tags=G.tags.filter(t=>used.has(String(t.id))).map(t=>Object.assign({},t,{color:vlanColor(t.id)})).map(t=>{const own=cidrOf(t.subnet),z=zones[t.id];
+    // The number belongs to another site here: its zones know the subnet, the document has that of the other one. A gateway outside the
+    // subnet comes from another site, too.
+    if(own&&z&&!z.some(q=>q.cidr===subnetInfo(own).cidr)){delete t.subnet;delete t.gateway;delete t.note;}else if(own&&ipv4(t.gateway)&&!inNet(ipv4(t.gateway),own))delete t.gateway;return t;});   // a colour without a choice depends on its place in the full list
+  const gone=G.tags.filter(t=>!used.has(String(t.id))).map(t=>t.id);if(gone.length)left.push(`VLAN ${gone.join(', ')}`);
+  const m=hlMeta();if(!Object.keys(m).length)return D;
+  const text=JSON.stringify(items.map(o=>[o.label,o.data,o.ifaces,o.portInfo,o.cells,o.style&&o.style.tag])).toLowerCase(),says=x=>{const q=JSON.stringify(String(x||'').trim().toLowerCase()).slice(1,-1);return q.length>1&&new RegExp('(^|[^\\w])'+vrReEsc(q)+'(?![\\w])').test(text);};
+  const ips=pages.flatMap(p=>p.nodes.flatMap(n=>addrsOf(n).ok)).filter(x=>!x.ip.g).map(x=>x.ip),M=Object.assign({},m);
+  const pick=(k,f,one,many)=>{if(!Array.isArray(m[k]))return;M[k]=m[k].filter(f);const n=m[k].length-M[k].length;if(n)left.push(n===1?one:`${n} ${many}`);};
+  // Title, internet line and free texts describe one homelab. They go along unless the page it is named after stays behind. Author and date
+  // are those of the document.
+  const like=p=>p.name===m.title||p.name.replace(/ \(\d+\)$/,'')===m.title,mine=!m.title||pages.some(like)||!doc.pages.some(like);
+  // "VPN" may be written on any page, so a name alone does not connect a network with another homelab.
+  pick('networks',q=>{const net=cidrOf(q.subnet);return mine&&(says(q.name)||says(q.tag))||says(q.subnet)||!!net&&ips.some(ip=>inNet(ip,net));},'one other network','other networks');
+  pick('forwards',q=>says(q.to),'one port forward','port forwards');pick('flows',q=>says(q.from)&&says(q.to),'one flow','flows');
+  pick('callouts',q=>q.host?says(q.host):mine,'one text box','text boxes');
+  if(!mine){for(const k of['subtitle','down','up','inet'])delete M[k];M.title=pg().name;if(!says(m.domain))delete M.domain;}
+  for(const k of Object.keys(M))if(Array.isArray(M[k])&&!M[k].length)delete M[k];D.homelab=M;return D;}
 // One normalised device record: identity, role, network fields, the homelab lists, interfaces, ports
 // and zone.
 function hlNodeRecord(n,p){const d=n.data||{};const role=hlRole(n);const rec={key:n.id,name:hlTrim(n.label).split('\n')[0]||kindName(n),role,type:hlTrim(d.devtype)||'',model:hlTrim(d.model),os:hlTrim(d.os),ip:hlTrim(d.ip),host:hlTrim(d.host),vlan:hlTrim(d.vlan),mac:hlTrim(d.mac),
@@ -266,14 +300,14 @@ function hlNodeRecord(n,p){const d=n.data||{};const role=hlRole(n);const rec={ke
     interfaces:(Array.isArray(n.ifaces)?n.ifaces:[]).map(i=>({name:i.name||'',mode:i.mode||'',vlan:i.vlan||'',vlans:i.vlans||'',ip:i.ip||'',mac:i.mac||'',note:i.note||'',parent:i.parent?((n.ifaces.find(x=>x.id===i.parent)||{}).name||''):''})),
     ports:null,guests:[],rack:null,page:p.name,pageId:p.id,nodeId:n.id,icon:{kind:n.kind,type:n.type,src:n.src||'',color:n.style?.color||''},group:'',groupVlan:''};
   if(!rec.type)rec.type=(HL_ROLES.find(r=>r[0]===role)||[])[1]||kindName(n);
-  const L=portLayout(n);if(L&&L.cfg.mode!=='if'){rec.ports={count:L.cfg.ports||L.ports.length,sfp:L.cfg.sfp||0,list:L.ports.map(q=>{const pi=(n.portInfo&&n.portInfo[q.id])||{};return{id:q.id,num:q.num,name:portShort(n,q.id),label:pi.label||'',untagged:pi.untagged||'',tagged:pi.tagged||'',speed:pi.speed||'',sfp:!!q.sfp,to:[]};})};}
+  const L=portLayout(n);if(L&&L.cfg.mode!=='if'){rec.ports={count:L.cfg.ports||L.ports.length,sfp:L.cfg.sfp||0,list:L.ports.map(q=>{let pi=(n.portInfo&&n.portInfo[q.id])||{};if(portClash(n,q)){const i=portSays(n,q).iface,t=isTrunkIf(i);pi=Object.assign({},pi,{untagged:i.vlan||'',tagged:t?compactVlans(new Set([...ifCarries(i)].filter(v=>v!==vid(i.vlan)))):''});}return{id:q.id,num:q.num,name:portShort(n,q.id),label:pi.label||'',untagged:pi.untagged||'',tagged:pi.tagged||'',speed:pi.speed||'',sfp:!!q.sfp,to:[]};})};}
   if(n.kind==='rackdev'&&typeof rackOf==='function'){const r=rackOf(n,p);if(r)rec.rack={name:hlTrim(r.label)||'Rack',u:uLabel(r,n),height:devU(n)};}
   return rec;}
 // Diagram -> homelab model { meta, vlans, networks, devices (hosts with their guests), links,
 // forwards, racks, flows, pages }. Scope: the whole document, or the current page and its
-// sub-pages. Devices on a drill-down page opened from a host become that host's guests; the same
+// sub-pages with what they use (pagesDoc). Devices on a drill-down page opened from a host become that host's guests; the same
 // device drawn on several pages is one record; pages marked as flows are kept as small pictures.
-function hlExtract(opt={}){const scopePages=opt.scope==='page'?(()=>{const root=pg();const out=[root];for(const q of doc.pages)if(q!==root&&isDescendant(q,root))out.push(q);return out;})():doc.pages.slice();
+function hlExtract(opt={}){if(opt.scope==='page'){const D=pagesDoc(repPages('page'));if(D!==doc)return withDoc(D,()=>hlExtract());}const scopePages=doc.pages.slice();
   const meta=Object.assign({title:doc.title||'',subtitle:'',author:'',date:'',domain:'',down:'',up:'',inet:''},hlMeta());if(!meta.title||meta.title==='Untitled diagram')meta.title=pg()&&!/^Page \d+$/.test(pg().name)?pg().name:'My Homelab';
   /* which pages hold a host's guests: a drill-down page opened from a hypervisor / server / NAS */
   const hostOfPage=new Map();for(const p of scopePages)for(const n of p.nodes){const lk=n.data&&n.data.link;if(!lk||!hlIsDevice(n))continue;const q=doc.pages.find(x=>x.id===lk);if(q&&scopePages.includes(q)&&HL_HOSTISH.has(hlRole(n)))hostOfPage.set(q.id,{n,p});}
@@ -315,7 +349,7 @@ function hlySlugSafe(name,used){const b=String(name||'node').toLowerCase().norma
 try{KCMDS.push({id:'homelabDetails',g:'Reports',l:'Homelab details',d:[],a:()=>openHomelabDetails()});KCMD.homelabDetails=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}
 const hlmCSS=document.createElement('style');hlmCSS.textContent=`#hlSec details.hlList{border:1px solid var(--line);border-radius:8px;padding:4px 8px;margin:6px 0}#hlSec details.hlList summary{cursor:pointer;font-weight:600;font-size:12.5px;padding:3px 0}
 #hlSec .hlCount{color:var(--ink-3);font-weight:500;margin-left:4px}#hlSec .hlRows{display:grid;gap:4px;margin:4px 0 6px}#hlSec .hlRow{display:grid;grid-template-columns:repeat(var(--hlc),minmax(0,1fr)) 26px;gap:4px;align-items:center}
-#hlSec .two .hlRow{border-bottom:1px solid var(--line);padding-bottom:6px}#hlSec .two .hlRow button{grid-column:-2/-1;grid-row:1}#hlSec .hlRow input{min-width:0;width:100%;height:28px;font-size:12px}#hlSec .hlMore{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}#hlSec .hlMore .btn,#hlSec .btn.sm{height:26px;font-size:12px;padding:0 8px}
+#hlSec .two .hlRow{border-bottom:1px solid var(--line);padding-bottom:6px}#hlSec .two .hlRow button{grid-column:-2/-1;grid-row:1/span var(--hlr);align-self:start}#hlSec .hlRow input{min-width:0;width:100%;height:28px;font-size:12px}#hlSec .hlMore{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}#hlSec .hlMore .btn,#hlSec .btn.sm{height:26px;font-size:12px;padding:0 8px}
 .pvwrap{max-height:min(60vh,520px);overflow:auto;border:1px solid var(--line);border-radius:8px}.pvt{border-collapse:collapse;width:100%;font-size:12.5px}.pvt th{position:sticky;top:0;background:var(--panel-2);text-align:left;font-weight:600;padding:6px;border-bottom:1px solid var(--line);z-index:1}
 .pvt td{padding:3px 6px;border-bottom:1px solid var(--line)}.pvt input,.pvt select{width:100%;min-width:56px;height:28px;font-size:12px}.hmh{margin:14px 0 6px;font-size:12.5px}.hmt{margin-bottom:6px}.hmt td:last-child{width:32px}
 @media (max-width:600px){.pvt th:nth-child(6),.pvt td:nth-child(6){display:none}}`;document.head.appendChild(hlmCSS);

@@ -175,7 +175,7 @@ function vbBoard(m,th,opt){
 // "12 devices · 9 VMs and containers · 5 VLANs"
 function vbSummary(m){const g=m.devices.reduce((a,d)=>a+d.guests.length,0),n=(k,s,p)=>k?`${k} ${k===1?s:p||s+'s'}`:'';return[n(m.devices.length,'device'),n(g,'VM or container','VMs and containers'),n(m.vlans.length,'VLAN'),n(m.forwards.length,'port forward')].filter(Boolean).join(' · ');}
 // Page frame: background with a faint grid, content, footer with what was redacted.
-function vbPage(W,H,th,m,body){H=Math.ceil(H);const red=m._redact?m._redact.on:[];const foot=vrT(42,H-14,`Made with VisionChart · ${todayISO()}`,{size:11,color:th.faint})+vrT(W-42,H-14,red.length?'Redacted: '+red.map(k=>({domain:'domain',publicip:'public IPs',allip:'IP addresses',mac:'MACs',ssid:'Wi-Fi names',owner:'owners'}[k])).join(', '):'Not redacted: check before you share it',{size:11,color:red.length?th.faint:th.warn,anchor:'end'});
+function vbPage(W,H,th,m,body){H=Math.ceil(H);const red=m._redact?m._redact.on:[];const foot=vrT(42,H-14,`Made with VisionChart · ${todayISO()}`,{size:11,color:th.faint})+vrT(W-42,H-14,red.length?'Redacted: '+red.map(k=>VR_HIDDEN[k]).filter(Boolean).join(', '):'Not redacted: check before you share it',{size:11,color:red.length?th.faint:th.warn,anchor:'end'});
   return{w:W,h:H,model:m,svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${VR_SANS}"><defs><pattern id="vbgrid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="${th.grid}" stroke-width="1"/></pattern></defs><rect width="${W}" height="${H}" fill="${th.bg}"/><rect width="${W}" height="${H}" fill="url(#vbgrid)"/>${body}${foot}</svg>`};}
 const vbHead=(m,th,W,sub)=>vrR(42,22,6,48,{rx:2,fill:th.accent})+vrT(62,48,vrFit(m.meta.title||'My Homelab',W-420,27,600),{size:27,weight:600,color:th.text})+vrT(62,69,sub,{size:13.5,color:th.muted})+vrT(W-42,48,[m.meta.author,m.meta.date].filter(Boolean).join(' · '),{size:13,color:th.muted,anchor:'end'});
 
@@ -221,21 +221,36 @@ const _vrB0=vrBuild;vrBuild=function(opt){const f={board:vbBoard,catalogue:vbCat
   const m=vrRedact(hlExtract({scope:opt.scope}),opt.redact||{});if(!m.devices.length&&!m.vlans.length)return{svg:'',w:0,h:0,empty:true,model:m};return f(m,th,Object.assign({},opt));};
 
 /* ---------- redaction for ordinary exports ---------- */
-// Choices in the Export dialog. "basic" hides what identifies you or can be attacked from outside;
-// "all" also hides private addressing.
-const SHARE_LEVELS=[['none','Nothing: export as it is'],['basic','Domain, public IPs, MACs, Wi-Fi names, people, passwords and pictures'],['all','The above and all private IP addresses']];
+// Choices in the Export dialog. "basic" hides what identifies you or can be attacked from outside; "all" also hides private
+// addressing, "names" the last number of the addresses and the host names, too.
+const SHARE_LEVELS=[['none','Nothing: export as it is'],['basic','Domain, public IPs, MACs, Wi-Fi names, people, passwords and pictures'],['all','The above and all private IP addresses'],['names','The above, host names and the last number of the addresses']];
+const SHARE_RULES=(()=>{const basic={domain:true,publicip:true,mac:true,ssid:true,owner:true},all=Object.assign({allip:true},basic);return{none:{},basic,all,names:Object.assign({lastip:true,host:true},all)};})();
 // The same list as a form field, and its last choice, for every dialog that exports.
 const shareLevel=()=>{const v=LS.get('patchbay.share');return SHARE_LEVELS.some(([k])=>k===v)?v:'none';};
+// What can still be read with these rules, in words.
+function shareStays(R){if(!Object.keys(R).some(k=>R[k]))return'Everything stays visible: names, addresses and notes are exported as they are.';
+  const L=[!R.domain&&'internet names',!R.publicip&&!R.allip&&'public addresses',!R.host&&'host names',!R.allip?'private IP addresses':!R.lastip&&'the last number of every address',!R.mac&&'MAC addresses',!R.ssid&&'Wi-Fi names',!R.owner&&'names of people',R.host?'other labels':'labels','VLANs','models',R.ssid&&'general Wi-Fi names such as Guest',!R.notes&&'what notes say'].filter(Boolean);
+  return`Stays visible: ${L.slice(0,-1).join(', ')} and ${L[L.length-1]}.`+(R.host?' Host names are the entries in “Host” fields and columns, and names such as srv-01, DC01 or hr-prod-02 in every label, table and note. A name that reads like an ordinary word or has no number, such as atlas, is only recognised where it is entered as a host: look for those yourself.':'')+(R.owner?' Names of people are the entries in “Owner”, “Contact” and such fields and columns, wherever the whole name stands. Look for anyone else yourself.':'');}
+const SHARE_KINDS=[['ip','address','addresses'],['host','host name'],['domain','internet name'],['mac','MAC address','MAC addresses'],['ssid','Wi-Fi name'],['mail','e-mail address','e-mail addresses'],['person','name of a person','names of people'],['secret','password or key','passwords and keys'],['url','link'],['pic','picture']];
+// How much of it the level hides on these pages (and in what belongs to the whole document).
+function shareCount(level,pis){let X=null;shareDoc(level,x=>X=x);const on=new Set([-1,...pis]),n=k=>[...(X.hits.get(k)||new Map()).values()].filter(s=>[...s].some(i=>on.has(i))).length;
+  const L=SHARE_KINDS.map(([k,a,b])=>[n(k),a,b||a+'s']).filter(x=>x[0]).map(([c,a,b])=>`${c} ${c===1?a:b}`),t=n('note');if(!L.length&&!t)return'Nothing of the kind was found, so nothing is hidden.';
+  return`Hidden${doc.pages.length>1?pis.length===doc.pages.length?pis.length===2?' on both pages':` on all ${pis.length} pages`:pis.length>1?` on these ${pis.length} pages`:' on this page':''}: ${[...L,t&&`words in ${t} note${t===1?'':'s'}`].filter(Boolean).join(', ')}.`;}
 // Pictures can show anything, so they are left out unless the user keeps them for this one export. Icons of an icon set
-// and drawings without a word in them are no risk.
+// and drawings without a word in them (picWords) are no risk. All that go along are cleaned first, see hl_pics.js.
 let keepPics=false;
-function picWords(src){if(!/^data:image\/svg/i.test(src))return true;let t='';try{const i=src.indexOf(','),b=decodeURIComponent(src.slice(i+1));t=/;base64/i.test(src.slice(0,i))||/^[A-Za-z0-9+/=\s]+$/.test(b)?new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s+/g,'')),c=>c.charCodeAt(0))):b;}catch(_){return true;}return/<(?:\w+:)?(?:text|image|foreignObject|title|desc|script)\b|<!--/i.test(t);}
 const setIcons=()=>new Set(LIB.filter(i=>i.kind==='image'&&i.src).map(i=>i.src));
 const picHidden=(src,sets)=>!keepPics&&/^data:image\//i.test(src||'')&&!sets.has(src)&&picWords(src);
 const ownPictures=()=>{const S=setIcons();return doc.pages.reduce((n,p)=>n+p.nodes.filter(o=>o.kind==='image'&&/^data:image\//i.test(o.src||'')&&!S.has(o.src)&&picWords(o.src)).length,0);};
 document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-keeppics]'))keepPics=e.target.checked;});
-const shareField=id=>{keepPics=false;const n=ownPictures();return shareSelect(id)+hiddenField()+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything</label>`:'');};
-const shareSelect=id=>`<label class="fld" style="max-width:420px"><span>Hide before sharing</span><select id="${id}">${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+// pages: which pages the dialog exports, for the numbers below the field.
+let sharePages=null;
+const shareField=(id,pages)=>{keepPics=false;sharePages=pages||(()=>repPages('all'));const n=ownPictures();setTimeout(()=>shareInfo(document.querySelector('.dlg [data-share]')),0);
+  return`<div class="share">${shareSelect(id)}<div class="shinfo muted" data-shinfo aria-live="polite"><p>${esc(shareStays(SHARE_RULES[shareLevel()]))}</p></div>`+hiddenField()+(n?`<label class="chk" style="max-width:520px"><input type="checkbox" data-keeppics> Keep ${n===1?'the picture':`the ${n} pictures`} when hiding (photo, floor plan…). Look first: a picture can show anything. Place, camera, comments and file paths in it are removed</label>`:'')+'</div>';};
+const shareSelect=id=>`<label class="fld" style="max-width:480px"><span>Hide before sharing</span><select id="${id}" data-share>${SHARE_LEVELS.map(([k,l])=>`<option value="${k}"${k===shareLevel()?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+// Below the field: what stays visible with the chosen level, and how much it hides.
+function shareInfo(el){const box=el&&el.isConnected&&el.closest('.share').querySelector('[data-shinfo]');if(!box)return;const lv=el.value;box.innerHTML=`<p>${esc(shareStays(SHARE_RULES[lv]||{}))}</p>`+(lv==='none'?'':`<p><b>${esc(shareCount(lv,sharePages()))}</b></p>`);}
+document.addEventListener('change',e=>{const t=e.target;if(!t||!t.matches)return;if(t.matches('[data-share]'))LS.set('patchbay.share',t.value);if(t.matches('[data-share],[data-withhidden],[data-keeppics]'))shareInfo(document.querySelector('.dlg [data-share]'));});
 // What you see is what you share: shapes on hidden layers or under hidden tags stay out of every export and report, unless
 // the box in the dialog is ticked. The choice holds for the open dialog only. The VisionChart file is the exception: as long as
 // nothing is to be hidden before sharing it is the complete document, or a backup would lose things without a word.
@@ -246,35 +261,86 @@ const freshHidden=()=>{if(!document.querySelector('.dlg [data-withhidden]'))with
 const hiddenField=()=>{if(!anyHidden())return'';const n=hiddenItems();return`<label class="chk" style="max-width:520px"><input type="checkbox" data-withhidden${withHidden?' checked':''}> Also export what is hidden: ${n?`${n} shape${n===1?'':'s'}`:'connectors'} on hidden layers or under hidden tags</label>`;};
 document.addEventListener('change',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-withhidden]'))withHidden=e.target.checked;},true);
 // A copy of the document without anything hidden: shapes, connectors, the names of hidden layers and tags, and the homelab
-// notes that name a hidden shape. A connector you can see keeps its place when the shape at its end is hidden.
-function shownDoc(){const gone=new Set(),kept=new Set(),d=clone(doc);
-  d.pages.forEach((q,i)=>{const p=doc.pages[i],off=new Set([...p.nodes,...p.edges].filter(o=>isHidden(o,p)).map(o=>o.id));for(const n of p.nodes)(off.has(n.id)?gone:kept).add(String(n.label||'').split('\n')[0].trim());
-    q.nodes=q.nodes.filter(n=>!off.has(n.id));q.edges=q.edges.filter(e=>!off.has(e.id));for(const e of q.edges){let g=null;for(const[k,end,own]of[['s','A','sif'],['t','B','tif']])if(e[k].id&&off.has(e[k].id)){g=g||edgeGeom(p.edges.find(x=>x.id===e.id),p);e[k]={x:Math.round(g[end].x),y:Math.round(g[end].y)};if(e.data)delete e.data[own];}}
+// notes that name a hidden shape. A connector you can see keeps its way when the shape at its end is hidden.
+function shownDoc(){const gone=new Set(),kept=new Set(),d=clone(doc),plain=v=>String(v||'').trim().toLowerCase().replace(/[:/]\d+$/,'');
+  // A shape goes by the first line of its label, its host names and its addresses.
+  const called=n=>{const D=n.data||{},L=(Array.isArray(n.ifaces)?n.ifaces:[]).map(i=>i.ip);return[String(n.label||'').split('\n')[0],...[D.host,D.ip,D.nat,...L].flatMap(v=>String(v||'').split(/[,;\s]+/))].map(plain).filter(Boolean);};
+  d.pages.forEach((q,i)=>{const p=doc.pages[i],off=new Set([...p.nodes,...p.edges].filter(o=>isHidden(o,p)).map(o=>o.id));for(const n of p.nodes)for(const x of called(n))(off.has(n.id)?gone:kept).add(x);
+    if(off.size){q.nodes=q.nodes.filter(n=>!off.has(n.id));q.edges=p.edges.filter(e=>!off.has(e.id)).map(e=>asOnPage(e,p,id=>off.has(id)));}
     q.layers=q.layers.filter(l=>l.visible!==false);if(!q.layers.length)q.layers=[{id:'L1',name:'Base',visible:true,locked:false}];if(!q.layers.some(l=>l.id===q.activeLayer))q.activeLayer=q.layers[0].id;});
   for(const g of d.tagGroups||[])g.tags=g.tags.filter(t=>!t.hidden);
-  for(const k of['forwards','flows','callouts'])if(d.homelab&&Array.isArray(d.homelab[k]))d.homelab[k]=d.homelab[k].filter(o=>!Object.values(o).some(v=>v&&gone.has(String(v).trim())&&!kept.has(String(v).trim())));
+  for(const k of['forwards','flows','callouts'])if(d.homelab&&Array.isArray(d.homelab[k]))d.homelab[k]=d.homelab[k].filter(o=>!Object.values(o).some(v=>v&&gone.has(plain(v))&&!kept.has(plain(v))));
   return d;}
 // The document as it is to be shared: without what is hidden, and with the chosen level of "Hide before sharing".
-function shareDoc(level){const base=withHidden||!anyHidden()?doc:shownDoc();return!level||level==='none'?base:withDoc(base,()=>redactedDoc(level));}
-const _vrB1=vrBuild;vrBuild=function(opt){return withHidden||!anyHidden()?_vrB1.apply(this,arguments):withDoc(shownDoc(),()=>_vrB1(opt));};
+// Host names, Wi-Fi names and names of people are looked up in the whole document: a note that can be seen may name a host or a network
+// that is hidden or on another page. stays: see personNames(). see: gets the redactor, for its count.
+const wholeNames=(R,stays)=>Object.assign({},R,R.host===true?{host:hostNames(doc)}:{},R.ssid===true?{ssid:ssidNames(doc)}:{},R.owner===true?{owner:personNames(doc,stays)}:{}),shareRules=level=>wholeNames(SHARE_RULES[level]||{});
+function shareDoc(level,see){const base=!anyHidden()?doc:withHidden?withAll():shownDoc();if(!level||level==='none')return base;const R=shareRules(level);return withDoc(base,()=>{const X=vrRedactor(hlExtract({scope:'all'}),R),d=redactDoc(X);if(see)see(X);return d;});}
+// The model of a visual report puts the name of a port together from its prefix and its number ("srv-01" and 7), and there nobody could find
+// the name of the host any more. So such a prefix is replaced first.
+function plainPorts(R){const X=vrRedactor({meta:hlMeta()},R),plain=s=>{const o={};for(const k of['pfx','sfpPfx'])if(s&&s[k]&&X.f(s[k],k)!==s[k])o[k]=X.f(s[k],k);return o;},odd=n=>Object.keys(plain(n.style)).length>0;
+  return doc.pages.some(p=>p.nodes.some(odd))?Object.assign({},doc,{pages:doc.pages.map(p=>Object.assign({},p,{nodes:p.nodes.map(n=>odd(n)?Object.assign({},n,{style:Object.assign({},n.style,plain(n.style))}):n)}))}):doc;}
+const _vrB1=vrBuild;vrBuild=function(opt){const R=opt.redact?wholeNames(opt.redact,hlMeta().author):null;if(R)opt=Object.assign({},opt,{redact:R});return withDoc(!anyHidden()?doc:withHidden?withAll():shownDoc(),()=>R?withDoc(plainPorts(R),()=>_vrB1(opt)):_vrB1(opt));};
+// With the box ticked, a picture shows what is hidden as well. Lists and files take it from the document as it is, where a draw.io
+// or VisionChart file still says that the layer is hidden; a picture cannot say that. So the copy for the export is only marked, and
+// asDrawn() runs f with a page on which every layer and tag is switched on.
+const EVERYTHING=Symbol('everything'),withAll=()=>Object.assign({},doc,{[EVERYTHING]:true});
+function asDrawn(p,f){if(!doc[EVERYTHING])return f(p);const q=Object.assign({},p,{layers:p.layers.map(l=>Object.assign({},l,{visible:true}))}),d=Object.assign({},doc,{pages:doc.pages.map(x=>x===p?q:x),tagGroups:TG().map(g=>Object.assign({},g,{tags:g.tags.map(t=>Object.assign({},t,{hidden:false}))})),[EVERYTHING]:false});
+  _hidMemo=null;try{return withDoc(d,()=>f(q));}finally{_hidMemo=null;}}
+const _exsB=exportSVG;exportSVG=function(p=pg(),opt={}){return asDrawn(p,q=>_exsB(q,opt));};
+// Is nothing drawn on page p (picked: of the selection)? And why, for people who expected a picture.
+const nothingOn=(p,picked)=>asDrawn(p,q=>!pageBounds(picked&&sel.size?selectionPage(q):q));
+function nothingText({sel:picked,all,print}={}){const p=pg(),L=[...p.nodes,...p.edges],to=`Nothing to ${print?'print':'export'}: `,more=document.querySelector('.dlg [data-withhidden]:not(:checked)')?' Tick “Also export what is hidden” to include it.':'';
+  return to+(all?'every page is empty or hidden.':picked?'the selection is hidden.'+more:!L.length?'this page is empty.':L.every(o=>isHidden(o,p))?'everything on this page is hidden.'+more:'“Hide before sharing” leaves out everything on this page.');}
 // A redacted copy of the document, made with the visual report's redactor, so all exports hide the same things.
 // Every text goes through it except the few keys that are references inside the file. Owners and links are
 // emptied when owners / domains are hidden; a field called mac is masked whatever it looks like. Embedded
 // pictures are left out, see picHidden.
-const REDACT_REF=new Set(['id','kind','type','layer','group','parent','port','route','src','pageId','nodeId','activeLayer']);
+const REDACT_REF=new Set(['tags','id','kind','type','layer','group','parent','port','route','src','pageId','nodeId','activeLayer']);
 const FIELD_PERSON=/\b(owner|contact|responsib\w*|assign\w*|admin(istrator)?|author|e-?mail|phone|tel(ephone)?|mobile|person|people|technician|engineer|manager|customer|client|user(name)?|login)\b/i,FIELD_SECRET=/passw|passphrase|secret|token|api.?key|private.?key|\bpsk\b|\bpin\b|\bpwd\b|credential|community/i;
 const fieldGone=(k,on)=>{const t=String(k||'').replace(/[_-]+/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2');return FIELD_SECRET.test(t)?'hidden':on.has('owner')&&FIELD_PERSON.test(t)?'':null;};
-function redactDoc(X){const on=new Set(X.on),sets=setIcons();
-  const walk=(v,k)=>{if(typeof v==='string'&&/^data:image\//i.test(v))return on.size&&picHidden(v,sets)?'':v;if(typeof v==='string')return!v||REDACT_REF.has(k)?v:(k==='owner'||k==='author')&&on.has('owner')?'':k==='url'&&on.has('domain')?'':k==='mac'&&on.has('mac')?'xx:xx:xx:xx:xx:xx':X.f(v);if(k==='custom'&&Array.isArray(v))return v.map(f=>{const g=on.size&&Array.isArray(f)?fieldGone(f[0],on):null;return g==null?walk(f,''):[X.f(f[0]),g];});
-    if(k==='cells'&&Array.isArray(v)&&v.length>1&&on.size){const head=(v[0]||[]).map(h=>fieldGone(h,on));return v.map((row,i)=>(row||[]).map((c,j)=>i&&head[j]!=null&&c?head[j]:walk(c,'')));}
-    if(Array.isArray(v))return v.map(x=>walk(x,k));
-    if(v&&typeof v==='object'){const o={};for(const[kk,vv]of Object.entries(v))o[k==='data'?X.f(kk):kk]=walk(vv,kk);return o;}return v;};
-  const d=walk(doc);
+// Values in a style and in page settings are fixed words, apart from these: a host may be called "left".
+const STYLE_TEXT=new Set(['tag','values','legend','pfx','sfpPfx']);
+// Ids of other things in the data of a shape. All other data is text, whatever its name (an imported field may be called "group").
+const DATA_REF=new Set(['link','sif','tif']);
+// The fields of the Data tab and what the app keeps there itself. Only the names of imported fields can tell something: a host may be called "dns".
+const OWN_DATA=new Set('host ip mac vlan cidr gateway dns dhcp nat addr os model owner crit attack stride notes note custom link url show mode iface sif tif sport tport proto medium speed length flow routed native bond role devtype status uptime res count kind gid group gkind expose ssids services source target replace serial asset location site'.split(' '));
+// Address fields hold things that nothing but the field gives away: "001122334455", or ".54" after a comma. A finding quotes them, so what
+// became of them is kept: said() replaces them in a sentence and then hides the rest as everywhere.
+const ADDR_DATA=new Set(['ip','mac','gateway','dns','dhcp','nat','addr','cidr']),QUOTED=/[^\s,;()“”"'|]+/g;
+function keepSaid(X,v,r){if(!r||v===r)return;const a=v.match(QUOTED)||[],b=r.match(QUOTED)||[];if(a.length!==b.length)X.saidWhole.set(v,r);else a.forEach((w,i)=>{if(w!==b[i])X.said.set(w.toLowerCase(),b[i]);});}
+function sayHidden(X,t,k){if(typeof t!=='string'||!t)return t;for(const[v,r]of X.saidWhole)t=t.split(v).join(r);
+  if(X.said.size)t=t.replace(QUOTED,w=>{const q=w.toLowerCase(),bare=q.replace(/[.:]+$/,'');return X.said.get(q)||(bare!==q&&X.said.has(bare)?X.said.get(bare)+w.slice(bare.length):w);});return X.f(t,k);}
+function redactDoc(X){X.said=new Map();X.saidWhole=new Map();const on=new Set(X.on),sets=setIcons(),pages=doc.pages,mark=(kind,v)=>{const L=kind==='person'?X.people(v):[];if(L.length)L.forEach(x=>X.hit(kind,x));else if(v)X.hit(kind,v);},gone=(k,v)=>{const g=fieldGone(k,on);if(g!=null)mark(g?'secret':'person',v);return g;},fieldKey=k=>{const t=String(k||'').trim();return HOST_KEY.test(t)?'host':/\b(version|firmware|release|os)\b/i.test(t)?'version':'';};
+  // inData: below the data of a shape or the homelab details.
+  const walk=(v,k,inData)=>{if(typeof v==='string'&&/^data:image\//i.test(v))return!on.size?v:picHidden(v,sets)?'':cleanPic(v);
+    if(typeof v==='string'){if(!v||(inData?DATA_REF:REDACT_REF).has(k)&&(!inData||SAFE_ID.test(v)))return v;if(on.has('notes')&&(k==='notes'||k==='note'))return'';if((k==='owner'||k==='author')&&on.has('owner')){mark('person',v);return'';}if(k==='url'&&on.has('domain')){mark('url',v);return'';}if(k==='mac'&&on.has('mac')){mark('mac',v);return'xx:xx:xx:xx:xx:xx';}return X.f(v,k);}
+    if(k==='custom'&&Array.isArray(v))return v.map(f=>{const g=on.size&&Array.isArray(f)?gone(f[0],f[1]):null;return g==null?Array.isArray(f)?f.map((x,i)=>walk(x,i?fieldKey(f[0]):'',true)):walk(f,'',true):[X.f(f[0]),g];});
+    // The rows of a table; a single row comes here once more with the same key.
+    if(k==='cells'&&Array.isArray(v)&&v.length>1&&on.size&&v.every(row=>!row||Array.isArray(row))){const head=v[0]||[],hide=isEntity(v)?[]:head.map(h=>fieldGone(h,on));return v.map((row,i)=>(row||[]).map((c,j)=>i&&hide[j]!=null&&c?gone(head[j],c):walk(c,i?fieldKey(head[j]):'')));}
+    if(Array.isArray(v))return v.map((x,i)=>{if(v===pages)X.at=i;const r=walk(x,k,inData);if(v===pages)X.at=-1;return r;});
+    if(v&&typeof v==='object'){const o=v[WAY]?{[WAY]:v[WAY]}:{},fixed=!inData&&(k==='style'||k==='settings'),data=k==='data'&&!inData;
+      for(const[kk,vv]of Object.entries(v)){const g=data&&on.size&&typeof vv==='string'&&vv?gone(kk,vv):null;const r=g!=null?g:walk(vv,fixed&&typeof vv==='string'&&!STYLE_TEXT.has(kk)?'fixed':kk,inData||data||kk==='homelab');if(typeof vv==='string'&&ADDR_DATA.has(kk))keepSaid(X,vv,r);o[data&&!OWN_DATA.has(kk)?X.f(kk):kk]=r;}return o;}return v;};
+  const d=walk(doc);if(doc[EVERYTHING])d[EVERYTHING]=true;
   // A hidden picture goes; where cables end on it or it has a name, an empty box stays in its place.
-  if(on.size)d.pages.forEach((p,i)=>{const was=new Map(doc.pages[i].nodes.map(n=>[n.id,n])),linked=new Set(p.edges.flatMap(e=>[e.s&&e.s.id,e.t&&e.t.id]));p.nodes=p.nodes.filter(n=>{if(n.kind!=='image'||n.src||!was.get(n.id)?.src)return true;if(!n.label&&!linked.has(n.id))return false;delete n.src;n.kind='shape';n.type='rect';n.style=Object.assign(defaultStyle('shape'),{dash:'4 4'});n.label=n.label||'Picture hidden';return true;});});
-  if(d.homelab&&d.homelab.domain&&on.has('domain'))d.homelab.domain='redacted.com';return d;}
-const redactedDoc=level=>redactDoc(vrRedactor(hlExtract({scope:'all'}),{domain:true,publicip:true,mac:true,ssid:true,owner:true,allip:level==='all'}));
+  if(on.size)d.pages.forEach((p,i)=>{X.at=i;const old=new Map([...pages[i].nodes,...pages[i].edges].map(n=>[n.id,n])),linked=new Set(p.edges.flatMap(e=>[e.s&&e.s.id,e.t&&e.t.id]));
+    for(const o of[...p.nodes,...p.edges]){const w=old.get(o.id)||{};if(o.data&&w.data&&o.data.notes!==w.data.notes||o.kind==='shape'&&HL_SKIP_SHAPES.has(o.type)&&o.label!==w.label)X.hit('note',o.id);}
+    // Sticky notes go as well, but a cable that ends on one keeps its end: an empty note.
+    if(on.has('notes'))p.nodes=p.nodes.filter(n=>n.kind!=='shape'||n.type!=='note'||linked.has(n.id)&&(n.label='',true));
+    p.nodes=p.nodes.filter(n=>{if(n.kind!=='image'||n.src||!old.get(n.id)?.src)return true;X.hit('pic',n.id);if(!n.label&&!linked.has(n.id))return false;delete n.src;n.kind='shape';n.type='rect';n.style=Object.assign(defaultStyle('shape'),{dash:'4 4'});n.label=n.label||'Picture hidden';return true;});});X.at=-1;
+  if(d.homelab&&d.homelab.domain&&on.has('domain'))d.homelab.domain='redacted.com';return on.size?plainIds(d,X):d;}
+// Ids from an imported file may be names ("srv-db01"). They are replaced wherever they are used, also in the keys of the port labels and in
+// the tags of a shape, and also where nothing with that id is left. d.ids: old id -> new id, for the selection (withDoc).
+function plainIds(d,X){const ids=new Map(),all=new Set(),host=X.on.includes('host'),see=o=>{if(o&&typeof o.id==='string'&&o.id!=='vlan')all.add(o.id);};   // the group of VLANs is found by this id
+  for(const p of d.pages){see(p);p.nodes.forEach(n=>{see(n);(n.ifaces||[]).forEach(see);});p.edges.forEach(see);(p.layers||[]).forEach(see);for(const o of[...p.nodes,...p.edges])for(const id of[o.group,...['link','sif','tif'].map(k=>o.data&&o.data[k]),...(Array.isArray(o.tags)?o.tags:[]),...[...Object.keys(o.portInfo||{}),o.s&&o.s.port,o.t&&o.t.port].map(k=>/^if:/.test(k)&&k.slice(3))])see({id});}
+  for(const g of d.tagGroups||[]){see(g);(g.tags||[]).forEach(see);}
+  let k=0;for(const id of all)if(X.f(id)!==id||host&&hostId(id)){do k++;while(all.has('x'+k));ids.set(id,'x'+k);}
+  if(!ids.size)return d;const KEYS=new Set(['id','layer','group','parent','port','link','sif','tif','activeLayer']),swap=v=>ids.get(v)||(v.startsWith('if:')&&ids.has(v.slice(3))?'if:'+ids.get(v.slice(3)):v);
+  const walk=(v,k)=>{if(Array.isArray(v)){v.forEach((x,i)=>{if(k==='tags'&&typeof x==='string')v[i]=swap(x);else walk(x,k);});return;}if(!v||typeof v!=='object')return;
+    for(const q of Object.keys(v)){if(typeof v[q]==='string'){if(KEYS.has(q))v[q]=swap(v[q]);}else walk(v[q],q);if(k==='portInfo'&&swap(q)!==q){v[swap(q)]=v[q];delete v[q];}}};
+  walk(d.pages,'pages');(d.tagGroups||[]).forEach(g=>walk(g,''));Object.defineProperty(d,'ids',{value:ids});return d;}
+const redactedDoc=level=>redactDoc(vrRedactor(hlExtract({scope:'all'}),shareRules(level)));
 // Run f with d in place of the document and put the document back afterwards. f must read the diagram before
-// its first await (all exporters do: they build text or SVG first).
-function withDoc(d,f){const real=doc;try{doc=d;return f();}finally{doc=real;}}
+// its first await (all exporters do: they build text or SVG first). Where the copy has other ids, the selection and what is dimmed go along.
+function withDoc(d,f){const real=doc,was=sel,dim=dimmed;try{doc=d;if(d.ids instanceof Map){const to=id=>d.ids.get(id)||id;sel=new Set([...sel].map(to));if(dim)dimmed={page:to(dim.page),ids:new Set([...dim.ids].map(to))};}return f();}finally{doc=real;sel=was;dimmed=dim;}}
 function withRedaction(level,f){return withDoc(shareDoc(level),f);}

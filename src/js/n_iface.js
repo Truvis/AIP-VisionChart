@@ -107,10 +107,13 @@ const _nm0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const m=_nm0
 // VLAN legend (when VLAN colouring or a highlight is on): one entry per VLAN with its colour and
 // link count; clicking an entry highlights it.
 const _rl0=renderLegend;renderLegend=function(){_rl0();const p=pg();if(!p.settings.vlanLines&&!hlVlan)return;const vl=allVlans();
+  // Lines of the type WAN have a colour of their own, which is no VLAN.
+  const wan=p.edges.filter(e=>e.data?.medium==='wan'&&/^#/.test(e.style.stroke||''));
   const cnt=v=>p.edges.filter(e=>edgeCarries(e,p,v)).length;const rows=vl.filter(v=>cnt(v)||hlVlan===v);
-  const h=`<div class="lh" style="${legendEl.hidden?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>Lines by VLAN</b><button class="ibtn" data-vl-x title="Turn off" aria-label="Turn off VLAN line colours"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  const h=`<div class="lh" style="${legendEl.hidden?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>Lines by VLAN</b></div>
     ${rows.map(v=>`<button class="lrow" data-vl="${esc(v)}" aria-pressed="${hlVlan===v}" style="${hlVlan===v?'background:var(--accent-2)':''}"><span class="dot" style="background:${vlanColor(v)};border-color:${vlanColor(v)}"></span><span>${esc(typeof tagText==='function'&&tagOf(vlanGroup(),v)?tagText(vlanGroup(),tagOf(vlanGroup(),v)):'VLAN '+v)}</span><span class="n">${cnt(v)}</span></button>`).join('')||'<p class="muted" style="margin:4px 0 0">No lines carry a VLAN yet.</p>'}
-    <p class="muted" style="margin:4px 6px 0;font-size:11px">Thick = trunk · red dashed = mismatch. Click a VLAN to highlight it.</p>`;
+    ${[...new Set(wan.map(e=>e.style.stroke))].slice(0,3).map(c=>`<div class="lrow lgwan"><span class="dot" style="background:${esc(c)};border-color:${esc(c)}"></span><span>Internet connection (WAN)</span><span class="n">${wan.filter(e=>e.style.stroke===c).length}</span></div>`).join('')}
+    <p class="muted" style="margin:4px 6px 0;font-size:11px">Thick = trunk · red dashed = mismatch. Click a VLAN to highlight it.</p><button class="btn lgoff" data-vl-x>Stop colouring the lines</button>`;
   if(legendEl.hidden){legendEl.innerHTML='';legendEl.hidden=false;}legendEl.insertAdjacentHTML('beforeend',h);};
 legendEl.addEventListener('click',e=>{if(e.target.closest('[data-vl-x]')){pg().settings.vlanLines=false;hlVlan='';commit();requestRender();renderProps();return;}const b=e.target.closest('[data-vl]');if(b){e.stopPropagation();setHlVlan(hlVlan===b.dataset.vl?'':b.dataset.vl);}},true);
 // Escape clears the highlight unless a dialog or menu is open.
@@ -168,8 +171,8 @@ function addSwitchPorts(n,count=8){const zs=zoneVlanList();const base=(n.ifaces|
 
 // Styles for the interface cards in the inspector.
 const ifCSS=document.createElement('style');ifCSS.textContent=`.ifc{border:1px solid var(--line);border-radius:8px;padding:6px;display:grid;gap:5px;background:var(--canvas)}
-.ifc+.ifc{margin-top:6px}.ifc.sub{margin-left:14px;border-style:dashed}.ifh{display:grid;grid-template-columns:minmax(76px,1fr) minmax(84px,104px) auto auto auto;gap:3px;align-items:center}
-.ifh .ibtn{width:22px;height:28px}.ifh .ibtn svg{width:13px;height:13px}.ifc .use{font-size:11px;color:var(--ink-3)}.ifc input,.ifc select{min-width:0}.ifc .warn{color:var(--danger);font-size:11px}
+.ifc+.ifc{margin-top:6px}.ifc.sub{margin-left:8px;border-style:dashed}.ifh{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:3px;align-items:center}
+.ifh .ibtn{width:22px;height:28px}.ifh .ibtn svg{width:13px;height:13px}.ifc .use{font-size:11px;color:var(--ink-3)}.ifc input,.ifc select{min-width:0;height:28px;padding:0 5px}.ifc .warn{color:var(--danger);font-size:11px}
 .ifadd{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.ifadd .btn{flex:1 1 auto;font-size:12px;padding:0 8px}`;document.head.appendChild(ifCSS);
 const I_UP='<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',I_X='<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',I_LINK='<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 // Inspector card list for a device's interfaces (sub-interfaces under their parent): name, mode,
@@ -181,30 +184,38 @@ function ifaceSection(n){const p=pg();const L=n.ifaces||[];const order=[];L.filt
   const card=i=>{const used=ifUsedBy(n,i,p);const other=used.map(e=>{const o=nodeById(e.s.id===n.id?e.t.id:e.s.id,p);const oi=e.s.id===n.id?ifById(o,e.data?.tif):ifById(o,e.data?.sif);return(o?(o.label||kindName(o)):'?')+(oi?' '+oi.name:'');});
     const ipb=i.ip?ipv4(i.ip):null;let warn='';if(i.ip&&!ipb)warn='Not a valid IPv4 address';else if(ipb&&i.vlan){const z=zs.find(x=>x[0]===String(i.vlan));const zn=z&&zoneNet(z[1]);if(zn&&!inNet(ipb,zn))warn=`Outside VLAN ${i.vlan}’s subnet ${zn.cidr}`;}
     const trunk=isTrunkIf(i);
-    return`<div class="ifc${i.parent?' sub':''}" data-if="${i.id}"><div class="ifh"><input data-f="name" class="mono" value="${esc(i.name)}" placeholder="eth0" aria-label="Interface name"><select data-f="mode" aria-label="Mode">${IFMODES.map(([v,l])=>`<option value="${v}"${i.mode===v?' selected':''}>${l}</option>`).join('')}</select>
+    const parent=`<select data-f="parent" aria-label="Parent interface"><option value="">No parent</option>${L.filter(x=>x.id!==i.id&&x.parent!==i.id).map(x=>`<option value="${x.id}"${i.parent===x.id?' selected':''}>on ${esc(x.name||'(unnamed)')}</option>`).join('')}</select>`;
+    return`<div class="ifc${i.parent?' sub':''}" data-if="${i.id}"><div class="ifh"><input type="text" data-f="name" class="mono" value="${esc(i.name)}" ${eg('eth0')} aria-label="Interface name">
       <button class="ibtn" data-ifa="up" title="Move up" aria-label="Move up">${I_UP}</button><button class="ibtn" data-ifa="conn" title="Connect to…" aria-label="Connect this interface to another shape">${I_LINK}</button><button class="ibtn" data-ifa="del" title="Remove interface" aria-label="Remove interface">${I_X}</button></div>
-      <div class="row2"><input data-f="vlan" class="mono" value="${esc(i.vlan)}" placeholder="${trunk?'Native VLAN':i.mode==='routed'?'VLAN tag (optional)':'Access VLAN'}" aria-label="VLAN">
-       <input data-f="ip" class="mono" value="${esc(i.ip)}" placeholder="${i.mode==='access'&&!i.parent?'IP (optional)':'10.10.10.1/24'}" aria-label="IP / CIDR"></div>
-      ${trunk?`<input data-f="vlans" class="mono" value="${esc(i.vlans)}" placeholder="Allowed VLANs: 10,20,30-39 or all" aria-label="Allowed VLANs">`:''}
-      <div class="row2"><input data-f="mac" class="mono" value="${esc(i.mac)}" placeholder="MAC" aria-label="MAC address"><select data-f="parent" aria-label="Parent interface"><option value="">No parent</option>${L.filter(x=>x.id!==i.id&&x.parent!==i.id).map(x=>`<option value="${x.id}"${i.parent===x.id?' selected':''}>on ${esc(x.name||'(unnamed)')}</option>`).join('')}</select></div>
+      <div class="row2"><select data-f="mode" aria-label="Mode">${IFMODES.map(([v,l])=>`<option value="${v}"${i.mode===v?' selected':''} title="${l}">${l.split(' ')[0]}</option>`).join('')}</select>${parent}</div>
+      <div class="row2"><input type="text" data-f="vlan" class="mono" value="${esc(i.vlan)}" placeholder="${trunk?'Native VLAN':i.mode==='routed'?'VLAN tag':'Access VLAN'}" aria-label="VLAN">
+       <input type="text" data-f="ip" class="mono" value="${esc(i.ip)}" ${i.mode==='access'&&!i.parent?'placeholder="IP (optional)"':eg('10.0.0.1')} aria-label="IP / CIDR"></div>
+      ${trunk?`<input type="text" data-f="vlans" class="mono" value="${esc(i.vlans)}" placeholder="Allowed VLANs (empty: all)" aria-label="Allowed VLANs">`:''}
+      <input type="text" data-f="mac" class="mono" value="${esc(i.mac)}" placeholder="MAC address" aria-label="MAC address">
       ${warn?`<div class="warn">${esc(warn)}</div>`:''}<div class="use">${used.length?'Linked to '+esc(other.join(', ')):i.parent?'Rides on '+esc(ifById(n,i.parent)?.name||''):'Not linked'}${i.note?' · '+esc(i.note):''}</div></div>`;};
   return`<div class="sec" id="ifSec"><h4>Interfaces &amp; VLANs${L.length?` <span class="muted">(${L.length})</span>`:''}</h4>
     ${L.length?order.map(card).join(''):'<p class="muted" style="margin:0">One network? Leave this empty and use the IP above. Firewalls, switches and hypervisors can list each NIC, trunk, bridge and VLAN sub-interface here; lines then attach to a specific interface.</p>'}
     <div class="ifadd"><button class="btn" data-ifa="add">+ Interface</button>${zs.length?`<button class="btn" data-ifa="subs" title="A routed sub-interface per zone VLAN on this page, using each zone’s gateway as its IP">+ VLAN sub-interfaces</button>`:''}<button class="btn" data-ifa="pve" title="Physical NIC + VLAN-aware vmbr bridge">+ Proxmox bridge</button><button class="btn" data-ifa="ports" title="Eight access ports and a trunk uplink">+ Switch ports</button></div></div>`;}
-// Inspector section for a connector: the interface at each end (menus mark interfaces already in
-// use), the VLANs the link carries, any mismatch, and an explicit VLAN override.
-function edgeIfSection(e){const p=pg();const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);const k=edgeNet(e,p);
-  const sel=(n,which,cur)=>!n?'<p class="muted" style="margin:0">Loose end</p>':n.ifaces&&n.ifaces.length?`<select data-eif="${which}" aria-label="${which==='s'?'Source':'Target'} interface"><option value="">— none —</option>${n.ifaces.map(i=>{const u=ifUsedBy(n,i,p).filter(x=>x.id!==e.id).length;return`<option value="${i.id}"${cur===i.id?' selected':''}>${esc(i.name||'(unnamed)')}${i.vlan&&!isTrunkIf(i)?' · VLAN '+esc(i.vlan):isTrunkIf(i)?' · trunk':''}${u?' (in use)':''}</option>`;}).join('')}<option value="+">+ New interface…</option></select>`:`<button class="btn" data-eif-add="${which}" style="width:100%">Add interfaces to ${esc(n.label||kindName(n))}</button>`;
-  return`<div class="sec" id="eifSec"><h4>Link ends</h4><div class="row2"><div class="fld"><span>${esc(a?(a.label||kindName(a)):'Source')}</span>${sel(a,'s',e.data?.sif)}</div><div class="fld"><span>${esc(b?(b.label||kindName(b)):'Target')}</span>${sel(b,'t',e.data?.tif)}</div></div>
-    <div class="fld"><span>VLANs on this link</span><input data-eif="vlan" class="mono" value="${esc(e.data?.vlan||'')}" placeholder="${esc(k.explicit?'':k.text?k.text+' (worked out)':'From the interfaces or zones')}" aria-label="VLANs on this link"></div>
+// What one end of a connector is plugged into, as somebody at the rack would say it: "Port 3 · Gi1/0/3 · Desk 2.05", "SFP port 25",
+// "eth0", or nothing when only the device is known. iface: the interface used there.
+function endPlug(n,port,iface){const q=n&&portOf(n,port);if(!q)return iface?ifLabel(iface):'';if(q.iface)return ifLabel(q.iface);
+  return[...new Set([`${q.sfp?'SFP port':'Port'} ${q.num}`,q.name===String(q.num)?'':q.name,portLabel(n,port)===String(q.num)?'':portLabel(n,port),iface?ifLabel(iface):''].filter(Boolean))].join(' · ');}
+// Inspector section for a connector: what it connects (device and port or interface at each end, menus mark interfaces already
+// in use), the one field for its VLANs, what it carries and any mismatch. An end on a numbered port has nothing to choose; one on
+// a device without ports or interfaces takes the name of the port as text.
+function edgeIfSection(e){const p=pg();const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);const k=edgeNet(e,p),nm=n=>(n.label||kindName(n)).replace(/\s+/g,' ');
+  const pick=(n,which,cur)=>`<select data-eif="${which}" aria-label="Interface on ${esc(nm(n))}"><option value="">No interface chosen</option>${n.ifaces.map(i=>{const u=ifUsedBy(n,i,p).filter(x=>x.id!==e.id).length;return`<option value="${i.id}"${cur===i.id?' selected':''}>${esc(i.name||'(unnamed)')}${i.vlan&&!isTrunkIf(i)?' · VLAN '+esc(i.vlan):isTrunkIf(i)?' · trunk':''}${u?' (in use)':''}</option>`;}).join('')}<option value="+">+ New interface…</option></select>`;
+  const end=(n,x,which,cur,iface)=>{if(!n)return`<div class="fld cend"><span>${which==='s'?'From':'To'}</span><b>Loose end</b></div>`;const plug=endPlug(n,x.port,iface),many=n.ifaces&&n.ifaces.length,key=which==='s'?'sport':'tport';
+    return`<div class="fld cend"><span>${which==='s'?'From':'To'}</span><b>${esc(nm(n))}</b>${plug?`<span class="mono" data-plug="${which}">${esc(plug)}</span>`:''}${portOf(n,x.port)?'':many?pick(n,which,cur):`<input type="text" class="mono" data-s="e" data-k="data.${key}" data-t="str" value="${esc(e.data?.[key]||'')}" ${eg(which==='s'?'Gi1/0/1':'eth0')} aria-label="Port on ${esc(nm(n))}">${isAsset(n)?`<button class="btn" data-eif-add="${which}" aria-label="Add interfaces to ${esc(nm(n))}">Add interfaces</button>`:''}`}</div>`;};
+  const tr=traceEdge(e,p),run=tr.hops.length>2?`<p class="muted" style="margin:0">Whole run: ${esc([endText(tr.a,null,p),...tr.hops.slice(1,-1).map(hopText),endText(tr.b,null,p)].join(' → '))}</p>`:'';
+  return`<div class="sec" id="eifSec"><h4>Connection</h4><div class="row2">${end(a,e.s,'s',e.data?.sif,k.sI)}${end(b,e.t,'t',e.data?.tif,k.tI)}</div>${run}
+    <div class="fld"><span>VLANs on this link</span><input type="text" data-eif="vlan" class="mono" value="${esc(e.data?.vlan||'')}" placeholder="${esc(k.explicit?'':k.text&&!k.mismatch?k.text+' (worked out)':'From the interfaces or zones')}" aria-label="VLANs on this link"></div>
     ${k.mismatch?`<p style="margin:0;color:var(--danger)">Mismatch: ${esc(k.mismatch)}</p>`:k.text?`<p class="muted mono" style="margin:0">Carries ${esc(k.text)}</p>`:''}</div>`;}
 
-// Insert the interface sections into the Data tabs (after the Network section for devices; for a
-// connector, above the plain port labels).
+// Insert the interface sections into the Data tabs.
 const _rpIf0=renderProps;renderProps=function(){_rpIf0.apply(this,arguments);const body=$('#propBody');if(!body)return;const ns=selNodes(),es=selEdges();
   if(sel.size===1&&ns.length===1&&propTab.node==='data'&&isAsset(ns[0])){const secs=[...body.querySelectorAll('.sec')];const net=secs.find(s=>s.querySelector('h4')?.textContent==='Network');(net||secs[0]||body).insertAdjacentHTML(net||secs[0]?'afterend':'afterbegin',ifaceSection(ns[0]));}
-  if(sel.size===1&&es.length===1&&propTab.edge==='data'){const old=[...body.querySelectorAll('.sec')].find(s=>s.querySelector('h4')?.textContent==='Interfaces');const h=edgeIfSection(es[0]);
-    if(old){old.querySelector('h4').textContent='Port labels';old.insertAdjacentHTML('beforebegin',h);}else body.insertAdjacentHTML('afterbegin',h);}};
+  if(sel.size===1&&es.length===1&&propTab.edge==='data')body.insertAdjacentHTML('afterbegin',edgeIfSection(es[0]));};
 // "Connect to…" mode: the next click on a shape draws a link from the chosen interface.
 let ifConnect=null;   // {nodeId, ifId} while picking a target
 // Interface field edits and connector end choices (committed on change).
@@ -223,11 +234,11 @@ $('#propBody').addEventListener('click',ev=>{const b=ev.target.closest('[data-if
   else if(a==='del'){removeIface(n,id);}
   else if(a==='up'){const L=n.ifaces,i=L.findIndex(x=>x.id===id);if(i>0)[L[i-1],L[i]]=[L[i],L[i-1]];}
   else if(a==='conn'){ifConnect={nodeId:n.id,ifId:id};sel.clear();selChanged();toast(`Click the shape to connect ${ifById(n,id)?.name||'this interface'} to · Esc cancels`);return;}
-  commit();requestRender();renderProps();setTimeout(()=>{if(a==='add'){const ins=$$('#ifSec .ifc input[data-f="name"]');ins[ins.length-1]?.focus();}},0);});
+  commit();requestRender();renderProps();setTimeout(()=>{if(a==='add'&&n.ifaces.length){const ins=$$('#ifSec .ifc input[data-f="name"]');ins[ins.length-1]?.focus();}},0);});
 /* "connect to…": next click on a shape draws the link from that interface */
 // Finish "connect to…": the press is consumed (capture phase) so the canvas does not start a drag.
 svg.addEventListener('pointerdown',ev=>{if(!ifConnect)return;const h=ev.target.closest('[data-nid]');ev.stopPropagation();ev.preventDefault();const src=nodeById(ifConnect.nodeId);
-  const t=h&&nodeById(h.dataset.nid);if(t&&src&&t!==src){const e=_mkE0({id:src.id,port:'auto'},{id:t.id,port:'auto'});e.data=Object.assign(e.data||{},{sif:ifConnect.ifId});autoIfaces(e);pg().edges.push(e);commit();selectOnly([e.id]);propTab.edge='data';renderProps();toast('Linked');}
+  const t=h&&nodeById(h.dataset.nid);if(t&&src&&t!==src){const e=_mkE0({id:src.id,port:'auto'},{id:t.id,port:'auto'});e.data=Object.assign(e.data||{},{sif:ifConnect.ifId});autoIfaces(e);drawnLine(e);commit();selectOnly([e.id]);propTab.edge='data';renderProps();toast('Linked');}
   else toast('Cancelled');ifConnect=null;},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ifConnect){ifConnect=null;toast('Cancelled');}});
 document.addEventListener('pointerdown',e=>{if(ifConnect&&!svg.contains(e.target)){ifConnect=null;toast('Cancelled');}},true);
@@ -272,8 +283,8 @@ NETCOLS.links.splice(5,0,['vlan','VLANs']);
 // asset, and the tag items from q_tags.js. Pattern used by every openCtx wrapper: swap showMenu for
 // one call, append items to the list the original builds, and restore showMenu in finally.
 const _ocIf0=openCtx;openCtx=function(x,y,hit){const sm=showMenu;showMenu=function(items,...r){showMenu=sm;const es=selEdges(),ns=selNodes();const extra=[];
-  if(sel.size===1&&es.length===1)extra.push({l:'Link ends & VLANs…',a:()=>{openPanel('props');propTab.edge='data';renderProps();}});
-  if(sel.size===1&&ns.length===1&&isAsset(ns[0]))extra.push({l:ns[0].ifaces?.length?`Interfaces (${ns[0].ifaces.length})…`:'Add interfaces…',a:()=>{openPanel('props');propTab.node='data';renderProps();setTimeout(()=>$('#ifSec')?.scrollIntoView({block:'start'}),0);}});
+  if(sel.size===1&&es.length===1)extra.push({l:'Link ends & VLANs…',a:()=>showSection('Connection')});
+  if(sel.size===1&&ns.length===1&&isAsset(ns[0]))extra.push({l:ns[0].ifaces?.length?`Interfaces (${ns[0].ifaces.length})…`:'Add interfaces…',a:()=>showSection('Interfaces & VLANs')});
   if(typeof ctxMenuTagItems==='function')extra.push(...ctxMenuTagItems());
   return sm(extra.length?[...items,'-',...extra]:items,...r);};try{return _ocIf0(x,y,hit);}finally{showMenu=sm;}};
 

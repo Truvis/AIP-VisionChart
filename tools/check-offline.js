@@ -77,7 +77,7 @@ async function sweep(yaml) {
   await dlg('import from text', () => openFromText());
   await dlg('save a copy', () => saveCopy());
   await dlg('saved copies', () => openSaved());
-  await dlg('new blank workspace', () => newWorkspace());
+  await step('new diagram, start panel, examples', () => { newWorkspace(); const seen = !document.getElementById('start').hidden; openExamples(); return seen && pg().nodes.length; });
   await step('export SVG (fonts embedded)', () => exportSVG(pg(), { fonts: true }).length);
   await step('export PNG', async () => (await exportPNG(2, false)).size);
   await step('export CSV', () => exportCSV().length);
@@ -164,10 +164,11 @@ async function sweep(yaml) {
     page.on('pageerror', e => ev.pageErrors.push(e.message));
     page.on('download', d => ev.downloads.push(d.url()));
     await page.goto(run.url);
-    await page.waitForFunction(() => document.querySelectorAll('#gNodes [data-nid]').length > 0, null, { timeout: 60000 });
+    await page.waitForFunction(() => document.querySelectorAll('#gNodes [data-nid]').length > 0 || !document.getElementById('start').hidden, null, { timeout: 60000 });
+    await page.evaluate(() => { if (blankDoc()) openExamples(); });
     await page.waitForTimeout(800);
     // hover (never click) the links a user could follow
-    await page.evaluate(() => openReports('attack'));
+    await page.evaluate(() => { repScope = 'all'; openReports('attack'); });   // the example with techniques is not on the first page
     const atk = page.locator('a[href^="https://attack.mitre.org"]');
     const nAtk = await atk.count();
     if (!nAtk) problems.push(`${run.id}: no ATT&CK links found to hover (the hover test did not run)`);

@@ -58,9 +58,11 @@ const _rndT0=render;render=function(){_hidMemo=null;return _rndT0.apply(this,arg
 const _rndTS0=renderSome;renderSome=function(){_hidMemo=null;return _rndTS0.apply(this,arguments);};
 // Tag chips drawn in a row above a shape's top-right corner: up to three, then "+n"; long names are
 // truncated.
-function chipsSVG(item,p,w){let x=w,out='';const chips=[];for(const g of TG()){if(!g.chips)continue;for(const id of itemTagIds(item,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)chips.push({txt:g.kind==='vlan'?(t.name?`${t.id} ${t.name}`:`VLAN ${t.id}`):t.name,c:tagColor(g,t)});}}
-  if(!chips.length)return'';const show=chips.slice(0,3);if(chips.length>3)show.push({txt:'+'+(chips.length-3),c:'var(--d-muted)'});
-  for(const c of show.reverse()){const txt=c.txt.length>16?c.txt.slice(0,15)+'…':c.txt;const tw=txt.length*5.9+12;x-=tw;out+=`<g transform="translate(${R1(x)} -21)"><rect width="${R1(tw)}" height="15" rx="7.5" style="fill:${c.c};fill-opacity:.16;stroke:${c.c};stroke-width:1"/><text x="${R1(tw/2)}" y="11" text-anchor="middle" style="font:600 9.5px var(--f-ui);fill:var(--d-text)">${esc(txt)}</text></g>`;x-=3;}return out;}
+// chipRow: { show: [{ txt, c, tw: its width }], w: the width of the row }.
+function chipRow(item,p){const chips=[];for(const g of TG()){if(!g.chips)continue;for(const id of itemTagIds(item,g,p)){const t=tagOf(g,id);if(t&&!t.hidden)chips.push({txt:g.kind==='vlan'?(t.name?`${t.id} ${t.name}`:`VLAN ${t.id}`):t.name,c:tagColor(g,t)});}}
+  const show=chips.slice(0,3);if(chips.length>3)show.push({txt:'+'+(chips.length-3),c:'var(--d-muted)'});
+  for(const c of show){if(c.txt.length>16)c.txt=c.txt.slice(0,15)+'…';c.tw=c.txt.length*5.9+12;}return{show,w:show.reduce((a,c)=>a+c.tw+3,show.length?-3:0)};}
+function chipsSVG(item,p,w){let x=w,out='';for(const{txt,c,tw}of chipRow(item,p).show.reverse()){x-=tw;out+=`<g transform="translate(${R1(x)} -21)"><rect width="${R1(tw)}" height="15" rx="7.5" style="fill:${c};fill-opacity:.16;stroke:${c};stroke-width:1"/><text x="${R1(tw/2)}" y="11" text-anchor="middle" style="font:600 9.5px var(--f-ui);fill:var(--d-text)">${esc(txt)}</text></g>`;x-=3;}return out;}
 // Hidden items render nothing; shapes get their chips; during a tag highlight, items without the
 // tag are faded.
 const _nmT0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){if(tagHidden(n,p))return'';let m=_nmT0(n,p,forExport);
@@ -134,6 +136,7 @@ const tgCSS=document.createElement('style');tgCSS.textContent=`.tgp+.tgp{margin-
 .tgrow.hid input[type=text]{opacity:.5;text-decoration:line-through}.tggh{display:flex;gap:6px;align-items:center}.tggh input{flex:1;font-weight:600}
 .sec.collapsed>*:not(h4){display:none!important}.sec>h4.fold{cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px}
 .sec>h4.fold>.foldbtn{all:unset;flex:1;min-width:0;cursor:pointer;border-radius:4px}.sec>h4.fold>.foldbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.sec>h4.fold::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:0 2px 3px 1px;transition:transform .12s}
+.sec>h4.fold .foldn{float:right;margin-left:8px;font:400 11px/1.3 var(--f-ui);letter-spacing:0;text-transform:none}
 .sec.collapsed>h4.fold::before{transform:rotate(-45deg);margin:0 3px 0 0}.sec.collapsed{padding-bottom:6px}`;document.head.appendChild(tgCSS);
 
 /* toolbar button + popover */
@@ -161,8 +164,7 @@ function itemTagsSection(){const T=tagTargets();const p=pg();const chips=[];for(
 // Add the Tags section to item inspectors, and fill the page's Tags tab.
 const _rpT1=renderProps;renderProps=function(){_rpT1.apply(this,arguments);const body=$('#propBody');if(!body)return;
   if(sel.size&&((selNodes().length&&propTab.node==='data')||(!selNodes().length&&selEdges().length&&propTab.edge==='data')))body.insertAdjacentHTML('afterbegin',itemTagsSection());
-  if(!sel.size&&propTab.page==='tags')body.innerHTML=tagsTabHTML();
-  applyFolds();};
+  if(!sel.size&&propTab.page==='tags')body.innerHTML=tagsTabHTML();};
 // Tags tab: one section per group with options (chips on shapes, legend, VLAN line colouring),
 // one row per tag (colour, name, count on this page, show / hide, highlight, delete), and group
 // buttons to add a tag, show every hidden tag and select every tagged item. User groups can be
@@ -172,10 +174,10 @@ function tagsTabHTML(){syncVlans();const p=pg();
     <label class="chk"><input type="checkbox" data-tgopt="${esc(g.id)}|chips" ${g.chips?'checked':''}> Show as labels on shapes</label><label class="chk"><input type="checkbox" data-tgopt="${esc(g.id)}|legend" ${g.legend?'checked':''}> Show in legend</label>
     ${g.kind==='vlan'?`<label class="chk"><input type="checkbox" data-tgopt="vlan|lines" ${p.settings.vlanLines?'checked':''}> Colour lines by VLAN</label>`:''}
     <div>${g.tags.map(t=>`<div class="tgrow${t.hidden?' hid':''}" data-tgrow="${esc(g.id)}|${esc(t.id)}"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(tagColor(g,t))?tagColor(g,t):'#3b74e0'}" data-tgcolor aria-label="Colour of ${esc(g.kind==='vlan'?'VLAN '+t.id+(t.name?' '+t.name:''):(t.name||t.id))}">
-      <div style="display:flex;gap:4px;align-items:center;min-width:0">${g.kind==='vlan'?`<span class="vid">${esc(t.id)}</span>`:''}<input type="text" data-tgrename value="${esc(t.name)}" placeholder="${g.kind==='vlan'?'Name (optional)':'Name'}" aria-label="Name" style="flex:1;min-width:0"></div>
+      <div style="display:flex;gap:4px;align-items:center;min-width:0">${g.kind==='vlan'?`<span class="vid">${esc(t.id)}</span>`:''}<input type="text" data-tgrename value="${esc(t.name)}" placeholder="Name" aria-label="Name" style="flex:1;min-width:0"></div>
       <span class="n" title="Items on this page">${tagCount(g,t.id,p)}</span><button class="ibtn" data-tgeye aria-pressed="${!t.hidden}" title="${t.hidden?'Show':'Hide'}" aria-label="${t.hidden?'Show':'Hide'}">${t.hidden?I_EYEX:I_EYE}</button>
       <button class="ibtn" data-tghl aria-pressed="${!!(hlTag&&hlTag.g===g.id&&hlTag.id===String(t.id))}" title="Highlight" aria-label="Highlight">${I_TGT}</button><button class="ibtn" data-tgdel title="Delete" aria-label="Delete">${I_DEL}</button></div>`).join('')||'<p class="muted" style="margin:4px 0">No tags in this group yet.</p>'}</div>
-    <div class="tgnew" style="margin-top:6px"><input type="text" data-tgnew="${esc(g.id)}" placeholder="${g.kind==='vlan'?'Add VLAN: 30 Guests':'Add a tag'}" aria-label="New tag"><button class="btn" data-tgadd="${esc(g.id)}">Add</button></div>
+    <div class="tgnew" style="margin-top:6px"><input type="text" data-draft data-tgnew="${esc(g.id)}" placeholder="${g.kind==='vlan'?'Add VLAN: 30 Guests':'Add a tag'}" aria-label="New tag"><button class="btn" data-tgadd="${esc(g.id)}">Add</button></div>
     ${g.tags.length?`<div class="row2" style="margin-top:6px"><button class="btn" data-tgall="${esc(g.id)}|show">Show all</button><button class="btn" data-tgsel="${esc(g.id)}">Select tagged</button></div>`:''}</div>`).join('')+
   `<div class="sec"><button class="btn" data-tggroup style="width:100%">+ New tag group</button><p class="muted" style="margin:6px 0 0">Groups are layers you define: environments, data classification, owner teams, kill-chain phases, project phases… Tag items from the toolbar’s tag button, the right-click menu, or the Data tab. Hidden tags drop out of the canvas and exports.</p></div>`;}
 $('#propBody').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const row=b.closest('[data-tgrow]');
@@ -183,7 +185,7 @@ $('#propBody').addEventListener('click',e=>{const b=e.target.closest('button');i
   if(b.dataset.tgrm){const[g,id]=b.dataset.tgrm.split('|');const G=groupById(g);tagTargets().forEach(it=>setTag(it,G,id,false));commit();requestRender();renderProps();return;}
   if(b.dataset.tggroup!=null){const g=newGroup('Group '+TG().length);commit();renderProps();setTimeout(()=>{const el=document.querySelector(`[data-tgname="${CSS.escape(g.id)}"]`);el&&(el.focus(),el.select());},0);return;}
   if(b.dataset.tgdelgroup){const g=groupById(b.dataset.tgdelgroup);if(!g)return;g.tags.slice().forEach(t=>deleteTag(g.id,t.id));doc.tagGroups=TG().filter(x=>x!==g);commit();requestRender();renderProps();toast(`Deleted group “${g.name}”`);return;}
-  if(b.dataset.tgadd!=null){const inp=b.parentElement.querySelector('[data-tgnew]');const t=newTag(b.dataset.tgadd,inp.value);if(t){commit();renderProps();requestRender();}return;}
+  if(b.dataset.tgadd!=null){const inp=b.parentElement.querySelector('[data-tgnew]');const t=newTag(b.dataset.tgadd,inp.value);if(t){inp.value='';commit();renderProps();requestRender();}return;}
   if(b.dataset.tgall){const g=groupById(b.dataset.tgall.split('|')[0]);g.tags.forEach(t=>t.hidden=false);commit();requestRender();renderProps();return;}
   if(b.dataset.tgsel){const g=groupById(b.dataset.tgsel);const p=pg();const ids=[...p.nodes,...p.edges].filter(it=>itemTagIds(it,g,p).length).map(it=>it.id);selectOnly(ids);toast(ids.length?`Selected ${ids.length} tagged item${ids.length>1?'s':''}`:'Nothing on this page carries these tags');return;}
   if(!row)return;const[gid,tid]=row.dataset.tgrow.split('|');const g=groupById(gid),t=tagOf(g,tid);if(!t)return;
@@ -205,19 +207,29 @@ const _rlT0=renderLegend;renderLegend=function(){_rlT0();const p=pg();const gs=T
 legendEl.addEventListener('click',e=>{const b=e.target.closest('[data-lgt]');if(!b)return;e.stopPropagation();const[g,id]=b.dataset.lgt.split('|');const on=hlTag&&hlTag.g===g&&hlTag.id===id;setHlTag(g,on?null:id);},true);
 
 /* ---- collapsible inspector sections (remembered per heading) ---- */
-// Collapsible inspector sections: state remembered per heading text (localStorage
-// patchbay.folds). FOLD_DEFAULT lists headings that start collapsed (none at present).
-const FOLD_DEFAULT=new Set();
+// Collapsible inspector sections: state remembered per heading (localStorage patchbay.folds). On the Data tab a section
+// nobody has filled starts folded, and a folded one says how many values it holds. FOLD_DEFAULT lists headings that start
+// folded whatever they hold, FOLD_NEVER those that start open even when they are empty: what the thing is, and its ports.
+const FOLD_DEFAULT=new Set(['More']),FOLD_NEVER=new Set(['Details','Subnet','Connection','Ports','Rack units']);
 function foldState(){try{return JSON.parse(LS.get('patchbay.folds')||'{}')}catch(_){return{}}}
 /* the section title stays a heading and a real button inside it folds the section (the APG accordion pattern);
    a heading with role=button lost its heading semantics and is not allowed by ARIA */
+// The heading a section is remembered by, without the counts beside it ("Ports (3 of 24 in use)").
+function foldKey(h){let t='';const walk=n=>{for(const c of n.childNodes)if(c.nodeType===3)t+=c.data;else if(c.nodeType===1&&!c.matches('.muted,.foldn,.sr-only'))walk(c);};walk(h);return t.trim();}
+// How many values a section of the Data tab holds. Lists count by row; what comes from the zone and choices about the drawing
+// do not count.
+function secValues(s){let n=s.querySelectorAll('.hlRow,.ifc,.kv,.tsel-chip:not(.inh),.pprow.used').length;for(const m of s.querySelectorAll('.tsel-more'))n+=parseInt(m.textContent.replace('+',''),10)||0;
+  for(const el of s.querySelectorAll('input,select,textarea'))if(!el.closest('.hlRow,.ifc,.kv,.tsel,.pprow')&&el.dataset.pp==null&&!['data.show','layer'].includes(el.dataset.k)&&(el.type==='checkbox'?el.checked:String(el.value).trim()!==''))n++;return n;}
 // Turn each section heading into a fold control: the heading's text moves into a real button
 // (the accordion pattern), any controls already in the heading stay outside it.
-function applyFolds(){const st=foldState();$$('#propBody .sec>h4').forEach(h=>{const k=h.textContent.trim();if(!k)return;h.classList.add('fold');
+// was: heading -> open, for the sections as they stand on the screen. As long as the same shape is selected they stay like that,
+// or a section would fold under the hands of whoever empties its last field.
+function applyFolds(facts,was){const st=foldState();$$('#propBody .sec>h4').forEach(h=>{const k=foldKey(h);if(!k)return;h.classList.add('fold');const sec=h.parentElement;
     let b=h.querySelector(':scope > .foldbtn');if(!b){b=document.createElement('button');b.type='button';b.className='foldbtn';for(const n of[...h.childNodes]){if(n.nodeType===1&&n.matches('button,input,select,textarea,a,[tabindex]'))break;b.appendChild(n);}h.prepend(b);}
-    h.removeAttribute('role');h.removeAttribute('tabindex');h.removeAttribute('aria-expanded');b.setAttribute('aria-expanded','true');
-    const c=st[k]!=null?st[k]:FOLD_DEFAULT.has(k);if(c){h.parentElement.classList.add('collapsed');b.setAttribute('aria-expanded','false');}});}
-function toggleFold(h){const k=h.textContent.trim();const st=foldState();const c=!h.parentElement.classList.contains('collapsed');h.parentElement.classList.toggle('collapsed',c);(h.querySelector(':scope > .foldbtn')||h).setAttribute('aria-expanded',String(!c));st[k]=c;LS.set('patchbay.folds',JSON.stringify(st));}
+    const n=facts?secValues(sec):0,c=was&&was.has(k)?!was.get(k):st[k]!=null?!!st[k]:FOLD_DEFAULT.has(k)||!!facts&&!n&&!FOLD_NEVER.has(k);
+    h.removeAttribute('role');h.removeAttribute('tabindex');h.removeAttribute('aria-expanded');b.setAttribute('aria-expanded',String(!c));sec.classList.toggle('collapsed',c);
+    if(c&&facts&&!b.querySelector('.muted'))b.insertAdjacentHTML('beforeend',`<span class="foldn">${n===1?'1 value':n?n+' values':'empty'}</span>`);});}
+function toggleFold(h){const k=foldKey(h),st=foldState(),c=!h.parentElement.classList.contains('collapsed');h.parentElement.classList.toggle('collapsed',c);st[k]=c;LS.set('patchbay.folds',JSON.stringify(st));renderProps();}
 $('#propBody').addEventListener('click',e=>{const h=e.target.closest('.sec>h4.fold');if(!h)return;const c=e.target.closest('button,input,select,textarea,a');if(c&&!c.classList.contains('foldbtn'))return;toggleFold(h);});
 
 /* ---- toolbar search finds tag names too; inventory gets a Tags column ---- */

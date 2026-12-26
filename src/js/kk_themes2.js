@@ -44,7 +44,7 @@ const MORE_THEMES=[
   o:{grid:'rgba(224,176,74,.07)','grid-major':'rgba(224,176,74,.16)'},stage:'radial-gradient(circle,rgba(224,176,74,.10) 1.4px,transparent 1.6px) 0 0/40px 40px,#0b3520',
   x:`.brand{color:#e0b04a}#topbar{border-bottom:1px solid #e0b04a}`},
  {id:'chalkboard',name:'Chalkboard',grp:'stylised',dark:true,bg:'#1d2622',panel:'#25302b',canvas:'#2b3832',ink:'#f1f3ee',accent:'#f6d365',sel:'#9be7ff',dstroke:'#f1f3ee',dedge:'#e9ecef',dfill:'#2b3832',
-  o:{grid:'rgba(255,255,255,.035)','grid-major':'rgba(255,255,255,.07)'},stage:'radial-gradient(ellipse at 30% 20%,#33433b 0%,#2b3832 45%,#232e29 100%)',x:`#gNodes text,#gEdges text{letter-spacing:.02em}`},
+  o:{grid:'rgba(255,255,255,.035)','grid-major':'rgba(255,255,255,.07)'},stage:'radial-gradient(ellipse at 30% 20%,#33433b 0%,#2b3832 45%,#232e29 100%)',x:`#gNodes text,#gEdges text,#gFront text{letter-spacing:.02em}`},
  {id:'deepspace',name:'Deep space',grp:'retro',dark:true,bg:'#03040a',panel:'#080b16',canvas:'#05070f',ink:'#e4e9ff',accent:'#7aa2ff',sel:'#c3a6ff',dedge:'#8fb0ff',dfill:'#0b1020',
   stage:'radial-gradient(1px 1px at 12% 18%,#ffffff 50%,transparent 51%),radial-gradient(1px 1px at 72% 34%,#c8d4ff 50%,transparent 51%),radial-gradient(1.5px 1.5px at 38% 72%,#ffffff 50%,transparent 51%),radial-gradient(1px 1px at 88% 82%,#aab8ff 50%,transparent 51%),radial-gradient(ellipse at 80% 10%,#1a1f4a 0%,transparent 55%),radial-gradient(ellipse at 10% 90%,#2a1640 0%,transparent 50%),#05070f'},
  {id:'neoncity',name:'Neon city',grp:'retro',dark:true,bg:'#0b0d1c',panel:'#121530',canvas:'#0e1126',ink:'#e7ecff',accent:'#5ef2ff',sel:'#ff5ec8',guide:'#ffe45e',dstroke:'#5ef2ff',dedge:'#ff5ec8',dfill:'#151a3a',

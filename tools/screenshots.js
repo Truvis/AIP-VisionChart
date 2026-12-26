@@ -24,14 +24,17 @@ const W = 1440, H = 900, SCALE = 2;
 const problems = [];
 
 // A fresh context per picture, so autosave from one shot never leaks into the next.
-async function fresh(browser, scheme = 'light') {
+async function fresh(browser, scheme = 'light', empty = false) {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: SCALE, colorScheme: scheme, offline: true });
   const page = await ctx.newPage();
   const reqs = [];
   page.on('request', r => { const u = r.url(); if (!/^(file|data|blob):/.test(u)) reqs.push(u); });
   page.on('pageerror', e => problems.push('page error: ' + e.message));
   await page.goto('file://' + path.resolve(distF));
-  await page.waitForFunction(() => document.querySelectorAll('#gNodes [data-nid]').length > 0, null, { timeout: 60000 });
+  await page.waitForFunction(() => !document.getElementById('start').hidden, null, { timeout: 60000 });
+  if (empty) return { ctx, page, reqs };
+  await page.evaluate(() => openExamples());
+  await page.waitForFunction(() => document.querySelectorAll('#gNodes [data-nid]').length > 0);
   await page.waitForTimeout(600);
   return { ctx, page, reqs };
 }
@@ -42,7 +45,8 @@ async function loadTemplate(page, id, theme, opts = {}) {
   await page.evaluate(([id, theme, opts]) => {
     closeDialog(); closeFloating();
     const t = TEMPLATES.find(x => x.id === id);
-    doc.pages = [t.build()]; doc.active = 0; doc.title = t.name;
+    // A diagram of its own, or the VLAN names of the examples would stay.
+    const d = newDoc(); d.title = t.name; openDoc(d); doc.pages = [t.build()]; doc.active = 0;
     sel.clear(); commit(); refreshAll(); selChanged();
     setTheme(theme);
     if (opts.nolib) document.querySelector('#main').classList.add('nolib');
@@ -52,10 +56,17 @@ async function loadTemplate(page, id, theme, opts = {}) {
   await page.waitForTimeout(500);
 }
 
-const snap = (page, name) => page.screenshot({ path: path.join(outDir, name + '.png') });
+// Messages are gone after a few seconds and would only cover the drawing.
+const snap = (page, name) => page.evaluate(() => document.querySelectorAll('.toast').forEach(x => x.remove())).then(() => page.screenshot({ path: path.join(outDir, name + '.png') }));
 
 const shots = {
-  // The start screen a new user sees: the example document, full interface.
+  // What somebody sees who opens the file for the first time.
+  async start(b) {
+    const { ctx, page, reqs } = await fresh(b, 'light', true);
+    await page.waitForFunction(() => document.querySelectorAll('#start .stpic svg').length > 5); await page.waitForTimeout(400);
+    await snap(page, 'start'); await ctx.close(); return reqs;
+  },
+  // The example document, full interface.
   async overview(b) {
     const { ctx, page, reqs } = await fresh(b);
     await page.evaluate(() => { setTheme('light'); switchPage(0); fit(); });
@@ -140,7 +151,7 @@ const shots = {
   // The three other report styles, as they are exported (1x: they are 1800 to 2000 pixels wide).
   async board(b) {
     const { ctx, page, reqs } = await fresh(b); const y = fs.readFileSync(path.join(root, 'examples', 'architecture-board.yaml'), 'utf8');
-    const out = await page.evaluate(async y => { hlyBuild(hlyRead(y, 'architecture-board.yaml'), 'replace'); await vrFontsReady(); return ['board', 'catalogue', 'ipplan'].map(style => { const v = vrBuild(Object.assign({}, VR_DEFAULT, { style })); return [style, v.w, v.h, vrStandalone(v.svg)]; }); }, y);
+    const out = await page.evaluate(async y => { hlyBuild(hlyRead(y, 'architecture-board.yaml'), 'replace'); await vrFontsReady(); return ['board', 'catalogue', 'ipplan'].map(style => { const v = vrBuild(Object.assign({}, VR_DEFAULT, { style, theme: 'midnight' })); return [style, v.w, v.h, vrStandalone(v.svg)]; }); }, y);
     for (const [style, w, h, svg] of out) {
       const c2 = await b.newContext({ viewport: { width: w, height: h }, offline: true }), p2 = await c2.newPage(); await p2.setContent(`<style>body{margin:0}svg{display:block}</style>${svg}`); await p2.waitForTimeout(400);
       await p2.screenshot({ path: path.join(outDir, `report-${style}.png`) }); await c2.close(); }

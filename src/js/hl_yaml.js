@@ -291,8 +291,35 @@ function hlyRackPage(spec,racked,mainPage){const p=newPage(uniquePageName('Racks
   {for(const d of racked){const r=RK[d.rack.name];const it=LIB.find(i=>i.id===type(d));const n=makeNode(it,r.x+r.w/2,r.y+60);if(d.rack.height>0){n.style.u=Math.min(d.rack.height,30);n.h=n.style.u*20;}n.layer=p.layers[0].id;n.label=d.name;if(d.ip)n.data.ip=d.ip;if(d.model)n.data.model=d.model;p.nodes.push(n);
       const U=devU(n),units=unitsOf(r);let slot=d.rack.u?units-d.rack.u-U+1:-1;const occ=occupancy(r,p,n);const fits=s=>s>=0&&s+U<=units&&occ.slice(s,s+U).every(v=>!v);if(!fits(slot))slot=findSlot(r,U,'top',p,n);if(slot>=0)placeAt(r,n,slot);else{n.x=r.x+r.w+24;}}}
   return p;}
-// Add the spec's VLANs to the document's VLAN group (keeping existing names and colours).
-function hlyUpsertVlans(D,spec){const save=doc;try{doc=D;const g=vlanGroup();for(const v of spec.vlans){let t=g.tags.find(x=>String(x.id)===v.id);if(!t){t={id:v.id,name:'',color:'',hidden:false};g.tags.push(t);}
+// The VLANs of this diagram, by id: name (from the list, else from the zone, as the list itself would call it), every name and subnet it
+// goes by here, and whether a page uses it. Many are in no list yet, because the list is only filled when it is shown. Changes nothing.
+const vlanText=s=>String(s||'').trim().toLowerCase(),vlanNet=s=>{const c=cidrOf(s);return c?subnetInfo(c).cidr:vlanText(s);};
+function vlansHere(){const list=vlanGroup().tags;return withDoc(Object.assign({},doc,{tagGroups:[]}),()=>{syncVlans();const out=new Map(),nets=vlanZones(),get=id=>{id=String(id);if(!out.has(id))out.set(id,{id,name:'',names:new Set(),nets:new Set(),used:false});return out.get(id);};
+  for(const t of vlanGroup().tags)Object.assign(get(t.id),{name:t.name||'',used:true});
+  const few=x=>{const v=parseVlans(x);if(v.size<64)v.forEach(y=>{get(y).used=true;});};for(const p of doc.pages){for(const n of p.nodes)for(const q of Object.values(n.portInfo||{})){few(q.untagged);few(q.tagged);}for(const e of p.edges)few(e.data?.native);}
+  for(const t of list){const h=get(t.id);h.name=t.name||h.name;if(t.subnet)h.nets.add(vlanNet(t.subnet));}
+  for(const h of out.values()){if(h.name)h.names.add(vlanText(h.name));for(const z of nets[h.id]||[])h.nets.add(vlanNet(z.cidr));}
+  for(const p of doc.pages)for(const z of p.nodes){if(z.kind!=='container'||!z.label)continue;const v=zoneVlans(z);if(v.size===1)get([...v][0]).names.add(vlanText(bareZone(z.label)));}return out;});}
+const bareZone=s=>String(s||'').replace(/\s*\(.*\)$/,'');
+// VLANs of the file that are something else in this diagram: same number, other name or other subnet. A VLAN that is used here without a
+// name counts too: with the name from the file it would be renamed. vlans: {id, name, subnet} as in a spec; names and nets instead when
+// they come from zones, which may be several. A zone called like its subnet (reports of this app write that) has no name of its own.
+function hlyVlanClash(spec){if(doc.demo||!spec.vlans.length)return[];const here=vlansHere(),out=[];
+  for(const v of spec.vlans){const h=here.get(String(v.id));if(!h||!h.used&&!h.name&&!h.nets.size)continue;const zones=!!v.names,names=(zones?v.names:v.name?[v.name]:[]).filter(n=>!cidrOf(n)),nets=zones?v.nets:v.subnet?[v.subnet]:[];
+    const name=names.find(n=>zones?!h.names.has(vlanText(n)):vlanText(n)!==vlanText(h.name)),net=h.nets.size&&nets.find(n=>!h.nets.has(vlanNet(n)));if(name==null&&!net)continue;
+    out.push({id:String(v.id),here:h.name,file:name||names[0]||'',nets:net?[[...h.nets][0],net]:null});}return out;}
+// The question where an import goes, for every importer that has to ask. A clash presets a diagram of its own.
+function whereField(clash){const T=`“${esc(doc.title||'Untitled diagram')}”`,say=c=>{const N=c.nets&&vlanText(c.here)===vlanText(c.file)?c.nets.map(n=>` (${esc(n)})`):['',''];return`VLAN ${esc(c.id)} ${c.here?`is “${esc(c.here)}”${N[0]} here`:`has no name${N[0]} here`} and ${c.file?`${c.here?'':'is '}“${esc(c.file)}”${N[1]} in the file`:`${c.here?'has ':''}no name${N[1]} in the file`}`;};
+  return`<fieldset class="hly-mode"><legend>Where</legend><label class="chk"><input type="radio" name="hlyMode" value="replace"${clash.length?' checked':''}> Open as a diagram of its own (${T} is kept under Saved copies)</label><label class="chk"><input type="radio" name="hlyMode" value="add"${clash.length?'':' checked'}> Add as new pages to ${T}</label>
+      ${clash.length?`<p class="muted" style="margin:4px 0 0">${clash.slice(0,3).map(say).join('. ')}${clash.length>3?`, and ${clash.length-3} more`:''}. When added, these VLANs keep the name and the subnet they have here.</p>`:''}</fieldset>`;}
+// Before pages of a file are added: what this diagram calls its VLANs is written down, because a VLAN that is in no list yet would take
+// its name from the new pages. Returns the ids that the file must not touch: those that clash, and those without a name.
+function holdVlans(spec){const g=vlanGroup(),stay=new Set(hlyVlanClash(spec).map(c=>c.id));syncVlans();for(const id of stay)if(!tagOf(g,id))g.tags.push({id,name:'',color:'',hidden:false});g.tags.sort((a,b)=>+a.id-+b.id);for(const t of g.tags)if(!t.name)stay.add(String(t.id));return stay;}
+// Add the VLANs of a file to a diagram. A VLAN the diagram already has is never renamed, and it only takes over what it lacks when it
+// is the same network: anything else would write another network's gateway or name onto the user's own pages. keep: the ids
+// from holdVlans().
+function hlyUpsertVlans(D,spec,keep=new Set()){const save=doc;try{doc=D;const g=vlanGroup();for(const v of spec.vlans){if(keep.has(String(v.id)))continue;let t=g.tags.find(x=>String(x.id)===v.id);if(t&&(t.name||t.subnet||t.gateway)){const same=(a,b)=>!a||!b||String(a).trim().toLowerCase()===String(b).trim().toLowerCase();if(same(t.name,v.name)&&same(t.subnet,v.subnet)&&same(t.gateway,v.gateway)){for(const f of['name','subnet','gateway','note'])if(!t[f]&&v[f])t[f]=v[f];if(!t.color&&v.color&&SAFE_COLOR.test(v.color))t.color=v.color;}continue;}
+    if(!t){t={id:v.id,name:'',color:'',hidden:false};g.tags.push(t);}
       if(v.name)t.name=v.name;if(v.color&&SAFE_COLOR.test(v.color))t.color=v.color;for(const f of['subnet','gateway','note'])if(v[f])t[f]=v[f];}g.tags.sort((a,b)=>+a.id-+b.id);}finally{doc=save;}}
 /* builds inside a scratch document (pg() reads doc.active), restores the real one, cleans the new pages like an opened file, then adds them (one undo step) */
 function hlyBuild(spec,mode){if(!spec.counts)hlyResolve(spec);const main=newPage(spec.meta.title||'Homelab');Object.assign(main.settings,{route:'ortho',arrow:'none',vlanLines:true,speedWidth:true});
@@ -307,11 +334,14 @@ function hlyBuild(spec,mode){if(!spec.counts)hlyResolve(spec);const main=newPage
     for(const q of pages)routeAround(q);
   }finally{doc=saved;}
   const clean=sanitizeDoc({app:'patchbay',version:1,title:'import',pages:JSON.parse(JSON.stringify(pages)),active:0});const built=clean.doc.pages;const mainId=main.id;
-  const meta=Object.assign({},mode==='replace'?{}:hlMeta(),{title:spec.meta.title,subtitle:spec.meta.subtitle,author:spec.meta.author,date:spec.meta.date,domain:spec.meta.domain,down:spec.meta.down,up:spec.meta.up,inet:spec.meta.inet});
-  if(spec.forwards.length)meta.forwards=spec.forwards;if(spec.networks.length)meta.networks=spec.networks;if(spec.callouts&&spec.callouts.length)meta.callouts=spec.callouts;{const f=(spec.guestLinks||[]).filter(l=>!l._g);if(f.length)meta.flows=f.map(l=>({from:l.from,to:l.to,label:l.label,flow:l.flow||(l.medium==='vpn'?'VPN':''),color:l.color,dashed:l.dashed||l.medium==='vpn'?'true':''}));}const cm=hlCleanDocMeta(meta);
+  // Pages added to a diagram bring their details along, but what the diagram says about itself stays.
+  // Only a diagram without shapes takes the title, author, date, domain and internet line of the file: they describe the file's network, not this one.
+  const fresh=mode==='replace'||doc.demo||blankDoc(),meta=Object.assign({},mode==='replace'?{}:hlMeta());if(fresh)for(const k of['title','subtitle','author','date','domain','down','up','inet'])if(spec.meta[k]&&!meta[k])meta[k]=spec.meta[k];
+  const same=x=>JSON.stringify(Object.entries(x).filter(([,v])=>v!=null&&v!=='').map(([k,v])=>[k,String(v)]).sort()),more=(k,L)=>{const old=meta[k]||[],have=new Set(old.map(same)),add=(L||[]).filter(x=>!have.has(same(x)));if(add.length)meta[k]=[...old,...add];};
+  more('forwards',spec.forwards);more('networks',spec.networks);more('callouts',spec.callouts);{const f=(spec.guestLinks||[]).filter(l=>!l._g);more('flows',f.map(l=>({from:l.from,to:l.to,label:l.label,flow:l.flow||(l.medium==='vpn'?'VPN':''),color:l.color,dashed:l.dashed||l.medium==='vpn'?'true':''})));}const cm=hlCleanDocMeta(meta);
   if(mode==='replace'){const nd=newDoc();nd.title=spec.meta.title||'My Homelab';nd.pages=built;nd.active=Math.max(0,built.findIndex(q=>q.id===mainId));hlyUpsertVlans(nd,spec);if(cm.v)nd.homelab=cm.v;
     {const keep=doc;doc=nd;try{joined(...built);}finally{doc=keep;}}if(typeof navStack!=='undefined')navStack.length=0;openDoc(nd,true);}
-  else{for(const q of built){q.name=uniquePageName(q.name);doc.pages.push(q);}hlyUpsertVlans(doc,spec);if(cm.v)doc.homelab=cm.v;joined(...built);
+  else{leaveDemo();const stay=blankDoc()?undefined:holdVlans(spec);for(const q of built){q.name=uniquePageName(q.name);doc.pages.push(q);}hlyUpsertVlans(doc,spec,stay);if(cm.v)doc.homelab=cm.v;joined(...built);settleIn(built,spec.meta.title||'My Homelab');
     if(typeof navStack!=='undefined')navStack.length=0;switchPage(doc.pages.findIndex(q=>q.id===mainId));commit();}
   try{renderPages();renderLegend();}catch(_){}setTimeout(()=>fit(),40);
   return{main:doc.pages.find(q=>q.id===mainId),pages:built.length,fixed:clean.fixed};}
@@ -325,16 +355,16 @@ function openYamlImport(text,name){return openSpecImport(()=>hlyRead(text,name),
 // The same dialog for any reader that returns a resolved spec (hl_json.js uses it too).
 function openSpecImport(read,name){let spec;try{spec=read();}catch(e){openDialog('Import homelab',`<p class="hly-err" role="alert">${esc(e.message)}</p><p class="muted">Nothing was changed.</p>`,`<button class="btn" data-x>Close</button>`,'sm');return null;}
   const C=spec.counts;const roleNames=Object.entries(C.roles).sort((a,b)=>b[1]-a[1]).map(([r,k])=>`${k} ${((HL_ROLES.find(x=>x[0]===r)||[])[1]||r).toLowerCase()}`).join(', ');
-  const row=(l,v)=>v?`<tr><th>${l}</th><td>${v}</td></tr>`:'';
+  const row=(l,v)=>v?`<tr><th>${l}</th><td>${v}</td></tr>`:'',clash=hlyVlanClash(spec);
   const d=openDialog('Import homelab',`<p style="margin:0 0 8px">Read <b>${esc(name||'pasted text')}</b> as <b>${esc(spec.source)}</b>. This is what will be built:</p>
     <table class="hly-sum">${row('Title',esc(spec.meta.title))}${row('Devices',`${C.devices} <span class="muted">(${esc(roleNames)})</span>`)}${row('VMs and containers',C.guests)}${row('Cables and links',C.links)}${row('VLANs',C.vlans)}${row('Other networks',C.networks)}
       ${row('Switch ports with settings',C.ports)}${row('Storage pools',C.pools)}${row('Port forwards',C.forwards)}${row('Flows',C.flows)}${row('Racks',C.racks)}</table>
     ${spec.warnings.length?`<details class="hly-warn"${spec.warnings.length<=4?' open':''}><summary>${spec.warnings.length} note${spec.warnings.length>1?'s':''}</summary><ul>${spec.warnings.slice(0,60).map(w=>`<li>${esc(w)}</li>`).join('')}</ul></details>`:''}
-    <fieldset class="hly-mode"><legend>Where</legend><label class="chk"><input type="radio" name="hlyMode" value="add" checked> Add as new pages to this workspace</label><label class="chk"><input type="radio" name="hlyMode" value="replace"> Replace the workspace (a copy of the current one is kept in this browser)</label></fieldset>`,
+    ${doc.demo||blankDoc()&&!clash.length?'':whereField(clash)}`,
     `<button class="btn" data-x>Cancel</button><button class="btn primary" id="hlyGo">Build homelab</button>`,'');
-  d.querySelector('#hlyGo').onclick=()=>{const mode=d.querySelector('input[name="hlyMode"]:checked').value;
-    if(mode==='replace'){try{const l=libDocs();l.unshift({id:uid(),name:(doc.title||'Untitled diagram')+' (before YAML import)',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});LS.set('patchbay.library',JSON.stringify(l.slice(0,30)));}catch(_){}}
-    closeDialog();const r=hlyBuild(spec,mode);toast(`Built ${C.devices} devices${C.guests?`, ${C.guests} guests`:''} on ${r.pages} page${r.pages>1?'s':''}. Ctrl+Z undoes the whole import.`);};
+  d.querySelector('#hlyGo').onclick=()=>{const mode=(d.querySelector('input[name="hlyMode"]:checked')||{value:'add'}).value;
+    const kept=mode==='replace'?keepAside():Promise.resolve('');
+    closeDialog();const r=hlyBuild(spec,mode);roomForDrawing();kept.then(n=>toast(`Built ${C.devices} devices${C.guests?`, ${C.guests} guests`:''} on ${r.pages} page${r.pages>1?'s':''}${n===''?'. Ctrl+Z undoes the whole import.':keptText(n)}`,n===''?undefined:6000));};
   return spec;}
 function pickYamlFile(){const i=document.createElement('input');i.type='file';i.accept='.yaml,.yml,.txt,.json,text/yaml,application/yaml,application/json';i.onchange=async()=>{const f=i.files[0];if(!f)return;if(f.size>HLY_MAX*4){toast('That file is larger than 8 MB');return;}const t=await f.text();if(/^\s*\{/.test(t)&&/\.json$/i.test(f.name)){importText(t,f.name);return;}openYamlImport(t,f.name);};i.click();}
 // .yaml / .yml files opened or dropped anywhere go to the YAML import.
@@ -381,14 +411,27 @@ function hlyToYamlModel(m){const used=new Set();const idOf=new Map();const keyFo
     racks:m.racks.map(r=>({name:r.name,units:r.units})),flows:(m.flows||[]).map(f=>({name:f.name,note:f.note,nodes:f.nodes.map(n=>({id:n.id,name:n.name!==n.id?n.name:undefined,role:n.role,note:n.note,ip:n.ip})),edges:f.edges.map(e=>({from:e.from,to:e.to,label:e.label}))}))};}
 function hlyExportText(scope){const m=hlExtract({scope});const y=hlyToYamlModel(m);
   return`# VisionChart homelab YAML — written ${todayISO()}. Import it back with File → Import homelab YAML.\n# Format notes: ids are referenced by links; ports are numbers on switches, names on interfaces.\n`+hlyEmit(y)+'\n';}
+// What a YAML file has no place for, on these pages and in words. Texts that the import writes on its own pages are not counted: it writes
+// them again.
+function yamlLeftOut(pis){const n={note:0,text:0,draw:0,table:0,pic:0,line:0};for(const pi of pis){const p=doc.pages[pi],own=t=>/^VMs and containers on /.test(t)||t.startsWith(p.name+' \u2014 ')||/ · guests( \(\d+\))?$/.test(p.name)&&t.startsWith(p.name.replace(/ · guests( \(\d+\))?$/,'')+' · ');
+    for(const o of p.nodes){if(o.kind==='container'||hlIsDevice(o))continue;if(o.kind==='table'||o.kind==='chart')n.table++;else if(o.kind==='image')n.pic++;else if(o.kind!=='shape')continue;else if(o.type==='note')n.note++;else if(o.type==='text'){if(!own(String(o.label||'')))n.text++;}else n.draw++;}
+    for(const e of p.edges){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);if(!a||!b||!hlIsDevice(a)||!hlIsDevice(b))n.line++;}}
+  return[[n.note,'sticky note'],[n.text,'text'],[n.draw,'drawn shape'],[n.table,'table or chart','tables and charts'],[n.pic,'picture'],[n.line,'line that does not join two devices','lines that do not join two devices']].filter(x=>x[0]).map(([k,a,b])=>`${k} ${k===1?a:b||a+'s'}`);}
+// The VisionChart file of these pages, for what the YAML file leaves out. Links to pages that are not in it go.
+function pagesFile(pis){if(pis.length===doc.pages.length)return JSON.stringify(doc,null,1);const D=clone(pagesDoc(pis)),ids=new Set(D.pages.map(p=>p.id));for(const p of D.pages){if(p.parent&&!ids.has(p.parent))delete p.parent;for(const n of p.nodes)if(n.data&&n.data.link&&!ids.has(n.data.link))delete n.data.link;}return JSON.stringify(D,null,1);}
 // Export dialog: whole document or this page and its sub-pages; copy or download.
-function openYamlExport(){freshHidden();const scope=LS.get('patchbay.yamlScope')||'all';const[t,base]=withRedaction(shareLevel(),()=>[hlyExportText(scope),slug(hlMeta().title||doc.title||'homelab')]);const lines=t.split('\n').length;
-  const d=openDialog('Export homelab YAML',`<div class="row" style="margin-bottom:8px"><span class="lbl">Include</span><div class="seg"><button data-ys="all" aria-pressed="${scope==='all'}">All pages</button><button data-ys="page" aria-pressed="${scope==='page'}">This page and its sub-pages</button></div></div>${shareField('hlyRed')}
-    <textarea class="mono hly-out" readonly spellcheck="false" aria-label="Homelab YAML">${esc(t)}</textarea><p class="muted" style="margin:6px 0 0">${lines} lines. ${STANDALONE?'':'Saving .yaml files is not available inside claude.ai; copy it, or use the downloaded VisionChart file.'}</p>`,
+function openYamlExport(){freshHidden();const level=shareLevel(),pis=repPages(),left=[];
+  const[t,base,out]=withRedaction(level,()=>{const D=pagesDoc(pis,left);return[hlyExportText(repScope),slug(withDoc(D,()=>hlMeta().title)||doc.title||'homelab'),yamlLeftOut(pis)];});const lines=t.split('\n').length;
+  const d=openDialog('Export homelab YAML',`${scopeBar()}${shareField('hlyRed',()=>pis)}
+    <div class="hly-left"><p>${out.length?`<b>Not in this file: ${esc(out.join(', '))}.</b> `:''}YAML holds devices, ports, VLANs and links. Notes on devices are in the file. Sticky notes, notes on cables, free texts, drawings, positions and the colours of shapes are not: send the VisionChart file to keep them.</p><button class="btn" id="hlyVc">Save VisionChart file</button></div>
+    <textarea class="mono hly-out" readonly spellcheck="false" aria-label="Homelab YAML">${esc(t)}</textarea>
+    <p class="muted" style="margin:0">${left.length?`Left out, because these pages do not use it: ${esc(left.join(', '))}. “All pages” includes it. `:''}${lines} lines. ${STANDALONE?'':'Saving .yaml files is not available inside claude.ai; copy it, or use the downloaded VisionChart file.'}</p>`,
     `<button class="btn" id="hlyCopy">Copy</button>${STANDALONE?`<button class="btn primary" id="hlySave">Save .yaml</button>`:''}<button class="btn" data-x>Close</button>`,'lg');
-  d.querySelectorAll('[data-ys]').forEach(b=>b.onclick=()=>{LS.set('patchbay.yamlScope',b.dataset.ys);openYamlExport();});
-  d.querySelector('[data-withhidden]')?.addEventListener('change',()=>openYamlExport());
-  d.querySelector('#hlyRed').onchange=e=>{LS.set('patchbay.share',e.target.value);openYamlExport();};
+  onScope(d,openYamlExport);const again=q=>{openYamlExport();const e=document.querySelector(q);if(e)e.focus();};
+  d.querySelector('[data-withhidden]')?.addEventListener('change',()=>again('.dlg [data-withhidden]'));
+  d.querySelector('#hlyRed').onchange=e=>{LS.set('patchbay.share',e.target.value);again('#hlyRed');};
+  // As in the export dialog, the file is complete as long as nothing is to be hidden.
+  d.querySelector('#hlyVc').onclick=()=>offer(base+'.visionchart.json',level==='none'?pagesFile(pis):withRedaction(level,()=>pagesFile(pis)));
   d.querySelector('#hlyCopy').onclick=async()=>{try{await navigator.clipboard.writeText(t);toast('Homelab YAML copied');}catch(_){const ta=d.querySelector('textarea');ta.select();document.execCommand('copy');toast('Homelab YAML copied');}};
   const sv=d.querySelector('#hlySave');if(sv)sv.onclick=()=>offer(base+'.yaml',new Blob([t],{type:'text/yaml'}));}
 /* ---------- image route: trace it, or turn it into YAML with any AI yourself ---------- */
@@ -462,16 +505,16 @@ port_forwards:
 // Import from a picture: the dialog is in ji_picture.js.
 let openImageImport;
 // Tracing page: the image at 35 % opacity on a locked layer under an empty base layer.
-function hlyTracePage(url,w,h,name){const p=newPage(uniquePageName('Traced · '+String(name||'image').replace(/\.[^.]+$/,'').slice(0,30)));p.layers=[{id:'Ltrace',name:'Image to trace',visible:true,locked:true},{id:'L1',name:'Base',visible:true,locked:false}];p.activeLayer='L1';
+function hlyTracePage(url,w,h,name){leaveDemo();const p=newPage(uniquePageName('Traced · '+String(name||'image').replace(/\.[^.]+$/,'').slice(0,30)));p.layers=[{id:'Ltrace',name:'Image to trace',visible:true,locked:true},{id:'L1',name:'Base',visible:true,locked:false}];p.activeLayer='L1';
   const sc=Math.min(1,1600/Math.max(w,h));const n={id:uid(),kind:'image',type:'image',x:40,y:40,w:Math.round(w*sc),h:Math.round(h*sc),rot:0,label:'',style:{opacity:.35},data:{},layer:'Ltrace',src:url};p.nodes.push(n);
-  doc.pages.push(p);switchPage(doc.pages.length-1);commit();renderPages();setTimeout(()=>fit(),40);toast('Image placed on a locked layer. Draw on top; the Layers tab hides or unlocks it.');}
+  doc.pages.push(p);settleIn([p],fileTitle(name));switchPage(doc.pages.indexOf(p));commit();renderPages();setTimeout(()=>fit(),40);toast('Image placed on a locked layer. Draw on top; the Layers tab hides or unlocks it.');}
 /* menus and keys */
-(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>{const a=fl();const i=a.findIndex(x=>x&&x.l==='Import from text or notes…');const add=[{l:'Import homelab file (YAML, .homelab.json)…',a:pickYamlFile},{l:'Import from a picture…',a:()=>openImageImport()},{l:'Export homelab YAML…',a:openYamlExport}];a.splice(i<0?a.length:i+1,0,...add);return a;};})();
+(function(){const fl=MENUS[0][1];MENUS[0][1]=()=>{const a=fl();const i=a.findIndex(x=>x&&x.l==='Import from text or notes…');const add=[{l:'Import homelab file (YAML, .homelab.json)…',a:pickYamlFile},{l:'Import from a picture…',a:()=>openImageImport()}];a.splice(i<0?a.length:i+1,0,...add);const j=a.findIndex(x=>x&&x.l==='Export & download…');a.splice(j<0?a.length:j+1,0,{l:'Export homelab YAML…',a:()=>openYamlExport()});return a;};})();
 try{KCMDS.push({id:'importYaml',g:'File',l:'Import homelab YAML',d:[],a:()=>pickYamlFile()},{id:'exportYaml',g:'File',l:'Export homelab YAML',d:[],a:()=>openYamlExport()},{id:'importImage',g:'File',l:'Import from an image',d:[],a:()=>openImageImport()});
   ['importYaml','exportYaml','importImage'].forEach(id=>KCMD[id]=KCMDS.find(c=>c.id===id));rebuildKeys();}catch(_){}
 const hlyCSS=document.createElement('style');hlyCSS.textContent=`.hly-sum{border-collapse:collapse;width:100%;font-size:13px;margin:4px 0 10px;table-layout:fixed}.hly-sum th{text-align:left;font-weight:500;color:var(--ink-2);padding:3px 10px 3px 0;white-space:nowrap;vertical-align:top;width:210px}.hly-sum td{padding:3px 0;white-space:normal;overflow-wrap:anywhere}
 .hly-warn{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:0 0 10px;font-size:12.5px}.hly-warn summary{cursor:pointer;font-weight:600}.hly-warn ul{margin:6px 0 0;padding-left:18px;max-height:180px;overflow:auto}.hly-warn li{margin:2px 0}
 .hly-mode{border:0;padding:0;margin:0;display:grid;gap:8px}.hly-mode input[type=radio]{width:18px;height:18px;margin:3px 6px 3px 2px;flex:none}.hly-mode legend{font-weight:600;font-size:12.5px;margin-bottom:4px}.hly-err{color:var(--danger);font-weight:500}
-.hly-out{width:100%;min-height:min(56vh,480px);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical}.hly-pick{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+.hly-out{width:100%;min-height:min(44vh,420px);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical}.hly-left{display:flex;flex-wrap:wrap;align-items:center;gap:10px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.45}.hly-left p{margin:0;flex:1 1 260px}.hly-pick{display:flex;gap:10px;align-items:center;margin-bottom:10px}
 .hly-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.hly-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}.hly-card h4{margin:0;font-size:13px}.hly-card p{margin:0;font-size:12.5px;line-height:1.45;color:var(--ink-2)}
 .hly-paste{width:100%;min-height:140px;font-size:12px;resize:vertical}@media (max-width:700px){.hly-cols{grid-template-columns:minmax(0,1fr)}}`;document.head.appendChild(hlyCSS);

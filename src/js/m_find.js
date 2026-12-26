@@ -64,12 +64,13 @@ function itemName(it,isEdge,p){if(isEdge){const nm=id=>{const n=p.nodes.find(x=>
   return it.label||it.data?.host||kindName(it);}
 // True when an entry of an address field would no longer be an IPv4 or IPv6 address.
 function badAddr(f,v){return(f==='dns'||NET_ADDR.has(f))&&ipParts(v).some(({t})=>!ipv4(t)&&!isIPv6(t));}
-// Show a match: switch page, select it, centre on it (connectors on their midpoint), and open the
-// Data tab when the match is in a data field.
+// Show a match: switch page, select it, bring it into the middle (connectors with their label) at a size at which it can
+// be read, and open the Data tab when the match is in a data field and there is room beside the drawing.
 function focusItem(r){if(doc.active!==r.pi)switchPage(r.pi);selectOnly([r.item.id]);
-  if(r.isEdge){const p=pg(),a=p.nodes.find(n=>n.id===r.item.s.id),b=p.nodes.find(n=>n.id===r.item.t.id);if(a&&b){const ca=center(a),cb=center(b);centerOn({x:(ca.x+cb.x)/2,y:(ca.y+cb.y)/2,w:0,h:0});}}
-  else centerOn(r.item);
-  if(!r.fld.lab&&typeof propTab!=='undefined'){propTab[r.isEdge?'edge':'node']='data';openPanel('props');renderProps();}}
+  if(!r.fld.lab&&innerWidth>900){propTab[r.isEdge?'edge':'node']='data';openPanel('props');renderProps();}
+  let b=r.item;if(r.isEdge){const q=pointAt(edgeGeom(r.item).pts,r.item.labelPos??.5);b={x:q.x,y:q.y,w:0,h:0};}
+  // A view that is close enough keeps its zoom. What is larger than the canvas is shown whole.
+  const v=pg().view,s=svg.getBoundingClientRect(),whole=Math.min((s.width-60)/Math.max(b.w,1),(s.height-140)/Math.max(b.h,1));if(v.z<.8)v.z=1;v.z=clamp(Math.min(v.z,whole),.1,6);centerOn(b);}
 
 /* toolbar search box: every label, table cell, zone tag and data value */
 // Upper and lower case and accents make no difference: "zurich" finds "Zürich".
@@ -95,6 +96,32 @@ function findPages(q,byWord=false){const n=doc.pages.length,rows=[];for(let k=0;
 findNext=function(q,back){if(findIdx<0||findHome>=doc.pages.length)findHome=doc.active;const m=findPages(q);if(!m.length){toast('No matches');return;}findIdx=findIdx<0?(back?m.length-1:0):((findIdx+(back?-1:1))%m.length+m.length)%m.length;const{pi,item}=m[findIdx],other=pi!==doc.active;
   focusItem({pi,item,isEdge:!!item.s,fld:{lab:true}});toast(`Match ${findIdx+1} of ${m.length}`+(other||pi!==findHome?` · on “${doc.pages[pi].name}”`:''));};
 
+/* ---------- hits while typing: a short list below the box, chosen with the arrow keys or the mouse ---------- */
+// The input is a combobox and the list its listbox (WAI-ARIA): the focus stays in the input.
+const HITS=8,hitsEl=document.createElement('div');hitsEl.id='findHits';hitsEl.hidden=true;$('#findBox').appendChild(hitsEl);
+for(const[k,v]of Object.entries({role:'combobox','aria-autocomplete':'list','aria-expanded':'false','aria-controls':'findList',autocomplete:'off'}))$('#find').setAttribute(k,v);
+let hitRows=[],hitAt=-1,hitT=0;
+// The field of a hit that holds the text, as "IP address 10.0.20.5"; the value is left out where it is the name in the list.
+function hitField(it,isEdge,q){const t=foldText(q.trim()),F=itemFields(it,isEdge).filter(f=>String(f.v).trim()),T=F.map(f=>foldText(f.v)),k=T.indexOf(t)>=0?T.indexOf(t):T.findIndex(v=>v.includes(t));
+  // An address in another notation, a subnet, a tag, the type of the shape, or several words in different fields.
+  const f=F[k]||F.find(f=>addrQuery(t)&&(NET_ADDR.has(f.f)||/mac$/.test(f.f)))||(foldText(it.type).includes(t)?null:F.find(f=>foldText(f.v).includes(t.split(/\s+/)[0])));
+  if(!f)return foldText(it.type).includes(t)?'Type':'Tag';const v=String(f.v).replace(/\s+/g,' ').trim();return fieldName(f.f)+(f.f==='label'&&!isEdge?'':' '+(v.length>48?v.slice(0,47)+'…':v));}
+function hideHits(){clearTimeout(hitT);hitsEl.hidden=true;hitRows=[];hitAt=-1;const i=$('#find');i.setAttribute('aria-expanded','false');i.removeAttribute('aria-activedescendant');}
+function showHits(){const q=$('#find').value;if(!q.trim()||document.activeElement!==$('#find')){hideHits();return;}
+  findHome=doc.active;hitRows=findPages(q);hitAt=-1;$('#find').removeAttribute('aria-activedescendant');const n=hitRows.length;
+  hitsEl.innerHTML=`<div role="listbox" id="findList" aria-label="Hits">${hitRows.slice(0,HITS).map(({pi,item},k)=>{const e=!!item.s,p=doc.pages[pi];return`<div role="option" id="fh${k}" data-hit="${k}" aria-selected="false"><b>${esc(itemName(item,e,p).split('\n')[0])}</b><span class="hp">${esc(p.name)}</span><span class="hf">${esc(hitField(item,e,q))}</span></div>`;}).join('')}</div>${n>HITS?`<p>${n-HITS} more. Enter goes from one to the next.</p>`:n?'':'<p>Nothing found on any page.</p>'}`;
+  hitsEl.hidden=false;$('#find').setAttribute('aria-expanded',String(n>0));say(n?`${n} ${n===1?'hit':'hits'}`:'Nothing found');}
+function markHit(k){const L=[...hitsEl.querySelectorAll('[data-hit]')];if(!L.length)return;hitAt=(k+L.length)%L.length;L.forEach((o,i)=>o.setAttribute('aria-selected',String(i===hitAt)));L[hitAt].scrollIntoView({block:'nearest'});$('#find').setAttribute('aria-activedescendant',L[hitAt].id);}
+function goHit(k){const r=hitRows[k],n=hitRows.length;if(!r)return;findIdx=k;hideHits();focusItem({pi:r.pi,item:r.item,isEdge:!!r.item.s,fld:{lab:true}});toast(`Match ${k+1} of ${n}`);}
+$('#find').addEventListener('input',()=>{clearTimeout(hitT);hitT=setTimeout(showHits,90);});
+$('#find').addEventListener('blur',hideHits);markOnFocus($('#find'));
+// On the box and in the capture phase, so that a chosen hit wins over "Enter: next match" of the input.
+$('#findBox').addEventListener('keydown',e=>{const open=!hitsEl.hidden;if(e.key==='Enter'){if(open&&hitAt>=0){e.preventDefault();e.stopPropagation();goHit(hitAt);}else hideHits();}
+  else if((e.key==='ArrowDown'||e.key==='ArrowUp')&&$('#find').value.trim()){e.preventDefault();e.stopPropagation();if(!open)showHits();markHit(hitAt<0&&e.key==='ArrowUp'?-1:hitAt+(e.key==='ArrowDown'?1:-1));}
+  else if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();hideHits();}},true);
+hitsEl.addEventListener('mousedown',e=>e.preventDefault());   // the input keeps the focus, and the list stays until the click
+hitsEl.addEventListener('click',e=>{const o=e.target.closest('[data-hit]');if(o)goHit(+o.dataset.hit);});
+
 // Find & replace dialog. Options persist between sessions (localStorage patchbay.find). Preview
 // lists every change (up to 500 rows) with a checkbox to exclude it and highlights replacements
 // that would leave an invalid address; clicking a row shows the item. Replace applies the ticked
@@ -105,7 +132,7 @@ openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.pa
    <div class="fld"><span>Field</span><select id="fField" aria-label="Field"><option value="*">Any field</option><option value="label">Label</option><option value="cell">Table cell</option>${keys.map(k=>`<option value="${esc(k)}">${esc(fieldName(k))}</option>`).join('')}</select></div></div>
   <div class="row2"><div class="fld"><span>Scope</span><select id="fScope" aria-label="Scope"><option value="page">This page</option><option value="all">All pages</option><option value="sel">Selected items</option></select></div>
    <div class="fld"><span>Options</span><div style="display:flex;flex-wrap:wrap;gap:4px 12px"><label class="chk"><input type="checkbox" id="replCase"> Match case</label><label class="chk"><input type="checkbox" id="fWhole"> Whole value</label><label class="chk"><input type="checkbox" id="fRegex"> Regex</label><label class="chk"><input type="checkbox" id="fLocked"> Skip locked</label></div></div></div>
-  <p class="muted" style="margin:0" id="findMsg">Searches labels, table cells, zone tags and every data field (hostname, IP, gateway, DNS, MAC, VLAN, CIDR, DHCP, NAT, ports, owner, notes, ATT&amp;CK…) on shapes and connectors. Regex replacements can use $1, $2. One undo reverts a whole replace.</p>
+  <p class="muted" style="margin:0" id="findMsg" role="status">Searches labels, table cells, zone tags and every data field (hostname, IP, gateway, DNS, MAC, VLAN, CIDR, DHCP, NAT, ports, owner, notes, ATT&amp;CK…) on shapes and connectors. Regex replacements can use $1, $2. One undo reverts a whole replace.</p>
   <div id="fPrev" style="max-height:38vh;overflow:auto"></div>`,
   `<button class="btn" data-x>Close</button><button class="btn" id="findPrev">Preview</button><button class="btn" id="replGo">Replace all</button><button class="btn primary" id="findGo">Find next</button>`);
   const i=$('#findD'),r=$('#replD');let where=o0.where||'all',excluded=new Set(),fi=-1;
@@ -116,18 +143,20 @@ openFind=function(){const keys=dataKeysInUse();const o0=(()=>{try{return JSON.pa
   const opts=()=>{const o={where,field:$('#fField').value,scope:$('#fScope').value,cs:$('#replCase').checked,whole:$('#fWhole').checked,regex:$('#fRegex').checked,skipLocked:$('#fLocked').checked};LS.set('patchbay.find',JSON.stringify(o));return o;};
   const valid=()=>{try{findRegex(i.value||'x',opts());return true;}catch(err){$('#findMsg').textContent='Invalid regular expression: '+err.message;$('#fPrev').innerHTML='';return false;}};
   const stay=n=>n?` ${n} field${n>1?'s':''} with a fixed choice (Criticality, Status…) stay${n>1?'':'s'} as ${n>1?'they are':'it is'}.`:'';
-  const preview=()=>{if(!i.value){$('#fPrev').innerHTML='';return;}if(!valid())return;const rows=findAll(i.value,r.value,opts());fi=-1;
+  // A list of hits, until it is about replacing (Preview, or something typed in Replace with): then what a replacement would do.
+  let replacing=false;const preview=()=>{if(!i.value){$('#fPrev').innerHTML='';return;}if(!valid())return;const hits=!replacing&&!r.value,rows=findAll(i.value,hits?null:r.value,opts());fi=-1;
     if(!rows.length){$('#findMsg').textContent=rows.fixed?'Nothing to replace.'+stay(rows.fixed):'No matches.';$('#fPrev').innerHTML='';return;}
     const bad=rows.filter(x=>x.after!==x.before&&badAddr(x.fld.f,x.after)).length;
-    $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}. Untick a row to leave it alone.${stay(rows.fixed)}${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
-    $('#fPrev').innerHTML=`<table><thead><tr><th></th>${opts().scope==='all'?'<th>Page</th>':''}<th>Item</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${rows.slice(0,500).map((x,k)=>`<tr data-fr="${k}" style="cursor:pointer"><td><input type="checkbox" data-key="${esc(x.key)}" ${excluded.has(x.key)?'':'checked'} aria-label="Include"></td>${opts().scope==='all'?`<td>${esc(doc.pages[x.pi].name)}</td>`:''}<td>${esc(itemName(x.item,x.isEdge,doc.pages[x.pi]))}</td><td>${esc(fieldName(x.fld.f))}${x.fld.at?' '+esc(x.fld.at):''}</td><td class="mono">${esc(x.before)}</td><td class="mono"${badAddr(x.fld.f,x.after)&&x.after!==x.before?' style="color:var(--danger)" title="Not a valid address"':''}>${x.after===''?'<span class="muted">(empty)</span>':esc(x.after)}</td></tr>`).join('')}</tbody></table>${rows.length>500?`<p class="muted">Showing 500 of ${rows.length}.</p>`:''}`;
+    $('#findMsg').innerHTML=`${rows.length} match${rows.length>1?'es':''} in ${new Set(rows.map(x=>x.item.id)).size} item${rows.length>1?'s':''}.${hits?' Click a row to go there.':' Untick a row to leave it alone.'}${stay(rows.fixed)}${bad?` <b style="color:var(--danger)">${bad} replacement${bad>1?'s':''} would leave an invalid address.</b>`:''}`;
+    $('#fPrev').innerHTML=`<table><thead><tr>${hits?'':'<th></th>'}${opts().scope==='all'?'<th>Page</th>':''}<th>Item</th><th>Field</th>${hits?'<th>Value</th>':'<th>Before</th><th>After</th>'}</tr></thead><tbody>${rows.slice(0,500).map((x,k)=>`<tr data-fr="${k}" tabindex="0" style="cursor:pointer">${hits?'':`<td><input type="checkbox" data-key="${esc(x.key)}" ${excluded.has(x.key)?'':'checked'} aria-label="Include"></td>`}${opts().scope==='all'?`<td>${esc(doc.pages[x.pi].name)}</td>`:''}<td>${esc(itemName(x.item,x.isEdge,doc.pages[x.pi]))}</td><td>${esc(fieldName(x.fld.f))}${x.fld.at?' '+esc(x.fld.at):''}</td><td class="mono">${esc(x.before)}</td>${hits?'':`<td class="mono"${badAddr(x.fld.f,x.after)&&x.after!==x.before?' style="color:var(--danger)" title="Not a valid address"':''}>${x.after===''?'<span class="muted">(empty)</span>':esc(x.after)}</td>`}</tr>`).join('')}</tbody></table>${rows.length>500?`<p class="muted">Showing 500 of ${rows.length}.</p>`:''}`;
     $$('#fPrev input[data-key]').forEach(cb=>cb.onchange=()=>{cb.checked?excluded.delete(cb.dataset.key):excluded.add(cb.dataset.key);});
-    $$('#fPrev tr[data-fr]').forEach(tr=>tr.onclick=e=>{if(e.target.closest('input'))return;focusItem(rows[+tr.dataset.fr]);});};
+    // Where the dialog covers the drawing, it makes way for the hit.
+    $$('#fPrev tr[data-fr]').forEach(tr=>{tr.onclick=e=>{if(e.target.closest('input'))return;if(innerWidth<=900)closeDialog();focusItem(rows[+tr.dataset.fr]);};tr.onkeydown=e=>{if(e.key==='Enter'&&e.target===tr){e.preventDefault();tr.click();}};});};
   [i,r].forEach(x=>x.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')$('#findGo').click();if(e.key==='Escape')closeDialog();}));
-  r.addEventListener('input',()=>{if($('#fPrev').innerHTML)preview();});i.addEventListener('input',()=>{fi=-1;if($('#fPrev').innerHTML)preview();});
+  r.addEventListener('input',()=>{replacing=true;if($('#fPrev').innerHTML)preview();});let typed=0;i.addEventListener('input',()=>{fi=-1;clearTimeout(typed);typed=setTimeout(()=>{if(i.isConnected)preview();},120);});
   $$('#fWhere button').forEach(b=>b.onclick=()=>{where=b.dataset.w;segSync();if($('#fPrev').innerHTML)preview();});
   ['#fField','#fScope','#replCase','#fWhole','#fRegex','#fLocked'].forEach(s=>$(s).addEventListener('change',()=>{segSync();if($('#fPrev').innerHTML||i.value)preview();}));
-  $('#findPrev').onclick=preview;
+  $('#findPrev').onclick=()=>{replacing=true;preview();};
   $('#findGo').onclick=()=>{if(!i.value||!valid())return;const rows=findAll(i.value,null,opts());const items=[];const seen=new Set();for(const x of rows){const k=x.pi+'|'+x.item.id;if(!seen.has(k)){seen.add(k);items.push(x);}}
     if(!items.length){$('#findMsg').textContent='No matches.';return;}fi=(fi+1)%items.length;focusItem(items[fi]);$('#findMsg').textContent=`Match ${fi+1} of ${items.length} (${fieldName(items[fi].fld.f)}: ${items[fi].before})`;};
   $('#replGo').onclick=()=>{if(!i.value||!valid())return;const all=findAll(i.value,r.value,opts()),rows=all.filter(x=>!excluded.has(x.key)&&x.after!==x.before);

@@ -59,6 +59,24 @@ const step = async (name, f) => { const t = Date.now(); await f(); console.log(`
     assert.deepEqual(r, { x: 0, on: false }); });
   await step('delete goes to the trash and comes back', async () => {
     const r = await b.page.evaluate(async () => { const l = (await srvApi('GET', '/diagrams')).data, id = l.find(x => /copy/.test(x.title)).id; await srvApi('DELETE', '/diagrams/' + id); const gone = (await srvApi('GET', '/diagrams')).data.length; await srvApi('POST', '/trash/' + id + '/restore'); return [l.length, gone, (await srvApi('GET', '/diagrams')).data.length]; }); assert.deepEqual(r, [2, 1, 2]); });
+  // A third browser window with nothing in it, as somebody opens the page for the first time.
+  const c = await openApp(browser, { url, ignore, empty: true }); await signIn(c.page); const P = c.page, tpl = id => P.evaluate(id => { addTemplate(TEMPLATES.find(t => t.id === id), 'replace'); }, id);
+  const onServer = title => P.evaluate(async t => { const m = (await srvApi('GET', '/diagrams')).data.filter(x => x.title === t); if (!m.length) return null; const d = (await srvApi('GET', '/diagrams/' + m[0].id)).data; return [m.length, d.pages[0].nodes.length, 'demo' in d]; }, title);
+  await step('undo into another diagram never writes over the one on the server, in both directions', async () => {
+    await tpl('office'); await P.evaluate(() => openExamples()); await P.evaluate(() => { document.querySelector('#btnAddPage').click(); }); await tpl('rack'); await P.keyboard.press('Control+s'); await status(P, /version 1$/); await P.evaluate(() => { pg().nodes[1].label = 'worked on'; commit(); }); await status(P, /version 2$/); const was = await onServer('Rack elevation');
+    for (let i = 0; i < 4; i++) await P.evaluate(() => undo()); assert.equal(await P.evaluate(() => doc.title), 'Office network'); await status(P, /Not on the server/); await P.waitForTimeout(3000); assert.deepEqual(await onServer('Rack elevation'), was); assert.equal(await onServer('Office network'), null);
+    await P.keyboard.press('Control+s'); await status(P, /version 1$/); const office = await onServer('Office network'); for (let i = 0; i < 4; i++) await P.evaluate(() => redo()); assert.equal(await P.evaluate(() => doc.title), 'Rack elevation'); await P.waitForTimeout(3000); assert.deepEqual(await onServer('Office network'), office); assert.deepEqual(await onServer('Rack elevation'), was); });
+  await step('a diagram that is on no server is kept when one from the server is opened', async () => {
+    await P.evaluate(() => { newWorkspace(); buildFromText('only -> here', false); doc.title = 'Local work'; commit(); }); await P.evaluate(async () => { const m = (await srvApi('GET', '/diagrams')).data.find(x => x.title === 'Rack elevation'); await srvOpen(m.id); }); await P.waitForFunction(() => /Local work.*is kept/.test(document.querySelector('.toast')?.textContent));
+    assert.deepEqual(await P.evaluate(() => libDocs().map(l => l.name).filter(n => n === 'Local work')), ['Local work']); });
+  await step('looking back and forth between two copies costs none of the others, and what the server has makes none', async () => {
+    for (const t of ['Alpha', 'Beta', 'Gamma']) await P.evaluate(t => { newWorkspace(); buildFromText(t + ' -> x', false); doc.title = t; commit(); }, t); await P.evaluate(() => newWorkspace()); const names = () => P.evaluate(() => libDocs().map(l => l.name).sort()), had = await names();
+    for (let i = 0; i < 7; i++) for (const t of ['Beta', 'Gamma']) { await P.evaluate(() => openSaved()); await P.click(`.dlg tr:has-text("${t}") [data-open]`); await P.waitForFunction(t => doc.title === t, t); } assert.deepEqual(await names(), had);
+    await P.evaluate(async () => { const m = (await srvApi('GET', '/diagrams')).data.find(x => x.title === 'Rack elevation'); await srvOpen(m.id); newWorkspace(); }); assert.deepEqual(await names(), had); });
+  await step('an example that was saved belongs to the user, also after undo', async () => {
+    await P.evaluate(() => { openExamples(); pg().nodes[0].label = 'changed'; commit(); }); await P.keyboard.press('Control+s'); await status(P, /version 1$/); await P.keyboard.press('Control+z'); await status(P, /version 2$/); assert.equal((await onServer('Examples'))[2], false); const n = await P.evaluate(() => doc.pages.length);
+    await P.click('#btnAddPage'); assert.equal(await P.evaluate(() => doc.pages.length), n + 1); await status(P, /version 3$/); });
+  await c.close();
   if (box) {
     await step('five 24 MB diagrams saved at once fit in the container', async () => {
       const r = await b.page.evaluate(async () => { const doc = JSON.stringify({ app: 'patchbay', title: 'big', pages: [{ nodes: [{ src: 'x'.repeat(24 << 20) }], edges: [] }] }); const made = await Promise.all([1, 2, 3, 4, 5].map(() => srvApi('POST', '/diagrams', `{"doc":${doc}}`).then(r => r.data.id, e => 'failed: ' + e.message)));

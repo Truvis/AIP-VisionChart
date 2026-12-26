@@ -4,23 +4,28 @@ Measured with [`tools/measure.js`](../tools/measure.js) on networks of 25-device
 trunks and labels. Pan, zoom and drag are the median time from an input event to the painted frame; the others
 are the duration of the action. Milliseconds, lower is better.
 
-| Shapes | Links | Pan | Zoom | Drag a shape | Drag a zone | Find | Check diagram | Open |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 99 | 16 | 17 | 16 | 17 | 1 | 6 | 89 |
-| 500 | 499 | 16 | 40 | 13 | 18 | 3 | 25 | 282 |
-| 1000 | 999 | 22 | 102 | 30 | 32 | 3 | 39 | 491 |
-| 2000 | 1999 | 46 | 148 | 47 | 48 | 6 | 109 | 877 |
+| Shapes | Links | Pan | Zoom | Drag a shape | Drag a zone | Find | Check diagram | Open | Export SVG |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 99 | 16 | 17 | 15 | 16 | 2 | 7 | 74 | 23 |
+| 500 | 499 | 16 | 29 | 16 | 21 | 4 | 18 | 265 | 63 |
+| 1000 | 999 | 16 | 54 | 30 | 36 | 8 | 40 | 470 | 98 |
+| 2000 | 1999 | 36 | 116 | 50 | 52 | 11 | 81 | 925 | 179 |
 
 The previous version, same script, same machine:
 
-| Shapes | Pan | Zoom | Drag a shape | Drag a zone | Find | Check diagram | Open |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 31 | 37 | 41 | 27 | 8 | 7 | 80 |
-| 500 | 147 | 162 | 136 | 117 | 94 | 121 | 413 |
-| 1000 | 307 | 268 | 275 | 295 | 206 | 279 | 729 |
-| 2000 | 724 | 738 | 692 | 819 | 929 | 934 | 1816 |
+| Shapes | Pan | Zoom | Drag a shape | Drag a zone | Find | Check diagram | Open | Export SVG |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 17 | 17 | 17 | 16 | 2 | 6 | 65 | 8 |
+| 500 | 16 | 26 | 17 | 17 | 11 | 20 | 210 | 20 |
+| 1000 | 18 | 55 | 23 | 29 | 6 | 37 | 415 | 32 |
+| 2000 | 38 | 108 | 62 | 51 | 11 | 82 | 852 | 58 |
 
-Conditions: Chromium 159, headless, 1440 × 900, on a 4-core virtual machine **without a GPU**, one run each.
+Panning, zooming and dragging are nearly as fast as before. Opening takes a tenth to a quarter longer, and an SVG three times as long,
+because the ways of the cables and the places of their labels are worked out for the file as well. Single measurements on a busier machine:
+typing a name on a page with 1000 shapes and 500 cables took 66 ms per picture instead of 33, dragging a rack with 40 devices and 400 patch
+cords 142 instead of 74, and a single device in it 33 instead of 23.
+
+Conditions: Chromium 159, headless, 1440 × 900, on a 4-core virtual machine **without a GPU**, the mean of two runs.
 Treat them as a comparison, not as what your computer will do: what remains of pan and zoom is mostly painting,
 which a GPU does much faster.
 

@@ -48,6 +48,9 @@ function findSlot(r,U,from='bottom',p=pg(),except,near){const occ=occupancy(r,p,
 // Snap a device into slot s: full rack width minus the rails, U × 20 px tall, at the rack scale.
 function placeAt(r,n,s){const k=rackK(r);n.x=r.x+20*k;n.w=r.w-40*k;n.y=r.y+RACK_TOP*k+s*RU*k;n.h=devU(n)*RU*k;}
 function rackFree(r,p=pg()){return occupancy(r,p).filter(x=>!x).length;}
+// How full a rack is, in words, with the numbers of the free units: "U1–U8, U12".
+function rackUnits(r){const occ=occupancy(r),u=occ.length,free=[];occ.forEach((x,s)=>{if(x)return;const n=u-s,l=free[free.length-1];if(l&&l[0]===n+1)l[0]=n;else free.push([n,n]);});const k=occ.filter(x=>!x).length,d=devicesIn(r).length;
+  return`<p class="muted mono" style="margin:0">${u-k}U used of ${u}U · ${k}U free · ${d} device${d===1?'':'s'}</p>${k&&k<u?`<p class="muted mono" style="margin:4px 0 0">Free: ${free.reverse().map(([a,b])=>a===b?'U'+a:`U${a}–U${b}`).join(', ')}</p>`:''}`;}
 // Insert a library device into the first free run of its height (from the bottom by default).
 // When the rack has enough free units but not in one block, the message suggests Stack.
 function insertIntoRack(r,libId,from='bottom'){const it=LIB.find(i=>i.id===libId);if(!it||!isRack(r))return null;const n=makeNode(it,0,0);const U=devU(n);const s=findSlot(r,U,from);
@@ -78,9 +81,10 @@ const _apY0=applyProp;applyProp=function(scope,key,val){_apY0(scope,key,val);if(
 const _rpY0=renderProps;renderProps=function(){_rpY0.apply(this,arguments);const body=$('#propBody');const ns=selNodes();if(!body||!ns.length)return;
   if(ns.every(n=>n.kind==='rackdev')){const seg_=body.querySelector('.seg [data-k="style.u"]')?.closest('.seg');if(seg_){const v=common(ns,'style.u');seg_.outerHTML=sel_('n','style.u',ns,Array.from({length:12},(_,i)=>[i+1,(i+1)+'U']));}
     const one=ns.length===1?ns[0]:null,r=one&&rackOf(one);if(r&&propTab.node==='style')body.querySelector('.sec')?.insertAdjacentHTML('afterend',`<div class="sec"><h4>Position</h4><p class="muted mono" style="margin:0">${esc(r.label||'Rack')} · U${uLabel(r,one)}${devU(one)>1?'–U'+(uLabel(r,one)+devU(one)-1):''} (${devU(one)}U)</p></div>`);}
-  if(ns.length===1&&isRack(ns[0])&&propTab.node==='style'){const r=ns[0];const used=unitsOf(r)-rackFree(r);const opts=LIB.filter(i=>i.kind==='rackdev').sort((a,b)=>a.h-b.h||a.name.localeCompare(b.name));
-    body.querySelector('.sec')?.insertAdjacentHTML('afterend',`<div class="sec" id="rackSec"><h4>Rack contents</h4><p class="muted mono" style="margin:0">${used}U used of ${unitsOf(r)}U · ${unitsOf(r)-used}U free · ${devicesIn(r).length} devices</p>
-      <div class="row"><span class="lbl">Insert</span><select id="rackIns" aria-label="Device to insert"><option value="">Choose a device…</option>${opts.map(i=>`<option value="${i.id}">${esc(i.name)} (${Math.round(i.h/RU)}U)</option>`).join('')}</select></div>
+  if(ns.length===1&&isRack(ns[0])&&propTab.node==='data')body.insertAdjacentHTML('afterbegin',`<div class="sec" id="rackUnits"><h4>Rack units</h4>${rackUnits(ns[0])}</div>`);
+  if(ns.length===1&&isRack(ns[0])&&propTab.node==='style'){const r=ns[0];const opts=LIB.filter(i=>i.kind==='rackdev').sort((a,b)=>a.h-b.h||a.name.localeCompare(b.name));
+    body.querySelector('.sec')?.insertAdjacentHTML('afterend',`<div class="sec" id="rackSec"><h4>Rack contents</h4>${rackUnits(r)}
+      <div class="row"><span class="lbl">Insert</span><select id="rackIns" data-draft aria-label="Device to insert"><option value="">Choose a device…</option>${opts.map(i=>`<option value="${i.id}">${esc(i.name)} (${Math.round(i.h/RU)}U)</option>`).join('')}</select></div>
       <div class="row2"><button class="btn" data-rack="ins-bottom">Insert at bottom</button><button class="btn" data-rack="ins-top">Insert at top</button></div>
       <div class="row2"><button class="btn" data-rack="stack-bottom">Stack ↓ bottom</button><button class="btn" data-rack="stack-top">Stack ↑ top</button></div>
       <div class="row2"><button class="btn" data-rack="blanks">Fill with blanks</button><button class="btn" data-rack="noblanks">Remove blanks</button></div></div>`);}};
@@ -114,16 +118,16 @@ const rackHeight=r=>(36+unitsOf(r)*RU)*rackK(r);
 function rackSlots(r,p=pg(),geo){const g=geo||r;const k=Math.min(5,Math.max(.3,+(geo&&geo.rk)||rackK(r)));return devicesIn(r,p).map(n=>({n,slot:Math.round((n.y-g.y-RACK_TOP*k)/(RU*k))}));}
 function relayRack(r,slots){for(const{n,slot}of slots)placeAt(r,n,clamp(slot,0,Math.max(0,unitsOf(r)-devU(n))));}
 // Scale a rack about its centre line and re-seat every device at the same slots.
-function setRackScale(r,k,anchor='top'){k=Math.min(5,Math.max(.3,k));const slots=rackSlots(r);const cx=r.x+r.w/2;const w0=r.w,k0=rackK(r);r.style.rk=Math.round(k*1000)/1000;r.w=Math.round(w0*k/k0);r.x=Math.round(cx-r.w/2);r.h=Math.round(rackHeight(r));relayRack(r,slots);}
+function setRackScale(r,k,anchor='top'){k=Math.min(5,Math.max(.3,k));const slots=rackSlots(r),corners=holdCorners([r.id]);const cx=r.x+r.w/2;const w0=r.w,k0=rackK(r);r.style.rk=Math.round(k*1000)/1000;r.w=Math.round(w0*k/k0);r.x=Math.round(cx-r.w/2);r.h=Math.round(rackHeight(r));relayRack(r,slots);corners();}
 // While a rack is being resized by its handles, the scale follows the width and the devices
 // follow the rack.
 svg.addEventListener('pointermove',()=>{if(typeof op==='undefined'||!op||op.type!=='resize')return;const r=nodeById(op.id);if(!isRack(r))return;
   if(!op._rk){const g={x:op.o.x,y:op.o.y,w:op.o.w,rk:rackK(r)};op._rk={k0:rackK(r),w0:op.o.w,slots:rackSlots(r,pg(),g)};}
-  const k=Math.min(5,Math.max(.3,op._rk.k0*r.w/op._rk.w0));r.style.rk=Math.round(k*1000)/1000;r.y=op.o.y;r.h=Math.round(rackHeight(r));relayRack(r,op._rk.slots);requestRender();});
-// Typing a rack's width or height in the inspector scales it the same way.
-const _apR0=applyProp;applyProp=function(scope,key,val){const racks=(key==='w'||key==='h')?selNodes().filter(isRack):[];const before=racks.map(r=>({r,w:r.w,h:r.h,slots:rackSlots(r)}));const out=_apR0.apply(this,arguments);
+  const k=Math.min(5,Math.max(.3,op._rk.k0*r.w/op._rk.w0));r.style.rk=Math.round(k*1000)/1000;r.y=op.o.y;r.h=Math.round(rackHeight(r));relayRack(r,op._rk.slots);if(op.corners)op.corners();requestRender();});
+// Typing a rack's width or height in the inspector scales it the same way. (For every shape: a line's corner beside it goes along.)
+const _apR0=applyProp;applyProp=function(scope,key,val){const corners=scope==='n'&&/^(w|h|style\.(u|units))$/.test(key)?holdCorners(selNodes().map(n=>n.id)):null;const racks=(key==='w'||key==='h')?selNodes().filter(isRack):[];const before=racks.map(r=>({r,w:r.w,h:r.h,slots:rackSlots(r)}));const out=_apR0.apply(this,arguments);
   for(const b of before){const r=b.r;const k0=rackK(r);const k=key==='w'?k0*r.w/b.w:k0*r.h/b.h;r.style.rk=Math.round(Math.min(5,Math.max(.3,k))*1000)/1000;if(key==='h')r.w=Math.round(b.w*rackK(r)/k0);r.h=Math.round(rackHeight(r));relayRack(r,b.slots);}
-  if(before.length)requestRender();return out;};
+  if(corners)corners();if(before.length)requestRender();return out;};
 // Context menu presets for rack size: 75 %, 100 %, 150 % and 200 %.
 const _ocRS=openCtx;openCtx=function(x,y,hit){const sm=showMenu;showMenu=function(items,...r){showMenu=sm;const ns=selNodes();if(ns.length===1&&isRack(ns[0])){const R=ns[0];const k=rackK(R);
     const sizes=[['Small',.75],['Normal',1],['Large',1.5],['Extra large',2]];const i=items.findIndex(it=>it&&it.h==='Rack');const extra=[{h:'Rack size'},...sizes.map(([l,v])=>({l:`${l} (${Math.round(v*100)}%)`,ck:()=>Math.abs(rackK(R)-v)<.01,a:()=>{setRackScale(R,v);commit();requestRender();toast(`Rack and its ${devicesIn(R).length} device${devicesIn(R).length===1?'':'s'} scaled to ${Math.round(v*100)}%`);}}))];

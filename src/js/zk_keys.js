@@ -46,8 +46,8 @@ const KCMDS=[
  {id:'open',g:'File',l:'Open file',d:['Ctrl+O'],a:()=>fileAny.click()},{id:'export',g:'File',l:'Export & download',d:['Ctrl+E'],a:()=>openExport()},
  {id:'print',g:'File',l:'Print',d:['Ctrl+P'],a:()=>{if(!STANDALONE)return false;printDiagram(false);}},
  {id:'newPage',g:'Pages',l:'New page',d:[],a:()=>$('#btnAddPage').click()},{id:'nextPage',g:'Pages',l:'Next page',d:['Alt+PageDown'],a:()=>nextPage(1)},{id:'prevPage',g:'Pages',l:'Previous page',d:['Alt+PageUp'],a:()=>nextPage(-1)},
- {id:'back',g:'Pages',l:'Back (after drilling into an item)',d:['Alt+ArrowLeft'],a:()=>{if(!navStack.length)return false;goBack();}},
- {id:'group',g:'Arrange',l:'Group',d:['Ctrl+G'],a:()=>groupSel()},{id:'ungroup',g:'Arrange',l:'Ungroup',d:['Ctrl+Shift+G'],a:()=>ungroupSel()},{id:'lock',g:'Arrange',l:'Lock / unlock',d:['Ctrl+L'],a:()=>lockSel()},
+ {id:'back',g:'Pages',l:'Back (after drilling into an item)',d:['Alt+ArrowLeft'],a:()=>{if(!lastJump())return false;goBack();}},
+ {id:'group',g:'Arrange',l:'Group',d:['Ctrl+G'],a:()=>groupSel()},{id:'ungroup',g:'Arrange',l:'Ungroup',d:['Ctrl+Shift+G','Ctrl+Shift+U'],a:()=>ungroupSel()},{id:'lock',g:'Arrange',l:'Lock / unlock',d:['Ctrl+L'],a:()=>lockSel()},
  {id:'front',g:'Arrange',l:'Bring to front',d:['Ctrl+Shift+]'],a:()=>zOrder('front')},{id:'fwd',g:'Arrange',l:'Bring forward',d:['Ctrl+]'],a:()=>zOrder('fwd')},
  {id:'bwd',g:'Arrange',l:'Send backward',d:['Ctrl+['],a:()=>zOrder('bwd')},{id:'back2',g:'Arrange',l:'Send to back',d:['Ctrl+Shift+['],a:()=>zOrder('back')},
  {id:'bold',g:'Arrange',l:'Bold',d:['Ctrl+B'],a:()=>{if(!S1().length)return false;toggleStyle('bold');}},{id:'italic',g:'Arrange',l:'Italic',d:['Ctrl+I'],a:()=>{if(!S1().length)return false;toggleStyle('italic');}},
@@ -79,10 +79,28 @@ function rebuildKeys(){keyMap=new Map();for(const c of KCMDS)for(const k of keys
   TOOLS.forEach(t=>{t[2]=keyLabel(keysOf('tool.'+t[0])[0]||'')||'no key';});try{renderTools();$$('#tools [data-tool]').forEach(b=>{const t=TOOLS.find(x=>x[0]===b.dataset.tool);const ks=keysOf('tool.'+b.dataset.tool);b.title=`${t[1]} (${ks.length?ks.map(keyLabel).join(' / '):'no key'})`;});}catch(_){}}
 function saveKeys(){for(const id of Object.keys(keyOver))if(JSON.stringify(keyOver[id])===JSON.stringify(KCMD[id].d))delete keyOver[id];LS.set('patchbay.keys',JSON.stringify(keyOver));rebuildKeys();}
 rebuildKeys();
+// After a cable was drawn from a socket the device stays selected for the next one, but what is typed now is the name of the cable: until
+// the next press, or until something else is selected.
+let lastLine=null;const lineIsLast=e=>{lastLine={id:e.id,sel:[...sel].join()};},theLastLine=()=>lastLine&&lastLine.sel===[...sel].join()&&edgeById(lastLine.id)||null;
+window.addEventListener('pointerdown',()=>{lastLine=closedText=null;},true);
+// What ends the text that Enter has closed (closedText): every key that is not part of writing.
+const altGr=e=>!!(e.getModifierState&&e.getModifierState('AltGraph'));
+window.addEventListener('keydown',e=>{if(closedText&&!/^(Shift|Control|Alt|Meta|AltGraph|CapsLock|Dead|Process|Unidentified|Enter)$/.test(e.key)&&(e.key.length>1||(e.ctrlKey||e.metaKey||e.altKey)&&!altGr(e)))closedText=null;},true);
+// With exactly one shape or line picked by mouse or touch, a letter or digit starts its text and replaces the old one, as in Visio,
+// draw.io and Excalidraw. The single-letter keys of the tools work when nothing or more than one thing is selected, and always for
+// people who go through the shapes with Tab (html.kbd): there C, Tab, Enter connects two, and Enter or F2 edits. A key that was given
+// to a command under Customise shortcuts stays with it. With an input method the first key goes on to the open editor.
+// Right after Enter has closed a text, the next words, or another Enter, go on with it on a new line.
+function typeToName(e){const ime=e.key==='Process',alt=e.ctrlKey||e.altKey,line=!!closedText&&e.key==='Enter'&&!e.shiftKey;if(e.metaKey||alt&&!altGr(e)||!ime&&!line&&!/^[\p{L}\p{N}]$/u.test(e.key))return false;
+  if(tool!=='select'||sel.size!==1||op||ui.painter||floatEl||$('#quick')||document.documentElement.classList.contains('kbd'))return false;
+  const k=comboOf(e),id=keyMap.get(k),o=theLastLine()||selNodes()[0]||selEdges()[0];if(!o||id&&(alt||keyOver[id]&&!KCMD[id].d.includes(k)))return false;
+  const more=closedText&&closedText.id===o.id?closedText:null;if(line&&!more)return false;closedText=null;
+  closePop();editLabel(o,!o.kind,o.kind==='table'?more&&more.cell||[0,0]:undefined);if(!ui.editing)return false;const t=(more&&ed_.value?ed_.value+'\n':'')+(ime||line?'':e.key);if(more)ui.editing.more=true;
+  if(!ime)e.preventDefault();if(!ime||more){ed_.value=t;ed_.setSelectionRange(t.length,t.length);}return true;}
 // The dispatcher. Ignored while typing in a field, while presenting, while a dialog is open, while
 // the editor is capturing a new key, on fixed keys, and for Enter / Space on a focused button or
 // link (they activate it) or menu navigation keys while a menu is open.
-window.addEventListener('keydown',e=>{if(e.defaultPrevented||keyCapture)return;if(isTyping(e.target)||presenting||document.querySelector('.scrim'))return;const k=comboOf(e);if(!k||KEY_FIXED.has(k))return;
+window.addEventListener('keydown',e=>{if(e.defaultPrevented||keyCapture)return;if(keepsKey(e)||presenting||document.querySelector('.scrim'))return;if(typeToName(e)){e.stopImmediatePropagation();return;}const k=comboOf(e);if(!k||KEY_FIXED.has(k))return;
   if((k==='Enter'||k==='Space')&&e.target.closest&&e.target.closest('button,a,summary,[role=menuitem],[role=tab],[role=button]'))return;
   if(document.querySelector('.menu')&&['Enter','ArrowUp','ArrowDown','Home','End'].includes(k))return;
   const id=keyMap.get(k);if(!id){if(keyDefaults.has(k))e.stopImmediatePropagation();return;}
@@ -98,9 +116,10 @@ const MENU_KEYCMD={'Undo':'undo','Redo':'redo','Cut':'cut','Copy':'copy','Paste'
 const _smK0=showMenu;showMenu=function(items,...r){items=items.map(it=>{if(!it||typeof it!=='object'||!it.l)return it;const id=MENU_KEYCMD[it.l];if(!id||!KCMD[id])return it;const k=keysOf(id)[0];return Object.assign({},it,{k:k?esc(keyLabel(k)):''});});return _smK0.call(this,items,...r);};
 (function(){const hp=MENUS[6]&&MENUS[6][1];if(!hp)return;MENUS[6][1]=()=>{const a=hp();const i=a.findIndex(x=>x&&x.l==='Shortcuts & gestures');a.splice(i>=0?i+1:a.length,0,{l:'Customise shortcuts…',a:()=>openKeymap()});return a;};})();
 /* help dialog lists the live keys */
-openHelp=function(){const rows=KCMDS.filter(c=>keysOf(c.id).length).map(c=>[c.l,keysOf(c.id).map(keyLabel).join(' / ')]);rows.push(['Next / previous shape (canvas focused)','Tab / ⇧Tab'],['Connect without a mouse',`${keyLabel(keysOf('tool.connect')[0]||'')}, Tab, Enter`],['Leave the canvas','Esc, Tab'],['Nudge','Arrows (⇧ = grid step)'],['Cancel / clear','Esc'],['Pan','Space-drag'],['Constrain move / free rotate','⇧ while dragging']);
-  const Tg=[['Pinch','Zoom'],['One-finger drag on empty canvas','Pan'],['Tap library shape','Add at centre'],['Hold and drag library shape','Drop where you want'],['Long-press','Context menu'],['Double-tap','Edit label, or quick-insert on empty canvas'],['Drag blue arrow','Connect to another shape'],['Tap blue arrow','Clone shape in that direction, connected']];
-  const d=openDialog('Shortcuts & gestures',`<div><div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><h4 style="margin:0;font-family:var(--f-cond);flex:1">Keyboard</h4><button class="btn" id="kmOpen">Customise…</button></div><div class="kbd-grid">${rows.map(([a,b])=>`<div><span>${esc(a)}</span><kbd>${esc(b)}</kbd></div>`).join('')}</div></div><div><h4 style="margin:0 0 8px;font-family:var(--f-cond)">Touch</h4><div class="kbd-grid">${Tg.map(([a,b])=>`<div><span>${a}</span><span class="muted">${b}</span></div>`).join('')}</div></div>`,'');
+openHelp=function(){const rows=KCMDS.filter(c=>keysOf(c.id).length).map(c=>[c.l,keysOf(c.id).map(keyLabel).join(' / ')]);
+  rows.push(['Name the selected shape or line','Just type'],['Finish a text','Enter or Esc'],['Next line of a text','⇧Enter, or Enter and type on'],['Copy a shape',IS_MAC?'⌥-drag':'Ctrl-drag or Alt-drag'],['Next / previous shape (canvas focused)','Tab / ⇧Tab'],['Connect without a mouse',`${keyLabel(keysOf('tool.connect')[0]||'')}, Tab, Enter`],['Leave the canvas','Esc, Tab'],['Nudge','Arrows (⇧ = grid step)'],['Move the longest piece of a selected elbow line','Arrows'],['Close a menu, then clear the selection','Esc'],['Pan','Space-drag'],['Constrain move / free rotate','⇧ while dragging']);
+  const Tg=[['Pinch','Zoom'],['One-finger drag','Move the view'],['Tap a shape, then drag it','Move the shape'],['Connector tool: tap two shapes','Connect them'],['Tap library shape','Add at centre'],['Hold and drag library shape','Drop where you want'],['Long-press','Context menu'],['Double-tap','Edit label, or quick-insert on empty canvas'],['Drag blue arrow','Connect to another shape'],['Tap blue arrow','Clone shape in that direction, connected']];
+  const d=openDialog('Shortcuts & gestures',`<div><div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><h4 style="margin:0;font-family:var(--f-cond);flex:1">Keyboard</h4><button class="btn" id="kmOpen">Customise…</button></div><div class="kbd-grid">${rows.map(([a,b])=>`<div><span>${esc(a)}</span><kbd>${esc(b)}</kbd></div>`).join('')}</div><p class="muted" style="margin:8px 0 0">With one shape or line selected by mouse or touch, letters and digits are its text. The letter keys of the tools work when nothing or several things are selected.</p></div><div><h4 style="margin:0 0 8px;font-family:var(--f-cond)">Touch</h4><div class="kbd-grid">${Tg.map(([a,b])=>`<div><span>${a}</span><span class="muted">${b}</span></div>`).join('')}</div></div>`,'');
   d.querySelector('#kmOpen').onclick=()=>openKeymap();};
 /* the editor */
 let keyCapture=null,kmQuery='';

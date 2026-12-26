@@ -142,4 +142,4 @@ function openPicture(f){openImageImport(f);}
 // The answer of an AI chat: often a code block with words around it.
 function importAnswer(t){t=String(t).trim();const m=t.match(/```([\w-]*)[^\n]*\n([\s\S]*?)```/);const lang=m?m[1].toLowerCase():'',s=m?m[2].trim():t;closeDialog();
   if(/^ya?ml$/.test(lang)||/^visionchart:\s*homelab/m.test(s)||!lang&&/^(title|devices|vlans):/m.test(s))return openYamlImport(s,'the answer');const notes=[...s.matchAll(/^\s*%%\s*note:\s*(.+)$/gmi)].map(x=>x[1]);
-  return importText(s,({mermaid:'answer.mmd',dot:'answer.dot',graphviz:'answer.dot',plantuml:'answer.puml',puml:'answer.puml',d2:'answer.d2',csv:'answer.csv',json:'answer.json'})[lang]||'').then(()=>{if(notes.length){noteColumn(pg(),notes,pg().activeLayer);commit();refreshAll();}});}
+  const was=hist.cur;return importText(s,({mermaid:'answer.mmd',dot:'answer.dot',graphviz:'answer.dot',plantuml:'answer.puml',puml:'answer.puml',d2:'answer.d2',csv:'answer.csv',json:'answer.json'})[lang]||'').then(()=>{if(notes.length&&hist.cur!==was){noteColumn(pg(),notes,pg().activeLayer);commit();refreshAll();}});}

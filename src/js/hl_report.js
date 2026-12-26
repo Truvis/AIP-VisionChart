@@ -37,16 +37,19 @@ function vrAppTheme(){const cs=getComputedStyle(document.documentElement);const 
   const bgs=[t.bg,t.panel,t.chip];for(const k of['text','muted','faint','link','accent','hw','tcp','udp','wan'])t[k]=vrEnsure(t[k],bgs,t.dark?'#ffffff':'#000000');return t;}
 // Poster sections that can be turned off, and the redaction options.
 const VR_SECTIONS=[['networks','Networks'],['legend','Legend'],['edge','Internet, router, firewall and switch'],['devices','Devices'],['hosts','Servers, VMs and containers'],['forwards','Open to the internet'],['cloud','Cloud services'],['racks','Racks'],['pictures','Pages as pictures']];
-const VR_REDACT=[['domain','Domain names → redacted.com'],['publicip','Public IP addresses'],['allip','All IP addresses (keeps the last number)'],['mac','MAC addresses'],['ssid','Wi-Fi network names'],['owner','Owners and e-mail addresses (your author line stays)']];
+const VR_REDACT=[['notes','Notes and sticky notes'],['domain','Domain names → redacted.com'],['publicip','Public IP addresses'],['allip','All IP addresses (keeps the last number)'],['lastip','The last number of the addresses, too'],['host','Host names → host-1, host-2…'],['mac','MAC addresses'],['ssid','Wi-Fi network names'],['owner','Names of people and e-mail addresses (the author stays)']];
+// The same in the line at the foot of a report.
+const VR_HIDDEN={domain:'domain',publicip:'public IPs',allip:'IP addresses',host:'host names',mac:'MACs',ssid:'Wi-Fi names',owner:'names of people',notes:'notes'};
 // Which sections each style uses (the styles themselves are in hl_board.js).
 const VR_STYLE_SECTIONS={board:['edge','hosts','devices','networks','forwards','legend'],poster:VR_SECTIONS.map(s=>s[0]),catalogue:[],ipplan:[]};
-// Defaults: architecture board in the midnight palette, whole document, 1.5× export scale, every section, and redaction of the
-// domain, public IPs, MAC addresses, SSIDs and owners (all private IPs are kept by default).
-const VR_DEFAULT={style:'board',theme:'midnight',flows:true,scope:'all',scale:'1.5',sections:Object.fromEntries(VR_SECTIONS.map(([k])=>[k,true])),redact:{domain:true,publicip:true,allip:false,mac:true,ssid:true,owner:true},pictures:null};
-// Saved poster settings (localStorage patchbay.visualReport) merged over the defaults.
+// Defaults: architecture board in light colours, because the first button makes a PDF and people print it, whole document, 1.5× export
+// scale, every section, and redaction of the domain, public IPs, MAC addresses, SSIDs and owners (private IPs and host names are kept by
+// default).
+const VR_DEFAULT={style:'board',theme:'light',flows:true,scope:'all',scale:'1.5',sections:Object.fromEntries(VR_SECTIONS.map(([k])=>[k,true])),redact:{domain:true,publicip:true,allip:false,lastip:false,host:false,mac:true,ssid:true,owner:true,notes:false},pictures:null};
+// Saved poster settings (localStorage patchbay.visualReport) merged over the defaults. The pages are the choice of all reports (repScope).
 function vrSettings(){let s={};try{s=JSON.parse(LS.get('patchbay.visualReport')||'{}')||{};}catch(_){}const o=Object.assign({},VR_DEFAULT,s);o.sections=Object.assign({},VR_DEFAULT.sections,s.sections||{});o.redact=Object.assign({},VR_DEFAULT.redact,s.redact||{});if(!VR_STYLE_SECTIONS[o.style])o.style='board';if(s.theme&&!s.style)o.style='poster';   // saved before styles existed
-  if(!VR_THEMES[o.theme]&&o.theme!=='app')o.theme='dark';if(!['all','page'].includes(o.scope))o.scope='all';if(!['1','1.5','2'].includes(String(o.scale)))o.scale='1.5';return o;}
-function vrSave(o){try{LS.set('patchbay.visualReport',JSON.stringify(o));}catch(_){}}
+  if(!VR_THEMES[o.theme]&&o.theme!=='app')o.theme='light';o.scope=repScope;if(!['1','1.5','2'].includes(String(o.scale)))o.scale='1.5';return o;}
+function vrSave(o){try{LS.set('patchbay.visualReport',JSON.stringify(Object.assign({},o,{scope:undefined})));}catch(_){}}
 /* ---------- text measuring (the same fonts the page has loaded) ---------- */
 const VR_SANS="'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif",VR_MONO="'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace";
 const vrCtx=document.createElement('canvas').getContext('2d');
@@ -103,41 +106,207 @@ const VR_NAME=/((?:^|[^\w.-])-{0,3}(?:\*?\.)?)((?:[a-z0-9_](?:[a-z0-9_-]{0,62})\
 const VR_PRIV_TLD=new Set('local lan home internal localdomain intranet corp private localhost test example invalid arpa'.split(' '));
 const VR_FILE_EXT=new Set('js mjs ts json yaml yml md txt conf cfg ini png jpg jpeg gif svg webp pdf sh py rb go rs exe dll log zip gz tar tgz csv xml html htm css docx xlsx pptx drawio mmd service timer socket mount img iso bin so deb rpm bak db sql key pem crt'.split(' '));
 const VR_PUBLIC=new Set('redacted.com redacted.local docker.io ghcr.io quay.io draw.io'.split(' '));
-function vrName(n){const p=n.split('.'),tld=p[p.length-1].toLowerCase();if(VR_PUBLIC.has(p.slice(-2).join('.').toLowerCase()))return n;
+const netLike=n=>/^[\d.]+\.(x{2,3}|n{2,3}|y{2,3})$/i.test(n);   // 10.20.30.xxx
+function vrName(n){const p=n.split('.'),tld=p[p.length-1].toLowerCase();if(netLike(n)||VR_PUBLIC.has(p.slice(-2).join('.').toLowerCase()))return n;
   if(VR_PRIV_TLD.has(tld))return p.length>2&&!/^(home|in-addr|ip6)$/i.test(p[p.length-2])?[...p.slice(0,-2),'redacted',tld].join('.'):n;
   if(VR_FILE_EXT.has(tld))return n;
   const k=p.length>2&&tld.length===2&&/^(com?|org|net|gov|edu|ac|gob|gouv|ne|or)$/i.test(p[p.length-2])?3:2;return[...p.slice(0,-k),'redacted.com'].join('.');}
+/* ---------- host names ---------- */
+// Fields, table columns and imported properties that hold a host name.
+const HOST_KEY=/^(hosts?|fqdn|host[ _-]?names?|dns[ _-]?names?|netbios([ _-]?name)?|(computer|device|machine|server|system|node)[ _-]?names?|computers?|machines?)$/i;
+// Under these headings host names stand beside kinds of machine: there one word counts, unless it is a general one.
+const HOST_COLUMN=/^(servers?|nodes?|vms?|virtual machines?)$/i;
+// Words that name no particular host, and fixed values of fields. A name entered in one of the fields above counts all the same.
+const HOST_WORD=new Set(('router switch firewall gateway server client host node master worker primary secondary internet cloud modem nas san storage backup hub bridge proxy vpn dns dhcp ntp ldap radius syslog mail email smtp imap web www ftp ssh api app apps db database cache queue files media monitor monitoring printer camera phone tablet laptop desktop workstation notebook computer machine device pc tv iot kvm ups pdu guest admin user localhost lab home homelab office core edge access dmz lan wan wifi wlan mgmt management local internal external public private test dev prod production staging demo main other '+
+  'trunk routed static reserved low medium high critical auto none left right center top middle bottom ortho straight curved arrow page zone rack vlan port vm ct container docker esxi proxmox linux windows running stopped ondemand up down warn isp hypervisor mobile power patch person ap console logical').split(' '));
+// Entries that say there is no name.
+const NO_HOST=/^(none|n\/?a|nil|null|unknown|tb[acd]|todo|localhost|dhcp|static|auto|yes|no|[-–\u2014?.*]+|x{2,})$/i;
+// Fields with a fixed list of values: "nas" is a role there, even if a host has that name.
+const HOST_FIXED=new Set('role gkind expose status state medium speed mode crit cat kind layout type devtype'.split(' '));
+// Fields that never bring in a new name: models, versions, numbers and references. A known name is replaced there as well.
+const HOST_NOT=new Set([...HOST_FIXED,...'model os speed bond native vlan vlans tagged untagged mac attack color date gid domain src settings app version uid id s t layer group parent route activeLayer link sif tif pageId nodeId'.split(' ')]);
+// Names of ports, services and parts look much like those of hosts (port-channel01, postgres-16).
+const HOST_PORT=/^(port|sport|tport|iface)$/,HOST_LISTS=/^(services|apps|ifaces|ssids|hw|pools)$/;
+// Words with the hyphens, dots and underscores inside them. A name may go on in the next line after its hyphen, and a word processor may have
+// made a dash of the hyphen. Scripts that write without spaces are left out: in "连接srv-01服务器" the name ends where they begin.
+const WORD='(?:(?![\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Thai}])[\\p{L}\\p{M}\\p{N}])+',WORDS=/[A-Za-z0-9]+(?:(?:[._-]*[_-]\n|[._-]+)[A-Za-z0-9]+)*/g,WORDS_U=new RegExp(`${WORD}(?:(?:[._\\-\u00ad\u2010-\u2013]*[_\\-\u00ad\u2010-\u2013]\\n|[._\\-\u00ad\u2010-\u2013]+)${WORD})*`,'gu'),WORD_CUT=/((?:[._-]|[\u00ad\u2010-\u2013])+\n?)/,ONE_WORD=new RegExp(`^${WORD}(?:[._-]+${WORD})*$`,'u');
+const wordRe=s=>/[^\x00-\x7f]/.test(s)?WORDS_U:WORDS,plainDash=s=>/[^\x00-\x7f]/.test(s)?s.normalize('NFC').replace(/\u00ad/g,'').replace(/[\u2010-\u2013]/g,'-'):s,nameKey=s=>plainDash(s.replace(/\n/g,'')).toLowerCase();
+// Words with a number that are no host: parts of a building or a network, versions, standards, techniques and products.
+const NOT_HOST=/^(?:(?:vlan|vrf|vxlan|vni|zone|area|site|room|floor|building|block|wing|rack|row|shelf|unit|slot|port|ge|gi|te|fa|xe|et|eth|ether|ens|enp|eno|wlan|bond|lag|lacp|trunk|uplink|link|br|vmbr|tun|tap|wg|sfp|qsfp|lan|wan|dmz|ssid|tcp|udp|ip|ipv|layer|tier|level|step|phase|stage|sprint|group|team|page|part|version|ver|rev|release|option|id|usb|com|tty|raid|cat|line|utc|gmt|ts?|ta)[\d._-]*|(?:rfc|cve|cwe|capec|iso|iec|ieee|nist|sha|aes|md|tls|ssl|wpa|ikev|oauth|http|smbv|utf|rs|rj|pcie?|ddr|covid|kb|ms\d\d|k[38]s|ec2|[mo]365|office365|win(?:dows)?|x\d\d|log4\p{L}*|(?:my|no|ms|postgre)sql|postgres|python|java|php)\d*(?:[_-].*)?|server[_-]?20\d\d)$/iu;
+// One word with a number, a hyphen or an underscore in it, such as srv-01, DC01 or web-frontend.
+const hostLike=t=>t.length>2&&t.length<64&&!t.includes('.')&&ONE_WORD.test(t)&&!/^[0-9a-f]{12}$/i.test(t)&&/\p{L}{2}/u.test(t)&&/[\d_-]/.test(t)&&!NOT_HOST.test(t)&&!/^(vm|ct|lxc)[\d_-]*$/i.test(t)&&!HOST_WORD.has(t.toLowerCase());
+// The same in the middle of a text, where postgres-16 and Q3-2024 stand as well: the number begins with a zero (hr-prod-02), or a part
+// of the word says what kind of machine it is (ws-114, zrhdc2). A year is no such number (Test-2024). sure: only the latter, and with a hyphen.
+const HOST_PART=/(?:srv|server|svr|dc|db|sql|web|app|mail|smtp|fw|firewall|sw|switch|router|rtr|gw|gateway|nas|san|esxi?|pve|host|node|client|proxy|vpn|dns|dhcp|ldap|backup|print|printer|kiosk|laptop|desktop|notebook|workstation|terminal|jump|bastion|master|worker|controller|cluster|storage|cam|camera|phone|kvm|hyperv|scada|plc|hmi)\d{1,3}(?![\p{L}\p{N}])|(?:^|[_-])(?:srv|svr|dc|db|sql|web|app|mail|fw|firewall|sw|switch|router|rtr|gw|nas|san|esxi?|pve|server|host|node|client|proxy|jump|bastion|kiosk|laptop|desktop|printer|print|ws|pc|nb|ap|ns|fs|ad|rds|lb|dev|test|prod|stg|qa|uat|core|edge|access|dist|leaf|spine|ups|pdu)(?:\d{1,3})?(?![\p{L}\p{N}])|^(?:srv|svr)\p{L}+\d/iu;
+const hostInText=(t,sure)=>/\d/.test(t)&&!/^\D+[_-](19|20)\d\d$/.test(t)&&/^\p{L}/u.test(t)&&hostLike(t)&&(HOST_PART.test(t)&&(!sure||/[_-]/.test(t))||!sure&&/(^|\D)0\d{1,3}(?!\d)/.test(t));
+// The whole label of a shape or a whole cell: payroll-1 and atlas2 count as well, but not IO34 or NE555 in a circuit.
+const hostLabel=t=>/\d/.test(t)&&hostLike(t)&&(/[_-]|\p{L}{4}/u.test(t)||hostInText(t));
+// R1, SW2, vm-101: a name only on a device that has an address, a Host field or an interface.
+const hostShort=t=>/^[a-z]{1,4}-?\d{1,4}$/i.test(t)&&!NOT_HOST.test(t);
+// MAC and IPv6 addresses are no words, although their groups may read like a host (db01, dc02).
+const HEX_ADDR=/(^|[^\w:.-])((?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}|[0-9a-f]{2}(?:-[0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}|[0-9a-f]{12})(?![\w:])/gi;
+const isHexAddr=a=>a.includes(':')?isV6(a)||/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(a):a.length>12||/[a-f]/i.test(a)&&/\d/.test(a);
+// In full, shortened with "::", or only the front of one: 2001:db8:abcd:12.
+const isV6=a=>{const n=a.split(':').length;return a.includes('::')||n===8||/^(?:[23][0-9a-f]{3}|f[cde][0-9a-f]{2}):/i.test(a)&&(n>3||n>2&&/[a-f]/i.test(a))&&!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(a);};
+// An id from another program that reads like a host name ("srv-db01"). The app's own ids have no hyphens.
+const hostId=id=>/[_-]/.test(id)&&(id.match(WORDS)||[]).some(w=>w.split('.').some(x=>hostInText(x)));
+// f on everything in a text but these addresses.
+function besidesAddr(s,f){if(!/[:.-]/.test(s))return f(s);let o='',i=0;for(const m of s.matchAll(HEX_ADDR))if(isHexAddr(m[2])){const a=m.index+m[1].length;o+=f(s.slice(i,a))+m[2];i=a+m[2].length;}return o+f(s.slice(i));}
+// The host names of a document, each with the steady name that stands for it. host-1 is the first one on the first page, in every file.
+// First come the names that are entered as such: in fields and columns for them, as the label of a shape or zone or in a cell, and as
+// internet names (nas.example.org). Then every other text is searched for words that look like one. Wherever a name stands, it is
+// replaced as a whole word: in full, without its domain, and with or without its hyphens.
+// text: false: a number, a single letter or a general word taken from a full name (mail.example.org). Those are replaced only where nothing
+// else stands in a field or label.
+function hostNames(d){const names=new Map(),odd=new Map();let n=0,parts=1;
+  // names: single words, however many hyphens (up to a dozen, or a made-up name would slow down every text). odd: all others.
+  const put=(q,to,text)=>{q=nameKey(q);const k=q.split(/[._-]+/).length,m=k<13&&ONE_WORD.test(q)?names:odd,e=m.get(q);if(e)e.text=e.text||text;else{m.set(q,{to,text});if(m===names)parts=Math.max(parts,k*2-1);}},get=q=>(names.get(q)||odd.get(q)||{}).to;
+  const weak=x=>x.length<2||/^\p{N}+$/u.test(x);
+  const add=(name,own,to)=>{const q=nameKey(name).replace(/\.+$/,'');if(!/[\p{L}\p{N}]/u.test(q)||NO_HOST.test(q)||ipv4(q)||ipv6(q)||/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/.test(q))return to;const short=q.split('.')[0],plain=HOST_WORD.has(short)||weak(short),take=q!==short&&!plain&&(own||hostLike(short));
+    to=get(q)||take&&get(short)||to||'host-'+ ++n;put(q,to,!weak(q));if(take)put(short,to,true);else if(own&&q!==short&&short&&!get(short))put(short,to,false);
+    for(const x of[q,short])if(x!==short||take||q===short&&!plain)if(/\d/.test(x)&&/[_-]/.test(x)&&x.length>3&&!x.includes('.'))for(const y of['','-','_'])put(x.replace(/[_-]+/g,y),to,true);return to;};
+  // A field may hold several names, an address with a port, or a name with a remark.
+  const field=v=>{let to;if(NO_HOST.test(String(v).trim()))return to;for(let t of String(v).replace(/\b[a-z][a-z0-9+.-]*:\/\/([^\/\s]*)\S*/gi,'$1').split(/[,;|/\n]+/)){t=t.replace(/:\d+$/,'').trim();if(!t||t.length>253)continue;const w=t.split(/\s+/),base=w.length>1&&w.find(x=>hostLike(x)||/^[\w-]+(\.[\w-]+)+$/.test(x));to=add(base||t,true);if(base&&to)put(t,to,true);}return to;};
+  const oneName=t=>{t=t.trim();if(ONE_WORD.test(t)&&/\p{L}{2}/u.test(t)&&!HOST_WORD.has(t.toLowerCase())&&!NOT_HOST.test(t))add(t,true);},some=v=>v.split(/[,;|/\n]+/).forEach(oneName);
+  const text=s=>{if(!s.includes('.')||/^data:/.test(s))return;for(const x of s.matchAll(VR_NAME)){const p=x[2].split('.'),tld=p[p.length-1].toLowerCase(),priv=VR_PRIV_TLD.has(tld);if(VR_FILE_EXT.has(tld)&&!priv||VR_PUBLIC.has(p.slice(-2).join('.').toLowerCase())||netLike(x[2])||vrName(x[2])==='redacted.com')continue;add(x[2],false);}};
+  const swap=(q,all)=>{const e=names.get(q);return e&&(all||e.text)?e.to:'';};
+  // A word cut at the names that are known: f gets what stands between them, or the name.
+  const cut=(w,all,f)=>{const p=w.split(WORD_CUT);let rest='';for(let i=0;i<p.length;){let j=Math.min(p.length-1,i+parts-1),to='';for(;j>=i;j-=2)if(to=swap(nameKey(p.slice(i,j+1).join('')),all))break;
+      if(to){if(rest)f(rest,'');rest='';f('',to);if(p[j+1])f(p[j+1],'');i=j+2;}else{rest+=p[i]+(p[i+1]||'');i+=2;}}if(rest)f(rest,'');};
+  // In a text ws-114-backup belongs to ws-114, if that is a name.
+  const words=(s,sure)=>{if(s.length>2&&/\d/.test(s)&&!/^data:/.test(s))besidesAddr(s,t=>{for(const m of t.matchAll(wordRe(t))){const p=m[0].split('.');if(p.length>1&&VR_FILE_EXT.has(p[p.length-1].toLowerCase()))continue;for(const x of p)cut(x,false,r=>{r=plainDash(r.replace(/\n/g,'')).replace(/^[_-]+|[_-]+$/g,'');if(hostInText(r,sure))add(r,true);});}return t;});};
+  const walk=(v,k)=>{if(typeof v==='string'){if(v){if(HOST_KEY.test(k))field(v);else if(k!=='src'){text(v);if(HOST_COLUMN.test(k))some(v);}}return;}if(!v||typeof v!=='object')return;
+    if(k==='custom'&&Array.isArray(v)){for(const f of v)if(Array.isArray(f)){walk(f[0],'');walk(f[1],String(f[0]).trim());}return;}
+    if(k==='cells'&&Array.isArray(v)){const head=(v[0]||[]).map(h=>String(h).trim());v.forEach((r,i)=>(r||[]).forEach((c,j)=>{if(typeof c!=='string')return;walk(c,i&&head[j]||'');c=plainDash(c.trim());if(hostLabel(c))add(c,true);}));return;}
+    for(const[q,x]of Object.entries(v))walk(x,Array.isArray(v)?k:q);};
+  for(const p of d.pages||[])for(const o of[...(p.nodes||[]),...(p.edges||[])]){const D=o.data||{},to=typeof D.host==='string'&&D.host?field(D.host):undefined,used=!!(D.ip||D.mac||to||Array.isArray(o.ifaces)&&o.ifaces.length);
+    if(!o.s)for(const l of String(o.label||'').split('\n')){const t=plainDash(l.trim());if(t&&t.length<64&&t!==D.model&&(used&&(hostLike(t)||hostShort(t))||hostLabel(t)))add(t,true,to);}walk(o,'');}
+  for(const[k,v]of Object.entries(d))if(k!=='pages')walk(v,k);else for(const p of v)walk([p.name,p.layers],'');
+  // Every other text.
+  const seek=(v,k,list)=>{if(typeof v==='string'){if(!HOST_NOT.has(k)&&k!=='tags'&&!HOST_KEY.test(k))words(v,HOST_PORT.test(k)||list&&k!=='note');}else if(Array.isArray(v)){for(const x of v)seek(x,k,list||HOST_LISTS.test(k));}
+    else if(v&&typeof v==='object'&&!HOST_NOT.has(k))for(const[q,x]of Object.entries(v))if(k!=='style'||STYLE_TEXT.has(q))seek(x,q,list);};
+  seek(d,'');
+  // Names of several words, or with other characters in them. They are looked up by how they begin, so that thousands of them cost no more than one.
+  // begin: the first two letters -> how long such names are.
+  const begin=new Map();for(const q of odd.keys())if(q.length>1){const k=q.slice(0,2);if(!begin.has(k))begin.set(k,new Set());begin.get(k).add(q.length);}for(const[k,L]of begin)begin.set(k,[...L].sort((a,b)=>b-a));
+  // Words are looked up, not searched for one name after the other: with thousands of hosts that would take minutes.
+  const inWords=(s,all,hit)=>s.replace(wordRe(s),w=>{let o='',any=false;cut(w,all,(rest,to)=>{if(to){hit(to);any=true;}o+=rest+to;});return any?o:w;});
+  const an=c=>c!==undefined&&/[a-z0-9]/.test(c);
+  const f1=(s,all,hit)=>{if(!begin.size)return inWords(s,all,hit);let low=s.toLowerCase(),o='',from=0;if(low.length!==s.length)low=s.replace(/[^]/g,c=>c.toLowerCase().length===1?c.toLowerCase():c);
+    for(let i=0;i<low.length;i++){const L=(!i||!an(low[i-1]))&&begin.get(low.slice(i,i+2))||[];for(const len of L){const e=odd.get(low.slice(i,i+len));if(e&&(all||e.text)&&!an(low[i+len])){hit(e.to);o+=inWords(s.slice(from,i),all,hit)+e.to;from=i+len;i=from-1;break;}}}
+    return o+inWords(s.slice(from),all,hit);};
+  return{size:n,f(s,k,hit){const all=HOST_KEY.test(k||''),look=t=>besidesAddr(t,x=>f1(x,all,hit));if(HOST_FIXED.has(k)&&HOST_WORD.has(s.trim().toLowerCase()))return s;
+    // A line that is nothing but a number or a general word, and the name of a host.
+    const L=all||!/^(label|to|from)$/.test(k||'')?[]:s.split('\n'),line=l=>{const e=names.get(nameKey(l.trim()));return e&&!e.text?e.to:'';};if(!L.some(line))return look(s);
+    return L.map(l=>{const to=line(l);if(!to)return look(l);hit(to);return l.replace(l.trim(),()=>to);}).join('\n');}};}
+/* ---------- Wi-Fi names ---------- */
+// The Wi-Fi names of a document: from every access point, on every page and hidden ones, too, because a note that can be seen may name a
+// network that is not in this report. Fields and columns for them count as well, and "SSID: name" in a text.
+const SSID_KEY=/^(ssids?|(wi-?fi|wlan|wireless)[ _-]?(network|name|ssid|network[ _-]?name)s?)$/i;
+function ssidNames(d){const out=[],add=v=>{const t=String(v||'').trim();if(t.length>1&&t.length<100&&!NO_HOST.test(t)&&!/^(hidden|visible|enabled|disabled|on|off|same|all|both|several)$/i.test(t))out.push(t);},many=v=>{add(v);if(/[,;|\n]/.test(v))String(v).split(/[,;|\n]+/).forEach(add);};
+  const walk=(v,k)=>{if(typeof v==='string'){if(SSID_KEY.test(k))many(v);else if(/ssid/i.test(v)&&k!=='src')for(const m of v.matchAll(/\bssids?\s*[:=]\s*(?:"([^"\n]{2,64})"|“([^”\n]{2,64})”|'([^'\n]{2,64})'|([^\s,;"“']{2,64}))/gi))add(m[1]||m[2]||m[3]||m[4].replace(/[.)\]]+$/,''));return;}
+    if(!v||typeof v!=='object')return;if(k==='ssids'&&Array.isArray(v)){for(const s of v)if(s)add(typeof s==='string'?s:s.name);return;}
+    if(k==='custom'&&Array.isArray(v)){for(const f of v)if(Array.isArray(f))walk(f[1],String(f[0]).trim());return;}
+    if(k==='cells'&&Array.isArray(v)){const head=(v[0]||[]).map(h=>String(h).trim());v.forEach((r,i)=>(r||[]).forEach((c,j)=>walk(c,i&&SSID_KEY.test(head[j])?head[j]:'')));return;}
+    for(const[q,x]of Object.entries(v))walk(x,Array.isArray(v)?k:q);};walk(d,'');return out;}
+/* ---------- names of people ---------- */
+// What somebody entered as owner, author, contact or the like, in a field or in a table column with such a heading, is the name of a person.
+// It is replaced wherever it stands as a whole name, whatever the capitals and with a space, dot, hyphen or underscore between its parts:
+// person-1 is the first one on the first page. A part of a name stays: "Anna" goes only where somebody entered just that.
+const PERSON_KEY=/\b(owner|author|contact|responsib\w*|assign\w*|admin(istrator)?|person|people|technician|engineer|manager|customer|user( ?name)?|login)\b/i,
+  // "Admin port", "Assigned team" and "Login page" hold no name of a person.
+  NO_PERSON_KEY=/\b(ips?|url|link|page|ports?|vlan|address(es)?|date|since|until|mac|hosts?|server|interface|network|id|password|teams?|groups?|dep(ar)?t(ment)?|room|roles?|status|time|model|system|tool|method|agent|shell|count|level)\b/i;
+const personKey=k=>{const t=String(k||'').replace(/[_-]+/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2');return PERSON_KEY.test(t)&&!NO_PERSON_KEY.test(t);};
+// The table of a database: one heading, its name, and below it keys and columns with a type. "user" is no list of people there.
+const isEntity=cells=>{const[head,...rows]=cells.map(r=>(r||[]).map(c=>String(c||'').trim()).filter(Boolean).join(' ')),n=rows.filter(Boolean).length;return(cells[0]||[]).filter(c=>String(c||'').trim()).length===1&&!!head&&n>0&&(rows.some(r=>/^[[(<«]?(PK|FK|UK|AK)\b/.test(r))||rows.filter(r=>/\b(uuid|guid|(small|big|tiny)?int(eger)?|(big)?serial|numeric|decimal|float|double|real|(n?var)?char|string|(long|medium)?text|bool(ean)?|date|(date)?time(stamp)?(tz)?|jsonb?|xml|blob|bytea|enum|inet|money)\b/i.test(r)).length*2>=n);};
+// Teams and other general words that people enter as an owner. HOST_WORD holds more of them: home, lab, office, admin.
+const NO_PERSON=new Set('it ot soc noc csirt cert ops operations devops secops appsec netops infosec sysadmin sysadmins sre helpdesk help service services desk support team teams group department dept staff security cyber network networks networking infrastructure infra platform platforms system systems administrator administrators admins root owner owners author contact everyone everybody nobody someone somebody all any me myself we us family parents kids shared company business customer customers user users vendor provider contractor hr finance legal sales marketing accounting purchasing facility facilities management engineering engineers development developers warehouse production payments payment data dba dbas erp crm retail logistics netops iam analytics bi billing identity storage backup backups database databases web cloud mobile app apps application applications architecture research lab labs product products project projects pmo qa test testing quality compliance audit risk privacy governance strategy digital commerce ecommerce shop shops store stores branch branches site sites plant factory maintenance procurement supply chain shipping transport fleet reception media communications comms design content education school faculty library clinic treasury controlling payroll claims trading core central global regional local internal external corporate enterprise private integration messaging middleware mainframe telephony voice telecom wireless hardware software virtualization virtualisation monitoring observability automation release build delivery success tier level line first second third vertrieb einkauf buchhaltung verwaltung technik personal haustechnik produktion entwicklung betrieb netzwerk sicherheit of and the for our my your in at blue red purple green'.split(' '));
+// Names that are ordinary words as well. Entered on their own they are replaced only where they stand with a capital: "will be moved" stays.
+const NAME_WORD=new Set('will mark grant frank rich art bill sue may april june august joy hope grace chase drew pat rob dean miles penny amber rose ruby sandy olive ray gene faith daisy iris ivy lily summer guy max christian chance cash wade ward reed lane rusty skip nick jack jan peg don dawn eve angel major king young page case gale robin basil sage pierce lance josh jay buck ernst wolf stein mai'.split(' '));
+const ONE_LETTER=new RegExp(`^${WORD}$`,'u'),NAME_GAP=/[\s._\-\u00ad\u2010-\u2015]/,APOS=/[’‘ʼ`´′＇]/;
+// Lower case, with one space for all that may stand between the parts of a name and one kind of apostrophe. at: where each character comes from.
+function plainName(s){let low='';const at=[];for(let i=0;i<s.length;i++){const q=NAME_GAP.test(s[i])?' ':APOS.test(s[i])?"'":s[i].toLowerCase();if(q===' '&&(!low||low[low.length-1]===' '))continue;low+=q.length===1?q:s[i];at.push(i);}return{low,at};}
+// The names in a field: "Anna Kowalski (IT), Ben Lee" holds two.
+function namesIn(v){if(typeof v!=='string'||v.length>2000||/:\/\//.test(v))return[];
+  return v.split(/[,;|\/\n&+()<>[\]:"“”]|\s+[-\u2013\u2014]\s+|\s+(?:and|und|or|oder)\s+/i).map(t=>{t=t.trim().replace(/^@/,'').replace(/^(?:(?:dr|prof|mrs?|ms|mx|herr|frau|dipl|ing)\b\.?\s*-?)+(?=\S)/i,'');
+    const q=plainName(t).low.trim(),w=q.split(' ');return q.length<2||q.length>80||w.length>6||/\S@\S/.test(t)||!/\p{L}[^]*\p{L}/u.test(q)||NO_HOST.test(t)||w.every(x=>HOST_WORD.has(x)||NO_PERSON.has(x))?'':q;}).filter(Boolean);}
+// begin: the first two characters of the names -> how long such names are, so that a text is not searched for every name.
+// stays: a field whose names are shown on purpose, the author line of a visual report.
+function personNames(d,stays){const names=new Map(),begin=new Map(),shown=new Set(namesIn(stays)),known=new Map(),isKey=k=>{let y=known.get(k);if(y===undefined)known.set(k,y=personKey(k));return y;};let n=0;
+  const put=(q,to)=>{for(const x of new Set([q,q.normalize('NFC'),q.normalize('NFD')])){if(x.length<2||names.has(x))continue;names.set(x,to);const k=x.slice(0,2),L=begin.get(k)||[];if(!L.includes(x.length)){L.push(x.length);begin.set(k,L.sort((a,b)=>b-a));}}};
+  const add=v=>{for(const q of namesIn(v)){if(names.has(q)||shown.has(q))continue;const to='person-'+ ++n,w=q.split(' ');put(q,to);if(w.length===2)put(w[1]+', '+w[0],to);}};
+  const walk=(v,k)=>{if(typeof v==='string'){if(isKey(k))add(v);return;}if(!v||typeof v!=='object')return;
+    if(k==='custom'&&Array.isArray(v)){for(const f of v)if(Array.isArray(f))walk(f[1],String(f[0]).trim());return;}
+    if(k==='cells'&&Array.isArray(v)){const head=(v[0]||[]).map(h=>isKey(h)?String(h):'');if(head.some(Boolean)&&!isEntity(v))v.slice(1).forEach(r=>(r||[]).forEach((c,j)=>walk(c,head[j]||'')));return;}
+    for(const[q,x]of Object.entries(v))walk(x,Array.isArray(v)?k:q);};
+  walk(d.pages,'pages');for(const[k,v]of Object.entries(d))if(k!=='pages')walk(v,k);
+  // also: a host or a Wi-Fi may be called like a part of a name. g replaces those, and what is left of the name still stands for the person.
+  return{size:n,of:v=>[...new Set(namesIn(v).map(q=>names.get(q)).filter(Boolean))],also(g){for(const[q,to]of[...names])if(q.includes(' ')){const x=plainName(g(q)).low.trim(),w=x.split(' ');if(x!==q&&q.split(' ').some(y=>w.includes(y)))put(x,to);}},
+    f(s,hit){if(!n)return s;const{low,at}=plainName(s),an=c=>c!==undefined&&ONE_LETTER.test(c);let o='',from=0;
+      // The s of "Annas Laptop" is no part of the name.
+      for(let i=0;i<low.length-1;i++){const L=begin.get(low.slice(i,i+2));if(!L||an(low[i-1])&&ONE_LETTER.test(low[i]))continue;
+        for(const len of L){const to=i+len<=low.length&&names.get(low.slice(i,i+len)),z=low[i+len];if(!to||an(z)&&an(low[i+len-1])&&!(z==='s'&&len>2&&!an(low[i+len+1]))||NAME_WORD.has(low.slice(i,i+len))&&s[at[i]]===s[at[i]].toLowerCase())continue;hit(to);o+=s.slice(from,at[i])+to;from=at[i+len-1]+1;i+=len-1;break;}}
+      return from?o+s.slice(from):s;}};}
+/* ---------- networks written short ---------- */
+// What may stand before an address: a word in front ("LAN10.0.0.0/24", net_10.0.0.1) does not make it something else, "v10.1.2.3" is a version.
+const IP_START='(^|[^\\w.]|(?:^|\\D)\\.|_|[a-uw-z]|[a-z]v)',IP_FULL=new RegExp(IP_START+'(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})(?!\\d)','gi');
+// Any network with a placeholder in place of the last number, and one with a mask: 10.20.30.x, 10.20.*.*, 203.0.113/24.
+const NET_ANY=new RegExp(IP_START+'(\\d{1,3}\\.(?:\\d{1,3}\\.(?:\\d{1,3}|[x*])|[x*]\\.[x*]))(\\.(?:[x*]{1,3}|n{1,3})(?![\\w*])|(?=\\/\\d{1,2}(?![\\d.])))','gi');
+// A private network without its last numbers: 10.20.30, 192.168.1, 10.20/16, 10.20.x, 10.20.30.{41,42}, 10.1.0-9.
+const NET_SHORT=new RegExp(IP_START+'((?:10|127|192\\.168|169\\.254|172\\.(?:1[6-9]|2\\d|3[01])|100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7]))(?:\\.\\d{1,3}){0,2})((?:\\.(?:[x*]{1,3}|n{1,3})(?![\\w*]))*)(\\.?(?:\\{[\\d\\s,.|-]+\\}|\\[[\\d\\s,.|-]+\\]|\\([\\d\\s,.|-]+\\)))?(\\/\\d{1,2})?(\\s*[-–]\\s*\\d{1,3})?(?!\\w|\\.\\d)','gi');
+// What stands before a version number: macOS 10.15.7, PAN-OS 10.2.x, MariaDB 10.6.12.
+const VERSION_WORD=/(?:\bv|\bver(?:sion)?\.?|\brelease|\bfirmware|\bfw|\bbuild|\bkernel|\bpatch|\bupdate|os(?:[ _-]?xe?)?|windows|debian|php|mariadb|postgres(?:ql)?|mysql|node)[\s:_-]*$/i;
+function hideNets(t,k,R,hit){
+  t=t.replace(NET_ANY,(m0,pre,x,end)=>{if(!R.allip&&VR_PRIV(x.replace(/[x*]/gi,'0')+'.0')||x.split('.').some(q=>+q>255))return m0;hit(x+end);return pre+'x.x.x'+(end&&'.x');});
+  if(!R.allip)return t;
+  return t.replace(NET_SHORT,(m0,pre,nums,ph,list,mask,to,at,all)=>{const p=nums.split('.');if(p.length<2||p.some(q=>+q>255||q.length>1&&q[0]==='0'))return m0;
+    // 192.168.1 can only be a network. 10.2.1 may be a version, and 10.2 any number.
+    if(!/^1(92|69)$/.test(p[0])&&!mask&&!list&&(p.length<3&&!ph||!(p[0]==='172'&&p.length>2)&&(/^(os|model|version)$/.test(k)||VERSION_WORD.test(all.slice(Math.max(0,at-16),at)+pre))))return m0;
+    const x=s=>s?s.replace(/\d+/g,'x'):'';hit(nums+ph);return pre+x(nums)+ph+(R.lastip?x(list):list||'')+(mask||'')+x(to);});}
 // Build the redaction function for the chosen options: your domain and every other internet name become redacted.com; IPv4
 // addresses are masked (public ones only, or all of them keeping the last number) and so are global
 // IPv6 addresses; MAC addresses are masked; identifying SSIDs become "Wi-Fi n" consistently (generic
-// names such as "Guest" or "IoT" stay); e-mail addresses become name@redacted.
-function vrRedactor(m,R){const any=Object.keys(R).some(k=>R[k]);const dom=(m.meta.domain||'').toLowerCase().trim().replace(/^\.+|\.+$/g,'');
+// names such as "Guest" or "IoT" stay); e-mail addresses become name@redacted, names of people person-1, person-2.
+function vrRedactor(m,R){const any=Object.keys(R).some(k=>R[k]),P=!R.owner?null:R.owner.f?R.owner:personNames(doc);const H=R.host?R.host.f?R.host:hostNames(doc):null,all=!R.ssid?[]:Array.isArray(R.ssid)?R.ssid:ssidNames(doc),hits=new Map(),hit=(k,v)=>{if(!hits.has(k))hits.set(k,new Map());const s=hits.get(k),q=String(v).toLowerCase();if(!s.has(q))s.set(q,new Set());s.get(q).add(out.at);};const dom=(m.meta.domain||'').toLowerCase().trim().replace(/^\.+|\.+$/g,'');
   /* no lookbehind anywhere in this file: Safari before 16.4 rejects it, and in a regex literal that stops the whole app loading.
      The character before a match is captured instead and put back. */
   const reDom=dom&&R.domain&&dom!=='redacted.com'?new RegExp('(^|[^\\w-])'+vrReEsc(dom)+'(?![\\w-])','gi'):null;
-  /* every SSID on any device or guest, longest first so "Home-5G" wins over "Home" */
-  const names=new Map();if(R.ssid){const all=[];for(const d of m.devices){for(const s of d.ssids||[])all.push(s.name);for(const g of d.guests)for(const s of g.ssids||[])all.push(s.name);}
-    for(const n of all){const k=String(n||'').trim();if(k.length<2||names.has(k))continue;const generic=VR_GENERIC_SSID.test(k.toLowerCase().replace(/[\s_\-]*(2\.4|5|6)\s*g(hz)?$/,'').replace(/[\s_\-]+/g,''));if(!generic)names.set(k,`Wi-Fi ${names.size+1}`);}}
-  const reSsid=names.size?new RegExp('(^|[^\\w-])('+[...names.keys()].sort((a,b)=>b.length-a.length).map(vrReEsc).join('|')+')(?![\\w-])','gi'):null;const lower=new Map([...names].map(([k,v])=>[k.toLowerCase(),v]));
-  const v6=(s,a)=>{if(!(s.includes('::')||s.split(':').length===8))return s;if(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s))return s;const parts=s.split(':');const first=parseInt(parts[0]||'0',16);
-    const global=parts[0]!==''&&first>=0x2000&&first<=0x3fff;if(R.allip)return'x:x::'+(parts[parts.length-1]||'x');if(R.mac&&/^[0-9a-f]{0,2}ff$/i.test(parts[parts.length-3]||'')&&/^fe[0-9a-f]{2}$/i.test(parts[parts.length-2]))return parts[0]+'::x';   /* made from the MAC */return global?'x:x::x':s;};
-  const f=s=>{if(typeof s!=='string'||!s||s.startsWith('data:image/'))return s;let t=s;
+  const names=new Map();for(const n of all){const k=n.toLowerCase();if(!names.has(k)&&!VR_GENERIC_SSID.test(k.replace(/[\s_\-]*(2\.4|5|6)\s*g(hz)?$/,'').replace(/[\s_\-]+/g,'')))names.set(k,`Wi-Fi ${names.size+1}`);}
+  /* longest first, so "Home-5G" wins over "Home" */
+  const reSsid=names.size?new RegExp('(^|[^A-Za-z0-9])('+[...names.keys()].sort((a,b)=>b.length-a.length).map(vrReEsc).join('|')+')(?![A-Za-z0-9])','gi'):null;
+  const wifi=t=>reSsid?t.replace(reSsid,(m0,pre,x)=>{const y=names.get(x.toLowerCase())||'Wi-Fi';hit('ssid',y);return pre+y;}):t;
+  const v6=s=>{if(!isV6(s))return s;if(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s))return s;const parts=s.split(':');const first=parseInt(parts[0]||'0',16);
+    const global=parts[0]!==''&&first>=0x2000&&first<=0x3fff;if(R.allip)return'x:x::'+(!R.lastip&&(s.includes('::')||parts.length===8)&&parts[parts.length-1]||'x');if(R.mac&&/^[0-9a-f]{0,2}ff$/i.test(parts[parts.length-3]||'')&&/^fe[0-9a-f]{2}$/i.test(parts[parts.length-2]))return parts[0]+'::x';   /* made from the MAC */return global?'x:x::x':s;};
+  const f=(s,k)=>{if(typeof s!=='string'||!s||s.startsWith('data:image/'))return s;let t=s;const mark=(kind,x,y)=>{if(x!==y)hit(kind,x);return y;};
     // Passwords and keys, always: "password: x", "PSK=x", and the ones inside links.
-    if(any)t=t.replace(/\b(pass(?:word|wd|phrase|code)|pwd|psk|secret|token|api[ _-]?key|private[ _-]?key|community(?: string)?|credentials?)(\s*[:=]\s*|\s+is\s+(?=\S*[\d!@#$%&*?]))(?:"[^"\n]{3,200}"|'[^'\n]{3,200}'|[^\s"',;]{3,})/gi,(m0,k,sep)=>k+sep+'hidden').replace(/(\b[a-z][a-z0-9+.-]{1,12}:\/\/)[^\s/@]{1,200}@/gi,'$1');
-    if(R.owner)t=t.replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})*/g,'name@redacted');
-    if(reDom)t=t.replace(reDom,(m0,pre)=>pre+'redacted.com');if(R.domain)t=t.replace(VR_NAME,(m0,pre,n)=>pre+vrName(n));
-    if(R.mac)t=t.replace(/\b[0-9a-f]{12}\b/gi,x=>/[a-f]/i.test(x)&&/\d/.test(x)?'xxxxxxxxxxxx':x).replace(/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,'xx:xx:xx:xx:xx:xx').replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,'xxxx.xxxx.xxxx');
-    if(R.allip||R.publicip){t=t.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g,(ip,a,b,c,d)=>{if(R.allip)return`x.x.x.${d}`;return VR_PRIV(ip)?ip:'x.x.x.x';});
+    if(any)t=t.replace(/\b(pass(?:word|wd|phrase|code)|pwd|psk|secret|token|api[ _-]?key|private[ _-]?key|community(?: string)?|credentials?)(\s*[:=]\s*|\s+is\s+(?=\S*[\d!@#$%&*?]))("[^"\n]{3,200}"|'[^'\n]{3,200}'|[^\s"',;]{3,})/gi,(m0,k,sep,v)=>{mark('secret',v,'hidden');return k+sep+'hidden';}).replace(/(\b[a-z][a-z0-9+.-]{1,12}:\/\/)([^\s/@]{1,200})@/gi,(m0,p,v)=>{mark('secret',v,'');return p;});
+    if(R.owner)t=t.replace(/[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})*/g,x=>mark('mail',x,'name@redacted'));
+    // Wi-Fi names before all others: they may contain a domain or the name of a host. In a field for a host its own name comes first.
+    const isHost=k==='fixed'||HOST_KEY.test(k||'');if(!isHost)t=wifi(t);
+    // Then host names: a full name such as ws-114.corp.example.com becomes one word, and not host-1.redacted.com.
+    if(H&&k!=='fixed')t=H.f(t,k,x=>hit('host',x));
+    // Then people: srv-anna-01 is a host. The author line of a visual report stays, in every other export that field is emptied (redactDoc).
+    if(P&&k!=='fixed'&&k!=='author')t=P.f(t,x=>hit('person',x));
+    if(reDom)t=t.replace(reDom,(m0,pre)=>{hit('domain',m.meta.domain);return pre+'redacted.com';});if(R.domain)t=t.replace(VR_NAME,(m0,pre,n)=>pre+mark('domain',n,vrName(n)));
+    if(R.mac)t=t.replace(/\b[0-9a-f]{12}\b/gi,x=>/[a-f]/i.test(x)&&/\d/.test(x)?mark('mac',x,'xxxxxxxxxxxx'):x).replace(/\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi,x=>mark('mac',x,'xx:xx:xx:xx:xx:xx')).replace(/\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b/gi,x=>mark('mac',x,'xxxx.xxxx.xxxx'));
+    if(R.allip||R.publicip){
+      // The other ends of a list or range written short are last numbers as well: 10.0.0.50-77, 10.0.0.50 to .77, 10.0.0.41, .42, 10.0.0.41/42/43.
+      // A field for addresses may hold such an end only (".77").
+      if(R.lastip){t=t.replace(/(\d{1,3}(?:\.\d{1,3}){3})(\s*(?:[-–\u2014~+]|\.{2,3}|…)\s*)\d{1,3}(?!\w|\.\d)/g,'$1$2x').replace(/(\d{1,3}(?:\.\d{1,3}){3})((?:\/\d{1,3}){2,}|\/(?:3[3-9]|[4-9]\d|\d{3}))(?![\d.])/g,(m0,ip,l)=>ip+l.replace(/\d+/g,'x'));
+        if(/^(ip|gateway|dns|nat|dhcp)$/.test(k)||/\d\.\d{1,3}\.\d/.test(t))t=t.replace(/(^|[^\w.])\.\d{1,3}(?!\w|\.\d)/g,'$1.x');if(k==='dhcp')t=t.replace(/(^|[^\w.])\d{1,3}(\s*[-–]\s*)\d{1,3}(?!\w|\.\d)/g,'$1x$2x');}
+      t=t.replace(IP_FULL,(m0,pre,a,b,c,d)=>{const ip=[a,b,c,d].join('.');return pre+(R.allip?mark('ip',ip,`x.x.x.${R.lastip?'x':d}`):VR_PRIV(ip)?ip:mark('ip',ip,'x.x.x.x'));});
+      // Networks written with a placeholder or without their last numbers.
+      if(k!=='date')t=hideNets(t,k,R,x=>hit('ip',x));
       /* host names that spell out the address: ip-203-0-113-7 */
-      t=t.replace(/(^|[^\d-]|[a-z]\d?-)(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})(?![\d-])/g,(m0,pre,a,b,c,d)=>[a,b,c,d].some(x=>+x>255)||!R.allip&&VR_PRIV([a,b,c,d].join('.'))?m0:pre+'x-x-x-'+(R.allip?d:'x'));
-      t=t.replace(/(^|[^\w:.])([0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})(?![\w:])/gi,(m0,pre,x)=>pre+v6(x));}
-    if(reSsid)t=t.replace(reSsid,(m0,pre,x)=>pre+(lower.get(x.toLowerCase())||x));
-    return t;};
-  return{f,on:Object.keys(R).filter(k=>R[k]),ssids:names.size};}
-// Apply redaction to a copy of the whole model (every string except ids, colours and enum fields),
+      t=t.replace(/(^|[^\d_-]|[a-z]\d?[_-])(\d{1,3})([_-])(\d{1,3})\3(\d{1,3})\3(\d{1,3})(?![\d_-])/gi,(m0,pre,a,q,b,c,d)=>{if([a,b,c,d].some(x=>+x>255)||!R.allip&&VR_PRIV([a,b,c,d].join('.')))return m0;hit('ip',[a,b,c,d].join('.'));return pre+['x','x','x',R.allip&&!R.lastip?d:'x'].join(q);});
+      t=t.replace(/(^|[^\w:.])([0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})(?![\w:])/gi,(m0,pre,x)=>pre+mark('ip',x,v6(x)));}
+    return isHost&&k!=='fixed'?wifi(t):t;};
+  // hits: what was replaced, as kind -> text -> the pages it was on (at is set by redactDoc, which walks through the document).
+  const out={f,on:Object.keys(R).filter(k=>R[k]),ssids:names.size,hits,hit,at:-1,people:v=>P?P.of(v):[]};if(P){P.also(q=>H?H.f(wifi(q),'',()=>{}):wifi(q));hits.clear();}return out;}
+// Apply redaction to a copy of the whole model (every string except ids and colours; a file may hold any text in a field with fixed values),
 // before anything is drawn, so nothing unredacted can reach the poster.
-function vrRedact(m,R){const X=vrRedactor(m,R),sets=setIcons();const seen=new WeakMap();const keep=new Set(['icon','key','hostKey','pageId','nodeId','color','id','role','gkind','expose','medium','speed','mode']);
-  const walk=(v,k)=>{if(typeof v==='string')return keep.has(k)?v:X.f(v);if(Array.isArray(v))return v.map(x=>walk(x,k));if(v&&typeof v==='object'){if(seen.has(v))return seen.get(v);const o={};seen.set(v,o);for(const[kk,vv]of Object.entries(v))o[kk]=kk==='icon'&&X.on.length&&vv&&picHidden(vv.src,sets)?Object.assign({},vv,{src:''}):kk==='icon'||kk==='key'||kk==='hostKey'||kk==='pageId'||kk==='nodeId'?vv:walk(vv,kk);return o;}return v;};
+function vrRedact(m,R){const X=vrRedactor(m,R),sets=setIcons();const seen=new WeakMap();const keep=new Set(['icon','key','hostKey','pageId','nodeId','color','id']);
+  const walk=(v,k)=>{if(typeof v==='string')return keep.has(k)?v:R.notes&&(k==='note'||k==='notes')?'':X.f(v,k);if(Array.isArray(v))return v.map(x=>walk(x,k));if(v&&typeof v==='object'){if(seen.has(v))return seen.get(v);const o={};seen.set(v,o);for(const[kk,vv]of Object.entries(v))o[kk]=kk==='icon'&&X.on.length&&vv&&vv.src?Object.assign({},vv,{src:picHidden(vv.src,sets)?'':cleanPic(vv.src)}):kk==='icon'||kk==='key'||kk==='hostKey'||kk==='pageId'||kk==='nodeId'?vv:walk(vv,kk==='name'&&v.nodeId?'label':kk);return o;}return v;};
   const out=walk(m);if(R.owner)for(const d of out.devices){d.owner='';for(const g of d.guests)g.owner='';}
   if(R.domain&&out.meta.domain)out.meta.domain='redacted.com';out._redact=X;return out;}
 /* ---------- the poster ---------- */
@@ -213,7 +382,9 @@ function vrBuild(opt){const th=opt.theme==='app'?vrAppTheme():VR_THEMES[opt.them
   const tile=(x,y,w,h,label,value,sub)=>vrR(x,y,w,h,{rx:8,fill:th.chip,stroke:th.border})+vrR(x,y,4,h,{rx:2,fill:th.hw})+vrT(x+14,y+16,vrFit(String(label||'').toUpperCase(),w-24,10,600),{size:10,weight:600,color:th.hw})+vrT(x+14,y+33,vrFit(value||'',w-24,14.5,600),{size:14.5,weight:600,color:th.text})+(sub?vrT(x+14,y+48,vrFit(sub,w-24,11),{size:11,color:th.muted}):'');
   const svcChip=(x,y,w,s)=>vrR(x,y,w,46,{rx:8,fill:th.chip,stroke:th.border})+vrT(x+12,y+19,vrFit(s.name,w-24,13.5,600),{size:13.5,weight:600,color:th.text})+(s.note?vrT(x+12,y+36,vrFit(s.note,w-24,11.5),{size:11.5,color:th.muted}):'');
   /* switch / router port strip: jacks, numbers above, VLAN ticks (tall = untagged, short = tagged) and where it goes below */
-  function stripInfo(r){if(r.ports){return r.ports.list.map(q=>({id:q.id,top:q.sfp?(q.label||q.name):String(q.num),label:q.to.join(', ')||(q.label&&!q.sfp&&q.label!==String(q.num)?q.label:''),untagged:q.untagged,tagged:q.tagged,sfp:q.sfp,used:q.to.length>0,speed:q.speed}));}
+  function stripInfo(r){if(r.ports){return r.ports.list.map(q=>{
+      // The number of a port is always there. An uplink has its label beside it where that fits, else below the jack.
+      const own=q.label&&q.label!==String(q.num)?q.label:'',both=`${q.num} (${own})`,top=!q.sfp?String(q.num):own&&both.length<9?both:q.name,to=q.to.join(', ');return{id:q.id,top,label:to?(q.sfp&&own&&top!==both?own+' · '+to:to):top===both?'':own,untagged:q.untagged,tagged:q.tagged,sfp:q.sfp,used:q.to.length>0,speed:q.speed};});}
     const ifs=r.interfaces.filter(i=>!i.parent);const conn=i=>m.links.filter(l=>!l.guest&&((l.from===r&&l.fromPort===i.name)||(l.to===r&&l.toPort===i.name))).map(l=>(l.from===r?l.to:l.from).name);
     if(ifs.length>=2&&['isp','router','firewall'].includes(r.role))return ifs.map((i,k)=>({id:'if:'+i.name,name:i.name,top:i.name,label:conn(i).join(', ')||(i.note&&hlySpeed(i.note))||'',untagged:i.mode==='access'?i.vlan:'',tagged:i.mode==='trunk'?i.vlans:'',sfp:false,used:m.links.some(l=>(l.from===r&&l.fromPort===i.name)||(l.to===r&&l.toPort===i.name))}));return null;}
   const PITCH=48,SFPGAP=22,ROWH=96;
@@ -408,15 +579,15 @@ function vrBuild(opt){const th=opt.theme==='app'?vrAppTheme():VR_THEMES[opt.them
       x+=ww+24;rowH=Math.max(rowH,hh);}C.push(o.join(''));ry=y+rowH+40;}
   /* pages as pictures (flows such as a media pipeline) */
   const picIds=S.pictures?(opt.pictures||vrPicturePages(raw.pageIds).map(p=>p.id)):[];
-  if(picIds.length){const pics=picIds.map(id=>doc.pages.find(p=>p.id===id)).filter(Boolean);const pw=pics.length>1?(W-2*M-30)/2:Math.min(W-2*M,1400);let x=M,y=ry,rowH=0;
+  if(picIds.length){const pics=picIds.map(id=>doc.pages.find(p=>p.id===id)).filter(p=>p&&!nothingOn(p));const pw=pics.length>1?(W-2*M-30)/2:Math.min(W-2*M,1400);let x=M,y=ry,rowH=0;
     pics.forEach((p,i)=>{let s=vrPageSVG(p,opt.theme,m._redact);s=s.replace(/\bid="([^"]+)"/g,`id="vrp${i}-$1"`).replace(/url\(#([^)]+)\)/g,`url(#vrp${i}-$1)`).replace(/href="#([^"]+)"/g,`href="#vrp${i}-$1"`);const vb=(s.match(/viewBox="([^"]+)"/)||[])[1];const ww=+((s.match(/width="(\d+)"/)||[])[1]||1),hh=+((s.match(/height="(\d+)"/)||[])[1]||1);
       const inner=s.replace(/^<svg[^>]*>/,'').replace(/<\/svg>\s*$/,'');const sc=Math.min((pw-28)/ww,700/hh,1.4);const h=hh*sc+64;if(x+pw>W-M+1){x=M;y+=rowH+24;rowH=0;}bx('picture',x,y,pw,h,p.name);
-      C.push(card(x,y,pw,h,p.name)+`<svg x="${vrN(x+14)}" y="${vrN(y+50)}" width="${vrN(ww*sc)}" height="${vrN(hh*sc)}" viewBox="${vb}">${inner}</svg>`);x+=pw+30;rowH=Math.max(rowH,h);});ry=y+rowH+40;}
+      C.push(card(x,y,pw,h,m._redact.f(p.name))+`<svg x="${vrN(x+14)}" y="${vrN(y+50)}" width="${vrN(ww*sc)}" height="${vrN(hh*sc)}" viewBox="${vb}">${inner}</svg>`);x+=pw+30;rowH=Math.max(rowH,h);});ry=y+rowH+40;}
   /* header and footer */
   const H=Math.ceil(Math.max(ry,colL.y,colR.y,afterRow+40)+60);
   const title=m.meta.title||'My Homelab';const sumBits=[`${devs.length} device${devs.length===1?'':'s'}`,m.vlans.length?`${m.vlans.length} VLAN${m.vlans.length===1?'':'s'}`:'',(()=>{const g=devs.reduce((a,d)=>a+d.guests.length,0);return g?`${g} VM${g===1?'':'s'} and containers`:'';})(),m.forwards.length?`${m.forwards.length} port forward${m.forwards.length===1?'':'s'}`:''].filter(Boolean);
   const head=vrT(M,92,vrFit(title,W-2*M-420,46,600),{size:46,weight:600,color:th.text})+vrT(M,124,sumBits.join(' · '),{size:15,color:th.muted})+(m.meta.author?vrT(W-M,84,vrFit(m.meta.author,400,22,600),{size:22,weight:600,color:th.accent,anchor:'end'}):'')+(m.meta.date?vrT(W-M,112,m.meta.date,{size:15,color:th.muted,anchor:'end'}):'');
-  const red=m._redact.on;const foot=vrT(M,H-24,`Made with VisionChart · ${todayISO()}`,{size:12,color:th.faint})+vrT(W-M,H-24,red.length?'Redacted: '+red.map(k=>({domain:'domain',publicip:'public IPs',allip:'IP addresses',mac:'MACs',ssid:'Wi-Fi names',owner:'owners'}[k])).join(', '):'Not redacted: check before you share it',{size:12,color:red.length?th.faint:th.accent,anchor:'end'});
+  const red=m._redact.on;const foot=vrT(M,H-24,`Made with VisionChart · ${todayISO()}`,{size:12,color:th.faint})+vrT(W-M,H-24,red.length?'Redacted: '+red.map(k=>VR_HIDDEN[k]).filter(Boolean).join(', '):'Not redacted: check before you share it',{size:12,color:red.length?th.faint:th.accent,anchor:'end'});
   const grid=`<defs><pattern id="vrdots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.2" r="1.2" fill="${th.grid}"/></pattern></defs>`;
   const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${VR_SANS}">${grid}<rect width="${W}" height="${H}" fill="${th.bg}"/><rect width="${W}" height="${H}" fill="url(#vrdots)"/>${head}${colL.parts.join('')}${colR.parts.join('')}${C.join('')}${foot}</svg>`;
   if(DBG){DBG.palette=th;DBG.vlanText=m.vlans.map(v=>[v.id,vtext(vcol(v.id))]);}
@@ -460,40 +631,45 @@ function vrPDF(jpeg,pw,ph,title){const enc=new TextEncoder();const parts=[];let 
 let vrLast=null;
 // Poster dialog: theme, scope, sections, pages to include as pictures, redaction, scale; a live
 // preview; export SVG, PNG or PDF.
+// The title of the homelab on these pages (pagesDoc).
+const ownTitle=()=>withDoc(pagesDoc(repPages()),()=>hlMeta().title)||doc.title||'My Homelab';
 function openVisualReport(){freshHidden();const o=vrSettings();const meta=hlMeta();
   const pages=doc.pages.map(p=>[p.id,p.name]);const picSel=new Set(vrPicturePages().map(p=>p.id));
-  const d=openDialog('Visual report',`<div class="vrwrap"><div class="vrleft">
-      <div class="fld"><span>Title</span><input type="text" id="vrTitle" value="${esc(meta.title||doc.title||'My Homelab')}"></div>
-      <div class="row2"><div class="fld"><span>Author</span><input type="text" id="vrAuthor" value="${esc(meta.author||'')}" placeholder="u/yourname"></div><div class="fld"><span>Date</span><input type="text" id="vrDate" value="${esc(meta.date||'')}" placeholder="${esc(new Date().toLocaleDateString(undefined,{month:'long',year:'numeric'}))}"></div></div>
+  const d=openDialog('Visual report',`${scopeBar()}<div class="vrwrap"><div class="vrleft">
+      <p class="muted vrhint">This report is drawn from the data of your shapes. The drawing itself, as PDF, picture or print, is under <button class="lnk" id="vrDraw">Export</button></p>
+      <div class="fld"><span>Title</span><input type="text" id="vrTitle" value="${esc(ownTitle())}"></div>
+      <div class="row2"><div class="fld"><span>Author</span><input type="text" id="vrAuthor" value="${esc(meta.author||'')}" ${eg('u/yourname')}></div><div class="fld"><span>Date</span><input type="text" id="vrDate" value="${esc(meta.date||'')}" ${eg(new Date().toLocaleDateString(undefined,{month:'long',year:'numeric'}))}></div></div>
       <button class="btn sm" id="vrMore">More details (domain, internet, port forwards)…</button>
       <h4>Style</h4><div class="vrstyles" role="group" aria-label="Style">${VR_STYLES.map(([k,l,t])=>`<button data-vrst="${k}" aria-pressed="${o.style===k}"><b>${l}</b><span>${t}</span></button>`).join('')}</div>
       <label class="fld"><span>Colours</span><select id="vrTheme">${[['midnight','Midnight'],['dark','Dark'],['blueprint','Blueprint'],['light','Light (print)'],['app','Current editor theme']].map(([k,l])=>`<option value="${k}"${o.theme===k?' selected':''}>${l}</option>`).join('')}</select></label>
-      <h4>Include</h4><div class="seg" role="group" aria-label="Pages">${[['all','All pages'],['page','This page']].map(([k,l])=>`<button data-vrsc="${k}" aria-pressed="${o.scope===k}">${l}</button>`).join('')}</div>
+      <h4 data-vrany>Include</h4>
       ${VR_SECTIONS.map(([k,l])=>`<label class="chk" data-vrsec="${k}"><input type="checkbox" data-vrs="${k}"${o.sections[k]?' checked':''}> ${l}</label>`).join('')}
       <label class="chk" data-vrsec="flows"><input type="checkbox" id="vrFlows"${o.flows!==false?' checked':''}> Links and flows</label>
       <details class="vrpics" data-vrsec="pictures"><summary>Pages to show as pictures (${picSel.size})</summary>${pages.map(([id,n])=>`<label class="chk"><input type="checkbox" data-vrp="${id}"${picSel.has(id)?' checked':''}> ${esc(n)}</label>`).join('')}</details>
-      <h4>Hide before sharing</h4>${VR_REDACT.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrr="${k}"${o.redact[k]?' checked':''}> ${l}</label>`).join('')}${hiddenField()}
+      <h4>Hide before sharing</h4>${VR_REDACT.map(([k,l])=>`<label class="chk"><input type="checkbox" data-vrr="${k}"${o.redact[k]?' checked':''}> ${l}</label>`).join('')}<p class="muted vrhint" id="vrStays" aria-live="polite">${esc(shareStays(o.redact))}</p>${hiddenField()}
     </div><div class="vrright"><div class="vrbar"><span id="vrInfo" style="color:var(--ink);font-size:12px"></span><span style="flex:1"></span><div class="seg" role="group" aria-label="Zoom"><button data-vrz="fit" aria-pressed="true">Fit</button><button data-vrz="1" aria-pressed="false">100%</button></div></div><div class="vrprev" id="vrPrev" role="img" aria-label="Visual report preview"></div></div></div>`,
     `<label class="vrscale">PNG size <select id="vrScale" aria-label="PNG size">${[['1','1×'],['1.5','1.5×'],['2','2×']].map(([v,l])=>`<option value="${v}"${String(o.scale)===v?' selected':''}>${l}</option>`).join('')}</select></label><span style="flex:1"></span>
      <button class="btn" id="vrSvg">SVG</button><button class="btn" id="vrPng">PNG</button><button class="btn primary" id="vrPdf">PDF</button><button class="btn" data-x>Close</button>`,'xl');
   let zoom='fit';const prev=d.querySelector('#vrPrev');
-  const opts=()=>({style:o.style,theme:o.theme,flows:o.flows,scope:o.scope,sections:o.sections,redact:o.redact});
+  const opts=()=>({style:o.style,theme:o.theme,flows:o.flows,scope:repScope,sections:o.sections,redact:o.redact});
   const draw=()=>{const t0=performance.now();let r;try{r=vrBuild(opts());}catch(e){console.error(e);prev.innerHTML=`<p class="hly-err" role="alert">The poster could not be drawn: ${esc(e.message)}</p>`;return;}vrLast=r;
     if(r.empty){prev.innerHTML=`<p class="muted" style="padding:24px">Nothing to put on a poster yet. Add devices to a page, or use File → Import homelab YAML.</p>`;d.querySelector('#vrInfo').textContent='';return;}
     prev.innerHTML=r.svg;const sv=prev.querySelector('svg');sv.setAttribute('aria-hidden','true');if(zoom==='fit'){sv.style.width='100%';sv.style.height='auto';}else{sv.style.width=r.w+'px';sv.style.height=r.h+'px';}
     d.querySelector('#vrInfo').textContent=`${r.w} × ${r.h} · ${r.model.devices.length} devices · ${Math.round(performance.now()-t0)} ms`;};
   // Options that do nothing in the chosen style are hidden.
-  const fitStyle=()=>{const have=new Set(VR_STYLE_SECTIONS[o.style]);if(o.style==='board')have.add('flows');d.querySelectorAll('[data-vrsec]').forEach(x=>x.hidden=!have.has(x.dataset.vrsec));};fitStyle();
+  const fitStyle=()=>{const have=new Set(VR_STYLE_SECTIONS[o.style]);if(o.style==='board')have.add('flows');d.querySelectorAll('[data-vrsec]').forEach(x=>x.hidden=!have.has(x.dataset.vrsec));d.querySelector('[data-vrany]').hidden=!have.size;};fitStyle();d.querySelector('#vrDraw').onclick=()=>openExport();
   let tm=0;const later=()=>{clearTimeout(tm);tm=setTimeout(draw,120);};
-  const saveMeta=()=>{hlSetMeta({title:d.querySelector('#vrTitle').value.trim(),author:d.querySelector('#vrAuthor').value.trim(),date:d.querySelector('#vrDate').value.trim()});commit();later();};
-  d.querySelectorAll('#vrTitle,#vrAuthor,#vrDate').forEach(i=>i.addEventListener('change',saveMeta));
+  // Only the field that was changed: the title shown may be that of the page, and must not replace the one of another homelab unasked.
+  for(const[q,k]of[['#vrTitle','title'],['#vrAuthor','author'],['#vrDate','date']])d.querySelector(q).addEventListener('change',e=>{hlSetMeta({[k]:e.target.value.trim()});commit();later();});
   d.querySelector('#vrMore').onclick=()=>{vrSave(o);openHomelabDetails();const dd=document.querySelector('.scrim:last-child .dlg');const back=document.createElement('button');back.className='btn';back.textContent='Back to the visual report';back.onclick=()=>{closeDialog();openVisualReport();};dd&&dd.querySelector('footer')?.prepend(back);};
   d.addEventListener('click',e=>{let b=e.target.closest('[data-vrst]');if(b){o.style=b.dataset.vrst;d.querySelectorAll('[data-vrst]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));fitStyle();vrSave(o);later();return;}
-    b=e.target.closest('[data-vrsc]');if(b){o.scope=b.dataset.vrsc;d.querySelectorAll('[data-vrsc]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));vrSave(o);later();return;}
+    b=e.target.closest('[data-repscope]');if(b){repScope=b.dataset.repscope;d.querySelectorAll('[data-repscope]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));d.querySelector('[data-repwhat]').textContent=scopeText();d.querySelector('#vrTitle').value=ownTitle();later();return;}
     b=e.target.closest('[data-vrz]');if(b){zoom=b.dataset.vrz;d.querySelectorAll('[data-vrz]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));draw();return;}});
-  d.addEventListener('change',e=>{const t=e.target;if(t.dataset.withhidden!=null){later();return;}if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){o.redact[t.dataset.vrr]=t.checked;}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
+  d.addEventListener('change',e=>{const t=e.target;if(t.dataset.withhidden!=null){later();return;}if(t.dataset.vrs){o.sections[t.dataset.vrs]=t.checked;}else if(t.dataset.vrr){const k=t.dataset.vrr,R=o.redact,set=(q,v)=>{R[q]=v;d.querySelector(`[data-vrr="${q}"]`).checked=v;};R[k]=t.checked;
+      // The last number without the ones before it would hide nothing.
+      if(k==='lastip'&&R.lastip)set('allip',true);if(k==='allip'&&!R.allip)set('lastip',false);d.querySelector('#vrStays').textContent=shareStays(R);}else if(t.dataset.vrp){const q=doc.pages.find(x=>x.id===t.dataset.vrp);if(q){q.settings=q.settings||{};const want=t.checked;if(want===!!q.settings.flow)delete q.settings.poster;else q.settings.poster=want;commit();}
       picSel.clear();vrPicturePages().forEach(q=>picSel.add(q.id));d.querySelector('.vrpics summary').textContent=`Pages to show as pictures (${picSel.size})`;later();return;}else if(t.id==='vrScale'){o.scale=t.value;}else if(t.id==='vrTheme'){o.theme=t.value;}else if(t.id==='vrFlows'){o.flows=t.checked;}else return;vrSave(o);later();});
-  const title=()=>vrLast.model._redact.f(hlMeta().title||doc.title||'Homelab');const fname=ext=>slug(title())+'-'+{board:'architecture',poster:'poster',catalogue:'services',ipplan:'ip-plan'}[o.style]+'.'+ext;
+  const title=()=>vrLast.model.meta.title||'Homelab';const fname=ext=>slug(title())+'-'+{board:'architecture',poster:'poster',catalogue:'services',ipplan:'ip-plan'}[o.style]+'.'+ext;
   d.querySelector('#vrSvg').onclick=()=>{if(!vrLast||vrLast.empty)return;offer(fname('svg'),new Blob([vrStandalone(vrLast.svg)],{type:'image/svg+xml'}));};
   d.querySelector('#vrPng').onclick=async()=>{if(!vrLast||vrLast.empty)return;try{const c=await vrPNG(vrLast.svg,vrLast.w,vrLast.h,+o.scale);c.toBlob(b=>b&&offer(fname('png'),b),'image/png');}catch(e){toast(e.message);}};
   d.querySelector('#vrPdf').onclick=async()=>{if(!vrLast||vrLast.empty)return;try{const c=await vrPNG(vrLast.svg,vrLast.w,vrLast.h,Math.min(2,+o.scale));const jb=await new Promise(r=>c.toBlob(r,'image/jpeg',.92));const buf=new Uint8Array(await jb.arrayBuffer());
@@ -501,9 +677,9 @@ function openVisualReport(){freshHidden();const o=vrSettings();const meta=hlMeta
   vrFontsReady().then(draw);return d;}
 (function(){const i=MENUS.findIndex(m=>m[0]==='Reports');if(i<0)return;const f=MENUS[i][1];MENUS[i][1]=()=>{const a=f();a.unshift({l:'Visual report (board, poster, services, IP plan)…',a:openVisualReport});return a;};})();
 try{KCMDS.push({id:'visualReport',g:'Reports',l:'Visual report',d:[],a:()=>openVisualReport()});KCMD.visualReport=KCMDS[KCMDS.length-1];rebuildKeys();}catch(_){}
-const vrCSS=document.createElement('style');vrCSS.textContent=`.dlg.xl{width:min(1500px,calc(100vw - 32px));max-width:none}.vrwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;min-height:0;height:min(76vh,860px)}
+const vrCSS=document.createElement('style');vrCSS.textContent=`.dlg.xl{width:min(1500px,calc(100vw - 32px));max-width:none}.vrhint{margin:0;font-size:12px;line-height:1.45}.repbar+.vrwrap{height:min(calc(76vh - 46px),860px)}.vrwrap{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;min-height:0;height:min(76vh,860px)}
 .vrleft{overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:6px}.vrleft>*{flex-shrink:0}.vrleft h4{margin:10px 0 2px;font-size:12.5px}.vrleft .fld input{width:100%}.vrleft .btn.sm{height:28px;font-size:12px;align-self:flex-start}
 .vrstyles{display:grid;grid-template-columns:1fr 1fr;gap:6px}.vrstyles button{text-align:left;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:2px}.vrstyles button b{font-size:12.5px;font-weight:600}.vrstyles button span{font-size:11px;line-height:1.3;color:var(--ink-2)}.vrstyles button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .vrright{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}.vrbar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel-2)}
 .vrbar .seg{flex:none}.vrbar .seg button{min-width:52px;padding:0 10px}.vrprev{flex:1;overflow:auto;background:repeating-conic-gradient(var(--panel-2) 0 25%,var(--panel) 0 50%) 0 0/20px 20px}.vrprev svg{display:block}.vrpics{border:1px solid var(--line);border-radius:8px;padding:4px 8px}.vrpics summary{cursor:pointer;font-size:12.5px}
-.vrscale{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap}@media (max-width:900px){.vrwrap{display:flex;flex-direction:column;gap:14px;height:auto;min-height:auto}.vrleft{overflow:visible;padding-right:0;flex:none}.vrright{order:-1;height:52vh;flex:none}}`;document.head.appendChild(vrCSS);
+.vrscale{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap}@media (max-width:900px){.vrwrap,.repbar+.vrwrap{display:flex;flex-direction:column;gap:14px;height:auto;min-height:auto}.vrleft{overflow:visible;padding-right:0;flex:none}.vrright{order:-1;height:52vh;flex:none}}`;document.head.appendChild(vrCSS);

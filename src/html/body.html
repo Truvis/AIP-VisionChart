@@ -44,14 +44,14 @@
   -->
   <div id="main">
     <aside id="lib" aria-label="Shape library"><h2 class="sr-only">Shape library</h2>
-      <div class="pane-head"><input id="libSearch" type="text" placeholder="Search shapes" aria-label="Search shapes"><button class="ibtn drawer-close" data-close="lib" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="pane-head"><div class="srch"><input id="libSearch" type="text" placeholder="Search shapes" aria-label="Search shapes"><button class="ibtn" id="libClear" title="Clear the search" aria-label="Clear the search" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg></button></div><button class="ibtn drawer-close" data-close="lib" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <div class="lib-scroll" id="libList"></div>
     </aside>
 
     <!--
       The canvas. One SVG: #vp carries the pan / zoom transform, and its layers are drawn back to front:
-      containers (zones, racks), connectors, shapes, and the editor overlay (selection, handles,
-      guides). HTML overlays sit above the SVG: the hint, the floating tools and the zoom box with the
+      containers (zones, racks), connectors, shapes, cables plugged into a faceplate, and the editor
+      overlay (selection, handles, guides). HTML overlays sit above the SVG: the hint, the floating tools and the zoom box with the
       overview map.
     -->
     <section id="stage" role="main" aria-label="Diagram"><h2 class="sr-only">Diagram</h2>
@@ -64,10 +64,12 @@
           <g id="gContainers"></g>
           <g id="gEdges"></g>
           <g id="gNodes"></g>
+          <g id="gFront"></g>
           <g id="gOverlay"></g>
         </g>
       </svg>
       <div id="hint"></div>
+      <button id="libTab" title="Show the shape library" hidden>Shapes</button>
       <div id="tools" role="toolbar" aria-label="Tools"></div>
       <div id="zoombox">
         <div id="minimap" title="Overview"><svg id="mm"></svg></div>

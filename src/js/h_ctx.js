@@ -1,11 +1,12 @@
 /*
- * h_ctx.js — the floating selection toolbar and its popovers, format painter, connect in
- * sequence, page legend and presentation mode
+ * h_ctx.js: the selection toolbar and its popovers, format painter, connect in sequence, page
+ * legend and presentation mode
  *
- * The selection toolbar (#ctxbar) floats above the selection with the most common actions for
- * what is selected; buttons with a popover (colour, line, font, badge, swap icon…) open a panel
- * (#ctxPop) under the toolbar. On screens up to 600 px wide the toolbar is pinned across the top of
- * the canvas instead (CSS).
+ * The selection toolbar (#ctxbar) holds the most common actions for what is selected; buttons with
+ * a popover (colour, line, font, badge, swap icon…) open a panel (#ctxPop) under the toolbar. It has
+ * a fixed place at the top centre of the canvas (CSS), so it never lies on the neighbours of the
+ * selection or on its connect arrows. View > Tool bar next to the selection makes it follow the
+ * selection instead, except on screens up to 600 px wide.
  */
 /* ============================== CONTEXTUAL TOOLBAR ============================== */
 // Toolbar icons (24 × 24 stroke paths).
@@ -57,6 +58,21 @@ function resolveColor(v,auto){if(!v||v==='auto')return`var(--d-${auto})`;if(v===
 // The single kind shared by the selected shapes (text labels count as their own kind), or
 // 'mixed'.
 function nodeKindKey(ns){const k=new Set(ns.map(n=>n.kind==='shape'&&n.type==='text'?'text':n.kind));return k.size===1?[...k][0]:'mixed';}
+// Follow the selection (the older behaviour, patchbay.bar = near) or stay at the top of the canvas?
+let barNear=LS.get('patchbay.bar')==='near';
+const barFixed=()=>!barNear||innerWidth<=600;
+// The lower edge of the fixed place in px from the top of the canvas, or 0 when there is none to keep clear of. fit(), new shapes and
+// the Tab key keep the drawing below it, whether the bar is shown at the moment or not.
+const barEnd=()=>barFixed()&&!presenting?(parseFloat(getComputedStyle(ctxEl).top)||0)+(COARSE?50:42):0;
+function setBarNear(on){barNear=on;LS.set('patchbay.bar',on?'near':'top');placeBar();requestOverlay();toast(on?'The tool bar follows the selection':'The tool bar stays at the top of the canvas');}
+function placeBar(){stage.classList.toggle('barfix',barFixed());}
+placeBar();window.addEventListener('resize',placeBar);
+// The order of the buttons, whatever the modules added: first what is used most, at the same place for every kind of shape (text, colour,
+// line, font), then copy and delete, then the rest. "More" is always last, and in sight when the bar is wider than the canvas.
+const BAR_FIRST=['lbl','rackins','addr','addc','align','group','ungroup','fill','ic','zc','ifill','thc','ecol','stroke','line','eline','zline','font'],BAR_NEXT=['dup','del'];
+function barOrder(items){const pick=l=>l.map(id=>items.find(x=>x.id===id)).filter(Boolean),parts=[pick(BAR_FIRST),pick(BAR_NEXT)],put=new Set(parts.flat()),more=items.filter(x=>x.id==='more');
+  let part=[];for(const x of items){if(x.t==='sep'){parts.push(part);part=[];}else if(!put.has(x)&&x.id!=='more')part.push(x);}parts.push(part,more);
+  return parts.filter(p=>p.length).flatMap((p,i)=>i?[{t:'sep'},...p]:p);}
 // Toolbar items for the selection:
 //   connectors only   line colour, width and style, routing (straight / elbow / curved), start and
 //                     end arrows, animate flow, presets, reverse, edit label, label colour and size
@@ -65,17 +81,18 @@ function nodeKindKey(ns){const k=new Set(ns.map(n=>n.kind==='shape'&&n.type==='t
 //                     whether contents move with the zone; rack height; block type and top glyph;
 //                     image opacity; criticality
 //   several shapes    align & distribute, group / ungroup, connect in sequence
+//   shapes and lines  line colour, width and style, start and end arrows; opacity counts for both
 //   always            duplicate, delete, format painter, More (opens the full context menu)
 // Item forms: B() a button with an action, Cc() a colour popover bound to a style field, Pp() any
 // other popover, sep() a divider. Later modules wrap this function to add items.
 function ctxItems(){
-  const ns=S1(),es=E1();const it=[];const B=(id,ic,title,act,on)=>it.push({t:'btn',id,ic,title,act,on});const Cc=(id,ic,title,scope,key,auto,opts={})=>{const objs=scope==='n'?ns:es;const v=common(objs,key);it.push({t:'pop',id,ic,title,pop:'color',arg:{scope,key,auto,opts,title},bar:v===undefined?'linear-gradient(90deg,#dc4a4a,#3b74e0,#23a06f)':resolveColor(v,auto)});};
+  const ns=S1(),es=E1();const it=[];const B=(id,ic,title,act,on)=>it.push({t:'btn',id,ic,title,act,on});const Cc=(id,ic,title,scope,key,auto,opts={})=>{const objs=scope==='n'?ns:es;const v=common(objs,key);it.push({t:'pop',id,ic,title,pop:'color',arg:{scope,key,auto,opts,title},bar:differ(objs,key)?'linear-gradient(90deg,#dc4a4a,#3b74e0,#23a06f)':resolveColor(v,auto)});};
   const Pp=(id,ic,title,pop,arg)=>it.push({t:'pop',id,ic,title,pop,arg});const sep=()=>it.push({t:'sep'});
   if(!ns.length&&es.length){
     Cc('ecol','line','Line colour','e','style.stroke','edge',{auto:true});Pp('eline','linew','Line width & style','line',{scope:'e'});sep();
     for(const r of['straight','ortho','curved'])B('r-'+r,r,{straight:'Straight',ortho:'Elbow',curved:'Curved'}[r],()=>applyAll('e','route',r),es.every(e=>e.route===r));sep();
     Pp('astart','aStart','Start arrow','arrow',{which:'start'});Pp('aend','aEnd','End arrow','arrow',{which:'end'});B('flow','flow','Animate flow',()=>applyAll('e','style.flow',!es.every(e=>e.style.flow)),es.every(e=>e.style.flow));
-    Pp('presets','preset','Line presets','presets',{});B('rev','reverse','Reverse direction',()=>{es.forEach(e=>{[e.s,e.t]=[e.t,e.s];e.pts.reverse();});commit();requestRender();});sep();
+    Pp('presets','preset','Line presets','presets',{});B('rev','reverse','Reverse direction',()=>reverseLines(es));sep();
     if(es.length===1)B('lbl','label','Edit label',()=>editLabel(es[0],true));Cc('etxt','textc','Label colour','e','style.text','text');Pp('efont','font','Label size','font',{scope:'e',sizeOnly:true});sep();
     B('dup','dup','Duplicate',()=>duplicate());B('del','trash','Delete',deleteSel);B('painter','painter','Format painter',startPainter,!!ui.painter);B('more','more','More actions',null);
     return it;}
@@ -99,6 +116,7 @@ function ctxItems(){
   sep();
   if(ns.length>1){Pp('align','alignObj','Align & distribute','align',{});const grouped=ns.every(n=>n.group&&n.group===ns[0].group);B(grouped?'ungroup':'group',grouped?'ungroup':'group',grouped?'Ungroup':'Group',()=>{grouped?ungroupSel():groupSel();ctxKey='';requestOverlay();});
     B('chain','chain','Connect in sequence',connectSequence);sep();}
+  if(es.length){Cc('ecol','line','Line colour','e','style.stroke','edge',{auto:true});Pp('eline','linew','Line width & style','line',{scope:'e'});Pp('astart','aStart','Start arrow','arrow',{which:'start'});Pp('aend','aEnd','End arrow','arrow',{which:'end'});sep();}
   B('front','front','Bring to front',()=>zOrder('front'));B('back','back','Send to back',()=>zOrder('back'));B('dup','dup','Duplicate (Ctrl+D)',()=>duplicate());
   const locked=ns.every(n=>n.locked);B('lock',locked?'unlock':'lock',locked?'Unlock':'Lock',()=>{lockSel(!locked);ctxKey='';requestOverlay();},locked);B('del','trash','Delete',deleteSel);
   B('painter','painter','Format painter: copy this style to other shapes',startPainter,!!ui.painter);B('more','more','More actions',null);
@@ -108,25 +126,33 @@ function ctxHTML(items){return items.map(x=>x.t==='sep'?'<span class="vsep"></sp
 // Cheap signature of everything the toolbar depends on (ids, styles, routing, lock, group,
 // type…). Large selections use the id list only.
 function selKey(){const objs=[...S1(),...E1()];return objs.length>40?[...sel].join(',')+objs.length:JSON.stringify(objs.map(o=>[o.id,o.style,o.route,o.locked,o.group,o.type,!!o.label,o.data?.link,o.cells?o.cells.length+'x'+o.cells[0].length:0]))+(ui.painter?'P':'');}
-// Show, rebuild and position the toolbar after any change. It hides while a drag is in progress,
-// while a label is being edited and during presentations.
+// The bar comes up at the top while the pointer may still be there: the second press of a double-click would hit a button. So it
+// waits until that moment is over.
+let barWait=0,barW=0;
+function underPress(){const q=op&&!op.moved?{x:op.sx,y:op.sy,t:Infinity}:lastTap,left=q.t+400-performance.now();if(!(left>0))return false;
+  const r=canvasRect(),y=q.y-r.top,end=barEnd();if(y>end+4||y<end-54||barW&&Math.abs(q.x-r.left-r.width/2)>barW/2+20)return false;clearTimeout(barWait);if(left<1e4)barWait=setTimeout(requestOverlay,left+10);return true;}
+// Show, rebuild and position the toolbar after any change. It hides while something is dragged (its fixed place does not
+// have to be cleared for a pan), while a label is being edited and during presentations.
 function updateCtx(){
-  const show=sel.size&&!(op&&op.moved)&&!ui.editing&&!presenting;
+  const fixed=barFixed(),busy=op&&op.moved&&!(fixed&&op.type==='pan'),show=!!sel.size&&!busy&&!ui.editing&&!presenting&&!(fixed&&underPress())&&!onLocked();   // nothing in it would work
+  stage.classList.toggle('barred',show&&fixed);
   if(!show){ctxEl.hidden=true;if(!sel.size||presenting)closePop();else popEl.hidden=true;return;}
-  const key=selKey();if(key!==ctxKey){ctxKey=key;ctxItemsCur=ctxItems();ctxEl.innerHTML=ctxHTML(ctxItemsCur);if(popState)renderPop();}
+  const key=selKey();if(key!==ctxKey){ctxKey=key;barW=0;ctxItemsCur=barOrder(ctxItems());
+    // Whoever works with the keyboard stays on the button; for everybody else the keyboard belongs to the canvas.
+    const a=document.activeElement,at=document.documentElement.classList.contains('kbd')&&ctxEl.contains(a)&&a.dataset.cid;ctxEl.innerHTML=ctxHTML(ctxItemsCur);if(at)ctxEl.querySelector(`[data-cid="${at}"]`)?.focus({preventScroll:true});if(popState)renderPop();}
   ctxEl.hidden=false;positionCtx();if(popState){popEl.hidden=false;positionPop();}
 }
 // Screen-space box around the selection, including labels drawn under icons and blocks.
 function selScreenBox(){const v=pg().view;const bs=S1().map(n=>{const b=nodeBox(n);if(['icon','iso','image'].includes(n.kind)){const lb=labelBox(n);return{x:b.x,y:b.y,w:b.w,h:lb.y+lb.h-b.y};}return b;});
   for(const e of E1()){const g=edgeGeom(e);const xs=g.pts.map(q=>q.x),ys=g.pts.map(q=>q.y);bs.push({x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)});}
   const b=unionBox(bs);if(!b)return null;return{x:b.x*v.z+v.x,y:b.y*v.z+v.y,w:b.w*v.z,h:b.h*v.z};}
-// Place the toolbar centred above the selection, leaving room for the rotate handle on single
-// shapes; flip below when there is no room above, and keep it on screen. Small screens leave
-// positioning to CSS.
+// View > Tool bar next to the selection: centred above the selection, clear of the rotate handle and the connect arrows of a
+// single shape; below when there is no room above. A shape taller than the canvas gets it inside its upper edge. The
+// fixed place is a matter of CSS.
 function positionCtx(){
-  if(innerWidth<=600){ctxEl.style.left='';ctxEl.style.top='';return;}
+  if(barFixed()){ctxEl.style.left='';ctxEl.style.top='';if(!barW)barW=ctxEl.offsetWidth;return;}
   const b=selScreenBox();if(!b)return;const W=stage.clientWidth,H=stage.clientHeight,bw=ctxEl.offsetWidth,bh=ctxEl.offsetHeight;
-  const rotGap=S1().length===1&&['shape','icon','image'].includes(S1()[0].kind)?36:14;let top=b.y-bh-rotGap;if(top<8)top=b.y+b.h+16;if(top+bh>H-70)top=Math.max(8,Math.min(H-70-bh,b.y-bh-rotGap));
+  const one=sel.size===1&&S1()[0],arrows=one&&one.kind!=='container',up=b.y-bh-(arrows?ABOVE+2:14)-(byFinger?20:0),down=b.y+b.h+(arrows?ABOVE:16);let top=up;if(top<8)top=down;if(top+bh>H-70)top=clamp(up>=8?up:b.y+14,8,Math.max(8,H-70-bh));
   let left=b.x+b.w/2-bw/2;left=clamp(left,8,Math.max(8,W-bw-8));ctxEl.style.left=Math.round(left)+'px';ctxEl.style.top=Math.round(clamp(top,8,Math.max(8,H-bh-8)))+'px';}
 // Presses on the toolbar or popover must not reach the canvas (they would clear the selection).
 ctxEl.addEventListener('pointerdown',e=>e.stopPropagation());popEl.addEventListener('pointerdown',e=>e.stopPropagation());
@@ -139,10 +165,11 @@ ctxEl.addEventListener('click',e=>{const b=e.target.closest('[data-cid]');if(!b)
 // Pressing anywhere outside the toolbar and popover closes the popover.
 document.addEventListener('pointerdown',e=>{if(popState&&!popEl.contains(e.target)&&!ctxEl.contains(e.target))closePop();},true);
 function closePop(){popState=null;popEl.hidden=true;popEl.innerHTML='';ctxEl.querySelectorAll('[aria-expanded="true"]').forEach(x=>x.setAttribute('aria-expanded','false'));}
-// Place the popover under its button, or above it when there is no room below.
-function positionPop(){if(!popState)return;const b=ctxEl.querySelector(`[data-cid="${popState.id}"]`);if(!b){closePop();return;}const sr=stage.getBoundingClientRect(),br=b.getBoundingClientRect();
+// Place the popover under its button. At the fixed place it is made as low as the room below asks for and scrolls; next to a
+// selection it goes above its button when there is no room below.
+function positionPop(){if(!popState)return;const b=ctxEl.querySelector(`[data-cid="${popState.id}"]`);if(!b){closePop();return;}const sr=stage.getBoundingClientRect(),br=b.getBoundingClientRect(),read=popEl.scrollTop;popEl.style.maxHeight='';
   const W=stage.clientWidth,H=stage.clientHeight,pw=popEl.offsetWidth,ph=popEl.offsetHeight;let left=br.left-sr.left+br.width/2-pw/2;left=clamp(left,8,Math.max(8,W-pw-8));
-  let top=br.bottom-sr.top+8;if(top+ph>H-8){const above=br.top-sr.top-ph-8;top=above>=8?above:Math.max(8,H-ph-8);}popEl.style.left=Math.round(left)+'px';popEl.style.top=Math.round(top)+'px';}
+  let top=br.bottom-sr.top+8;const room=H-top-8;if(ph>room&&barFixed()&&room>=140)popEl.style.maxHeight=room+'px';else if(ph>room){const above=br.top-sr.top-ph-8;top=above>=8?above:Math.max(8,H-ph-8);}popEl.style.left=Math.round(left)+'px';popEl.style.top=Math.round(top)+'px';popEl.scrollTop=read;}
 
 /* popovers */
 const chipBtn=(attrs,inner,on,title='')=>`<button class="pchip" ${attrs} aria-pressed="${!!on}"${title?` title="${esc(title)}"`:''}>${inner}</button>`;
@@ -167,11 +194,12 @@ function renderPop(){
     if(!arg.opOnly&&!arg.image){const d=common(objs,'style.dash');h+=`<div class="ph">Style</div><div class="pchips">${DASH.map(([val,ic,t])=>chipBtn(setA(sc,'style.dash',val),ic,d===val,t)).join('')}</div>`;}
     if(arg.zone)h+=`<div class="ph">Tint</div><input type="range" min="0" max=".3" step=".01" data-range="n|style.fillOp" value="${common(objs,'style.fillOp')??.05}" aria-label="Tint">`;
     if(sc==='n'&&ns.every(n=>n.kind==='shape'&&['rect','rounded','interactor'].includes(n.type)))h+=`<div class="ph">Corner radius</div><input type="range" min="0" max="40" step="1" data-range="n|style.rx" value="${common(objs,'style.rx')??(ns[0].type==='rounded'?12:0)}" aria-label="Corner radius">`;
-    h+=`<div class="ph">Opacity</div><input type="range" min=".1" max="1" step=".05" data-range="${sc}|style.opacity" value="${common(objs,'style.opacity')??1}" aria-label="Opacity">`;
+    // With shapes and lines selected, opacity is one setting for all of them; only the popover of the lines is about them alone.
+    {const both=sc==='n'&&es.length,vs=(both?[...ns,...es]:objs).map(o=>o.style.opacity??1);h+=`<div class="ph">Opacity</div><input type="range" min=".1" max="1" step=".05" data-range="${both?'a':sc}|style.opacity" value="${vs.every(v=>v===vs[0])?vs[0]:1}" aria-label="Opacity">`;}
     if(sc==='n'&&ns.every(n=>n.kind==='shape'))h+=`<div class="pchips">${chipBtn(setA('n','style.shadow',!ns.every(n=>n.style.shadow)),'Drop shadow',ns.every(n=>n.style.shadow))}</div>`;
     if(sc==='e')h+=`<div class="pchips">${chipBtn(setA('e','style.halo',!es.every(e=>e.style.halo)),'Highlight halo',es.every(e=>e.style.halo))}</div>`;}
   else if(pop==='font'){const sc=arg.scope,objs=sc==='n'?ns:es;const fs=common(objs,'style.fs');
-    if(!arg.sizeOnly&&sc==='n'){const f=common(objs,'style.font')||'sans';h+=`<div class="ph">Typeface</div><div class="pchips">${[['sans','Sans'],['cond','Condensed'],['mono','Mono'],['serif','Serif']].map(([k,l])=>chipBtn(setA('n','style.font',k),`<span style="font-family:${FONTS[k]}">${l}</span>`,f===k)).join('')}</div>`;}
+    if(!arg.sizeOnly&&sc==='n'){const f=common(objs,'style.font')||(differ(objs,'style.font')?'':'sans');h+=`<div class="ph">Typeface</div><div class="pchips">${[['sans','Sans'],['cond','Condensed'],['mono','Mono'],['serif','Serif']].map(([k,l])=>chipBtn(setA('n','style.font',k),`<span style="font-family:${FONTS[k]}">${l}</span>`,f===k)).join('')}</div>`;}
     h+=`<div class="ph">Size</div><div class="prow"><button class="btn" data-fs="-1" aria-label="Smaller">${svgI('minus')}</button><input type="number" id="fsIn" min="6" max="120" value="${fs??''}" aria-label="Font size"><button class="btn" data-fs="1" aria-label="Larger">${svgI('plus')}</button></div>
       <div class="pchips">${[9,10,11,12,13,14,16,18,20,24,32,40].map(x=>chipBtn(setA(sc,'style.fs',x),x,fs===x)).join('')}</div>`;
     if(!arg.sizeOnly&&sc==='n'){h+=`<div class="ph">Emphasis</div><div class="pchips">${[['bold','<b>B</b>'],['italic','<i>I</i>'],['underline','<u>U</u>']].map(([k,l])=>chipBtn(`data-toggle="${k}"`,l,ns.every(n=>k==='bold'&&['icon','iso'].includes(n.kind)?n.style.bold!==false:n.style[k]))).join('')}</div>`;}
@@ -183,10 +211,10 @@ function renderPop(){
   else if(pop==='swap'||pop==='glyph'){const q=(popState.q||'').toLowerCase();
     if(pop==='swap'){const seen=new Set();const list=LIB.filter(i=>i.kind==='icon'&&!seen.has(i.type+i.style.badge+i.cat)&&seen.add(i.type+i.style.badge+i.cat)).filter(i=>!q||(i.name+' '+i.kw+' '+i.type).toLowerCase().includes(q)).slice(0,60);
       h+=`<div class="ph">Swap icon</div><input type="text" id="popQ" placeholder="Search icons" value="${esc(popState.q||'')}" aria-label="Search icons"><div class="igrid big">${list.map(i=>`<button class="pchip" data-swap="${i.id}" title="${esc(i.name)}"><svg viewBox="0 0 64 64" style="width:26px;height:26px;fill:none;stroke:${i.style.color};stroke-width:4;stroke-linecap:round;stroke-linejoin:round">${G[i.type]}</svg></button>`).join('')||'<span class="muted">No matches</span>'}</div>`;}
-    else{const v=common(ns,'style.glyph');const list=GLYPH_NAMES.filter(g=>!q||g.includes(q)).slice(0,60);h+=`<div class="ph">Glyph on top face</div><input type="text" id="popQ" placeholder="Search glyphs" value="${esc(popState.q||'')}" aria-label="Search glyphs"><div class="igrid big"><button class="pchip" ${setA('n','style.glyph','')} aria-pressed="${!v}">None</button>${list.map(g=>`<button class="pchip" ${setA('n','style.glyph',g)} aria-pressed="${v===g}" title="${g}"><svg viewBox="0 0 64 64" style="width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:4;stroke-linecap:round;stroke-linejoin:round">${G[g]}</svg></button>`).join('')}</div>`;}}
+    else{const v=common(ns,'style.glyph');const list=GLYPH_NAMES.filter(g=>!q||g.includes(q)).slice(0,60);h+=`<div class="ph">Glyph on top face</div><input type="text" id="popQ" placeholder="Search glyphs" value="${esc(popState.q||'')}" aria-label="Search glyphs"><div class="igrid big"><button class="pchip" ${setA('n','style.glyph','')} aria-pressed="${!v&&!differ(ns,'style.glyph')}">None</button>${list.map(g=>`<button class="pchip" ${setA('n','style.glyph',g)} aria-pressed="${v===g}" title="${g}"><svg viewBox="0 0 64 64" style="width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:4;stroke-linecap:round;stroke-linejoin:round">${G[g]}</svg></button>`).join('')}</div>`;}}
   else if(pop==='shape'){const v=common(ns,'type');h+=`<div class="ph">Change shape</div><div class="igrid big">${SHAPES.filter(t=>!['text','actor'].includes(t)).map(t=>`<button class="pchip" ${setA('n','type',t)} aria-pressed="${v===t}" title="${t}"><svg viewBox="-3 -3 46 36" style="width:30px;height:24px"><g style="fill:none;stroke:currentColor;stroke-width:1.6">${shapeMarkup(t,40,30).body}${shapeMarkup(t,40,30).extra}</g></svg></button>`).join('')}</div>`;}
   else if(pop==='isotype'){const v=common(ns,'type');h+=`<div class="ph">Block type</div><div class="pchips">${['tile','cube','server','rack','firewall','switch','router','db','nas','desktop','cloud','user'].map(t=>chipBtn(setA('n','type',t),t,v===t)).join('')}</div>`;}
-  else if(pop==='crit'){const v=common(ns,'data.crit')||'';h+=`<div class="ph">Criticality</div><div class="plist">${[['','Not set'],['low','Low'],['medium','Medium'],['high','High'],['critical','Critical']].map(([k,l])=>`<button class="prow-btn" ${setA('n','data.crit',k)} aria-pressed="${v===k}"><span class="dot" style="background:${CRIT[k]||'transparent'};border-color:${CRIT[k]||'var(--line-2)'}"></span><span>${l}</span></button>`).join('')}</div>`;}
+  else if(pop==='crit'){const v=differ(ns,'data.crit')?null:common(ns,'data.crit')||'';h+=`<div class="ph">Criticality</div><div class="plist">${[['','Not set'],['low','Low'],['medium','Medium'],['high','High'],['critical','Critical']].map(([k,l])=>`<button class="prow-btn" ${setA('n','data.crit',k)} aria-pressed="${v===k}"><span class="dot" style="background:${CRIT[k]||'transparent'};border-color:${CRIT[k]||'var(--line-2)'}"></span><span>${l}</span></button>`).join('')}</div>`;}
   else if(pop==='align'){const A=[['left','Left'],['center','Centre'],['right','Right'],['top','Top'],['middle','Middle'],['bottom','Bottom']];h+=`<div class="ph">Align</div><div class="pchips">${A.map(([k,l])=>chipBtn(`data-align="${k}"`,l,false)).join('')}</div><div class="ph">Distribute & size</div><div class="pchips">${chipBtn('data-dist="h"','Space horizontally',false)}${chipBtn('data-dist="v"','Space vertically',false)}${chipBtn('data-match="1"','Same size',false)}</div>`;}
   else if(pop==='tag'){const v=common(ns,'style.tag');h+=`<div class="ph">Zone tag</div><input type="text" class="mono" id="tagIn" value="${esc(v??'')}" placeholder="VLAN 20 · 10.0.20.0/24" aria-label="Zone tag"><div class="pchips">${['VLAN 10','VLAN 20','DMZ','PCI','Mgmt','10.0.0.0/24'].map(t=>chipBtn(setA('n','style.tag',t),t,v===t)).join('')}${chipBtn(setA('n','style.tag',''),'Clear',false)}</div>`;}
   else if(pop==='units'){const v=common(ns,'style.units');h+=`<div class="ph">Rack height</div><div class="pchips">${[6,9,12,18,24,42].map(u=>chipBtn(setA('n','style.units',u),u+'U',v===u)).join('')}</div>`;}
@@ -204,16 +232,17 @@ function renderPop(){
 popEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!popState)return;const arg=popState.arg;
   if(b.dataset.set){applyAll(b.dataset.set,b.dataset.key,JSON.parse(b.dataset.val));return;}
   if(b.id==='hexGo'){let v=$('#hexIn').value.trim();if(/^[0-9a-f]{6}$/i.test(v))v='#'+v;if(/^#[0-9a-f]{3}$/i.test(v))v='#'+v.slice(1).split('').map(c=>c+c).join('');if(!/^#[0-9a-f]{6}$/i.test(v)){toast('Use a hex colour like #3b74e0');return;}applyAll(arg.scope,arg.key,v.toLowerCase());return;}
-  if(b.dataset.preset!=null){const pr=EDGE_PRESETS[+b.dataset.preset][1];E1().forEach(ed=>Object.assign(ed.style,clone(pr)));afterApply();return;}
+  if(b.dataset.preset!=null){const pr=EDGE_PRESETS[+b.dataset.preset][1];E1().filter(o=>editable(o)).forEach(ed=>Object.assign(ed.style,clone(pr)));afterApply();return;}
   if(b.dataset.toggle){toggleStyle(b.dataset.toggle);return;}
   if(b.dataset.fs){const sc=arg.scope;const objs=sc==='n'?S1():E1();objs.forEach(o=>{if(editable(o))o.style.fs=clamp((o.style.fs||(sc==='e'?11:13))+(+b.dataset.fs),6,120);});afterApply();return;}
   if(b.dataset.swap){const it=LIB.find(i=>i.id===b.dataset.swap);S1().forEach(n=>{if(!editable(n))return;const old=LIB.find(i=>i.kind==='icon'&&i.type===n.type);if(old&&n.label===old.name)n.label=it.name;n.type=it.type;n.style.color=it.style.color;n.style.fill=it.style.fill;n.style.badge=it.style.badge;});afterApply();return;}
   if(b.dataset.align){align(b.dataset.align);afterApply(true);return;}if(b.dataset.dist){distribute(b.dataset.dist);afterApply(true);return;}if(b.dataset.match){matchSize();afterApply(true);return;}
 });
-// Sliders and the native colour picker preview live; 'change' commits.
+// Sliders and the native colour picker preview live; 'change' commits. A slider must not be drawn anew while it is in use, or it
+// slips out of the hand and the next arrow key moves the shapes: the toolbar is told that it knows this state already.
 popEl.addEventListener('input',e=>{const el=e.target;if(el.id==='nativeIn'){applyProp(popState.arg.scope,popState.arg.key,el.value);ctxKey='';requestOverlay();return;}
-  if(el.dataset.range){const[sc,key]=el.dataset.range.split('|');applyProp(sc,key,parseFloat(el.value));}});
-popEl.addEventListener('change',e=>{const el=e.target;if(el.id==='nativeIn'){applyAll(popState.arg.scope,popState.arg.key,el.value);return;}if(el.dataset.range){const[sc,key]=el.dataset.range.split('|');applyAll(sc,key,parseFloat(el.value),true);}});
+  if(el.dataset.range){const[sc,key]=el.dataset.range.split('|');applyProp(sc,key,parseFloat(el.value));ctxKey=selKey();}});
+popEl.addEventListener('change',e=>{const el=e.target;if(el.id==='nativeIn'){applyAll(popState.arg.scope,popState.arg.key,el.value);return;}if(el.dataset.range){const[sc,key]=el.dataset.range.split('|');applyAll(sc,key,parseFloat(el.value),true);ctxKey=selKey();}});
 // Apply a field to the selection, remember custom colours and commit.
 function applyAll(scope,key,val,noPop){applyProp(scope,key,val);if(typeof val==='string'&&/^#[0-9a-f]{6}$/i.test(val))pushColor(val);afterApply(noPop);}
 // Commit, redraw, refresh the inspector and rebuild the toolbar (and the popover unless noPop).
@@ -226,7 +255,7 @@ function flip(k){const ns=S1().filter(n=>editable(n)&&!n.locked&&['shape','icon'
 // Connect the selected shapes in reading order: sorted by x when the selection is wider than tall,
 // otherwise by y. Pairs that are already connected are skipped.
 function connectSequence(){const ns=S1().filter(n=>n.kind!=='container');if(ns.length<2)return toast('Select two or more shapes');const b=unionBox(ns.map(nodeBox));const key=b.w>=b.h?'x':'y';ns.sort((a,c)=>center(a)[key]-center(c)[key]);
-  let made=0;for(let i=0;i<ns.length-1;i++){const a=ns[i],c=ns[i+1];if(pg().edges.some(e=>(e.s.id===a.id&&e.t.id===c.id)||(e.s.id===c.id&&e.t.id===a.id)))continue;pg().edges.push(makeEdge({id:a.id,port:'auto'},{id:c.id,port:'auto'}));made++;}
+  let made=0;for(let i=0;i<ns.length-1;i++){const a=ns[i],c=ns[i+1];if(pg().edges.some(e=>(e.s.id===a.id&&e.t.id===c.id)||(e.s.id===c.id&&e.t.id===a.id)))continue;drawnLine(makeEdge({id:a.id,port:'auto'},{id:c.id,port:'auto'}));made++;}
   commit();requestRender();toast(made?`Added ${made} connector${made>1?'s':''}`:'Already connected');}
 // Select every editable shape of the same kind and type, or every connector with the same colour,
 // dash and width.
@@ -242,9 +271,8 @@ function stopPainter(){if(!ui.painter)return;ui.painter=null;svg.classList.remov
 // font) are copied. Connectors also receive the routing.
 function paintTo(hit){const P=ui.painter;if(hit.type==='node'){const n=nodeById(hit.id);if(!n||!editable(n)||!P.node)return;if(n.kind===P.node.nk){const keep={u:n.style.u,units:n.style.units,glyph:n.style.glyph};n.style=Object.assign(clone(P.node.style),n.kind==='rackdev'?{u:keep.u}:{},n.kind==='container'&&n.type==='rack'?{units:keep.units}:{});}else for(const k of['fill','stroke','text','fs','sw','dash','opacity','color','font','bold','italic','underline'])if(k in P.node.style)n.style[k]=P.node.style[k];}
   else{const e=edgeById(hit.id);if(!e||!editable(e)||!P.edge)return;e.style=clone(P.edge.style);e.route=P.edge.route;}commit();requestRender();}
-// Escape closes the popover and stops the painter; Ctrl / Cmd + B, I, U toggle text styles.
-window.addEventListener('keydown',e=>{if(isTyping(e.target))return;const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
-  if(e.key==='Escape'){if(popState)closePop();stopPainter();}
+// Ctrl / Cmd + B, I, U toggle text styles. (Escape for the popover and the painter: closeTop in f_ui.js.)
+window.addEventListener('keydown',e=>{if(keepsKey(e))return;const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(mod&&!e.shiftKey&&['b','i','u'].includes(k)&&S1().length){e.preventDefault();toggleStyle({b:'bold',i:'italic',u:'underline'}[k]);}});
 
 /* legend */
@@ -252,8 +280,8 @@ window.addEventListener('keydown',e=>{if(isTyping(e.target))return;const mod=e.c
 // per distinct connector style (named after its preset, protocol or label), one per icon
 // category in use, and one per criticality level present.
 function insertLegend(){const p=pg();const b=pageBounds(p);if(!b)return toast('Add something to the page first');const rows=[];
-  const sig=e=>[e.style.stroke,e.style.sw,e.style.dash,e.style.start,e.style.end].join('|');const seen={};
-  for(const e of p.edges){if(!visible(e))continue;const k=sig(e);if(seen[k])continue;const pr=EDGE_PRESETS.find(([,s])=>s.stroke===e.style.stroke&&s.sw===e.style.sw&&(s.dash||'')===(e.style.dash||''));seen[k]={kind:'edge',style:clone(e.style),name:pr?pr[0]:(e.data?.proto||e.label||'Connector')};rows.push(seen[k]);}
+  const sig=e=>[e.style.stroke,e.style.sw,e.style.dash,...Object.values(tipsOf(e,p))].join('|');const seen={};
+  for(const e of p.edges){if(!visible(e))continue;const k=sig(e);if(seen[k])continue;const pr=EDGE_PRESETS.find(([,s])=>s.stroke===e.style.stroke&&s.sw===e.style.sw&&(s.dash||'')===(e.style.dash||''));seen[k]={kind:'edge',style:Object.assign(clone(e.style),tipsOf(e,p)),name:pr?pr[0]:(e.data?.proto||e.label||'Connector')};rows.push(seen[k]);}
   const cats={};for(const n of p.nodes){if(n.kind!=='icon')continue;const it=LIB.find(i=>i.kind==='icon'&&i.type===n.type&&i.style.color===n.style.color)||LIB.find(i=>i.kind==='icon'&&i.style.color===n.style.color);const c=it?it.cat:null;if(c&&!cats[c]){cats[c]=1;rows.push({kind:'cat',color:n.style.color,name:CAT[c].n});}}
   const crits=[...new Set(p.nodes.map(n=>n.data?.crit).filter(Boolean))];crits.sort((a,c)=>['low','medium','high','critical'].indexOf(a)-['low','medium','high','critical'].indexOf(c)).forEach(c=>rows.push({kind:'crit',color:CRIT[c],name:'Criticality: '+c}));
   if(!rows.length)return toast('Nothing to explain yet: add connectors or icons first');
@@ -269,26 +297,34 @@ function insertLegend(){const p=pg();const b=pageBounds(p);if(!b)return toast('A
 // Presentation mode: the page fills the screen (full screen when the browser allows it), editing
 // chrome is hidden, and a small bar steps through the pages.
 const presBar=document.createElement('div');presBar.id='presBar';presBar.hidden=true;presBar.innerHTML=`<button class="ibtn" data-pr="prev" title="Previous page">${'<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>'}</button><span id="presName"></span><button class="ibtn" data-pr="next" title="Next page"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button><button class="btn" data-pr="exit">Exit</button>`;document.body.appendChild(presBar);
-function present(on){presenting=on;document.body.classList.toggle('present',on);presBar.hidden=!on;closeFloating();closePop();
-  if(on){sel.clear();selChanged();setTool('select');try{document.documentElement.requestFullscreen?.().catch(()=>{});}catch(_){}$('#presName').textContent=pg().name;setTimeout(()=>fit(),60);}
-  else{try{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});}catch(_){}setTimeout(()=>{requestRender();},60);}requestRender();}
-function presStep(d){const i=clamp(doc.active+d,0,doc.pages.length-1);if(i!==doc.active){switchPage(i);$('#presName').textContent=`${pg().name} · ${i+1}/${doc.pages.length}`;setTimeout(()=>fit(),30);}}
+// Every page is fitted to the screen while presenting, so what was on screen before is kept and put back at the end.
+let presBack=null;
+function present(on){if(on&&!presenting)presBack={page:pg().id,views:new Map(doc.pages.map(p=>[p.id,{...p.view}]))};
+  presenting=on;document.body.classList.toggle('present',on);presBar.hidden=!on;closeFloating();closePop();
+  if(on){portPick=null;stopPainter();sel.clear();selChanged();setTool('select');try{document.documentElement.requestFullscreen?.().catch(()=>{});}catch(_){}$('#presName').textContent=pg().name;setTimeout(()=>{if(presenting)fit();},60);}
+  else{if(presBack){const b=presBack;presBack=null;for(const p of doc.pages)if(b.views.has(p.id))p.view=b.views.get(p.id);const i=doc.pages.findIndex(p=>p.id===b.page);if(i>=0&&i!==doc.active)switchPage(i);}
+    try{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});}catch(_){}setTimeout(()=>{requestRender();},60);}requestRender();}
+function presStep(d){const i=clamp(doc.active+d,0,doc.pages.length-1);if(i!==doc.active){switchPage(i);$('#presName').textContent=`${pg().name} · ${i+1}/${doc.pages.length}`;setTimeout(()=>{if(presenting)fit();},30);}}
 presBar.addEventListener('click',e=>{const b=e.target.closest('[data-pr]');if(!b)return;const a=b.dataset.pr;if(a==='exit')present(false);else presStep(a==='next'?1:-1);});
-// While presenting: Right, Page Down and Space go forward; Left and Page Up go back; Escape
-// exits. Other plain keys are swallowed in the capture phase so single-key tool shortcuts do not
-// fire; zoom keys and Ctrl / Cmd combinations pass through.
-window.addEventListener('keydown',e=>{if(!presenting)return;if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();presStep(1);}else if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();presStep(-1);}else if(e.key==='Escape'){e.stopImmediatePropagation();present(false);}else if(!['+','-','='].includes(e.key)&&!(e.ctrlKey||e.metaKey))e.stopImmediatePropagation();},true);
-document.addEventListener('fullscreenchange',()=>{if(presenting)setTimeout(()=>fit(),80);});
+// While presenting: Right, Page Down and Space go forward; Left and Page Up go back; Escape closes what is open and then
+// exits. Nothing can be changed: of all other keys only zooming and printing get through, everything else is swallowed in the
+// capture phase, and what the app would do with it, the browser does not do either (F5 would load the page again). Keys that belong
+// to the browser alone still work, and a dialog that opens by itself (another tab has saved) has its keys.
+window.addEventListener('keydown',e=>{if(!presenting||document.querySelector('.scrim')||floatEl&&floatEl.contains(e.target)&&e.key!=='Escape')return;if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();presStep(1);}else if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();presStep(-1);}else if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();if(!closeTop())present(false);}
+  else if(!(e.ctrlKey||e.metaKey?['+','-','=','0','p','P']:['+','-','=']).includes(e.key)){e.stopImmediatePropagation();const k=comboOf(e);if((keyMap.has(k)||keyDefaults.has(k))&&!(k==='Enter'&&e.target.closest&&e.target.closest('button,a')))e.preventDefault();}},true);
+// The browser keeps the Escape that leaves full screen for itself, so leaving it ends the presentation: one Escape is enough.
+document.addEventListener('fullscreenchange',()=>{if(!presenting)return;if(document.fullscreenElement)setTimeout(()=>{if(presenting)fit();},80);else present(false);});
 
 /* menu additions */
 // Add this module's commands to the menubar by wrapping the menu builders from f_ui.js: Edit
-// (select same type, format painter), Arrange (flip, connect in sequence), View (present) and
+// (select same type, format painter), Arrange (flip, connect in sequence), View (present, place of the tool bar) and
 // Insert (step marker, legend).
 (function(){const ed=MENUS[1][1],ar=MENUS[3][1],vw=MENUS[2][1],ins=MENUS[4][1];
   MENUS[1][1]=()=>{const a=ed();a.splice(a.findIndex(x=>x.l==='Select none')+1,0,{l:'Select same type',a:selectSameType,dis:()=>!sel.size});a.push({l:'Format painter',a:startPainter,dis:()=>!sel.size});return a;};
   MENUS[3][1]=()=>{const a=ar();const i=a.findIndex(x=>x.l==='Rotate 90°')+1;a.splice(i,0,{l:'Flip horizontal',a:()=>flip('flipH'),dis:()=>!S1().length},{l:'Flip vertical',a:()=>flip('flipV'),dis:()=>!S1().length},{l:'Connect in sequence',a:connectSequence,dis:()=>S1().length<2});return a;};
-  MENUS[2][1]=()=>{const a=vw();a.splice(a.findIndex(x=>x.l==='Shape library'),0,{l:'Present',k:'F5',a:()=>present(true)},'-');return a;};
+  MENUS[2][1]=()=>{const a=vw();a.splice(a.findIndex(x=>x.l==='Shape library'),0,{l:'Present',k:'F5',a:()=>present(true)},'-');
+    a.splice(a.findIndex(x=>x.l==='Smart guides')+1,0,{l:'Tool bar next to the selection',ck:()=>barNear,a:()=>setBarNear(!barNear),dis:()=>innerWidth<=600});return a;};
   MENUS[4][1]=()=>{const a=ins();a.splice(2,0,{l:'Step marker',a:()=>insertAtCenter('s_step_basic')},{l:'Legend for this page',a:insertLegend});return a;};})();
 // F5 starts presenting (outside text fields).
-window.addEventListener('keydown',e=>{if(e.key==='F5'&&!presenting&&!isTyping(e.target)){e.preventDefault();present(true);}});
+window.addEventListener('keydown',e=>{if(e.key==='F5'&&!presenting&&!keepsKey(e)){e.preventDefault();present(true);}});
 

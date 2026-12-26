@@ -42,20 +42,29 @@ guessItem=function(name,type){if(type){const t=String(type).toLowerCase().trim()
 /* ---------- shared helpers ---------- */
 // IPv4 (optionally with a prefix) or IPv6 address as the whole string.
 const isAddr=s=>{s=String(s||'').trim();return!!ipv4(s)||(/^[0-9a-f:.]+(\/\d{1,3})?$/i.test(s)&&(s.match(/:/g)||[]).length>1);};
+// "orders DB (postgres, 10.20.5.11)" -> the name without the address, and the address. Only addresses of a host, in brackets behind a name.
+function bracketAddr(t){const ip=[],name=String(t).replace(/([([])([^()[\]]{2,200})([)\]])/g,(m,a,b,c)=>{const is=x=>{const q=ipv4(x);return isAddr(x)&&!(q&&q.p!=null&&q.p<31&&subnetInfo(q).network===q.n);},all=b.split(/[\s,;]+/).filter(Boolean),A=all.filter(is);if(!A.length)return m;ip.push(...A);
+    const rest=b.split(/([\s,;]+)/).filter(x=>!is(x)).join('').replace(/^[\s,;]+|[\s,;]+$/g,'').replace(/[\s,;]*,[\s,;]*/g,', ').replace(/^(?:ip|addr|address|at)\s*[:=]?$/i,'');return rest?a+rest+c:' ';}).replace(/\s+/g,' ').trim();return ip.length&&/[\p{L}\d]/u.test(name)?{name,ip:ip.join(', ')}:{name:String(t),ip:''};}
+// A line that says something instead of naming a thing: many words, a full stop, question or exclamation mark at the end, or a few words
+// with a comma or a verb. "Core switch 1" is a name, and so is whatever carries a [type].
+function isSentence(l){l=String(l).trim();if(l.length>2000)return true;if(/\[[^\]]+\]$/.test(l))return false;const w=l.split(/\s+/),k=w.filter(w=>/\p{L}/u.test(w)).length,verb=/\b(?:is|are|was|were|has|have|should|must|will|can|cannot|needs?|we|they|not)\b/i.test(l);
+  // "Core switch, HP 2930F, server room, 10.0.0.2" is a device with what is known about it.
+  if(!verb&&!/\b(?:reach(?:es)?|use[sd]?|connect(?:s|ed)?|talks?|goes?|runs?|sends?|comes?|gets?|moved?|moves|stays?|belongs?|through|because|when|but)\b/i.test(l)&&(isAddr(w[0].replace(/[,;|]$/,''))||isAddr(w[w.length-1])||l.split(/\s*[,;|]\s*/).some(isAddr)))return false;
+  return k>6||k>2&&/[.!?…]["'”’)\]]*$/.test(l)||k>1&&/[!?]$/.test(l)||k>3&&(/,\s/.test(l)||verb);}
 const zoneItem=()=>LIB.find(i=>i.id==='z_zone');
 // A page being built by an importer. The page joins the document only in finishImport, so an error
 // half way through an import leaves the document untouched.
-function startImport(name,newPg){return newPg?newPage(uniquePageName(name)):pg();}
+function startImport(name,newPg){if(newPg)leaveDemo();return newPg?newPage(uniquePageName(name)):pg();}
 function addZone(p,label,k,cidr){const z=makeNode(zoneItem(),0,0);z.label=label;z.layer=p.activeLayer;z.style.color=CB_PAL[k%CB_PAL.length];if(cidr){z.style.tag=cidr;z.data={cidr};}return z;}
 // Clean the new items, lay them out, add the page and commit once. made: shapes, zones: containers,
-// parentOf: Map id -> zone id, dir: LR, RL, TB, BT, or '' for whichever fits a screen better.
-function finishImport(p,made,zones,parentOf,dir,msg){
+// notes: lines for sticky notes beside them. parentOf: Map id -> zone id, dir: LR, RL, TB, BT, or '' for whichever fits a screen better.
+function finishImport(p,made,zones,parentOf,dir,msg,notes=[]){
   const isNew=!doc.pages.includes(p),old=new Set([...made,...zones].map(o=>o.id));
   if(isNew){p.nodes=[...zones,...made];}else{p.nodes=[...p.nodes.filter(n=>n.kind==='container'&&!old.has(n.id)),...zones,...p.nodes.filter(n=>n.kind!=='container'&&!old.has(n.id)),...made];}
   const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;
   const others=isNew?[]:p.nodes.filter(n=>!old.has(n.id));const b=others.length?unionBox(others.map(labelBox)):null;
-  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);routeAround(p);
-  if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;}
+  const at=[b?b.x:40,b?b.y+b.h+80:40];if(dir)compoundLayout(p,made,zones,parentOf,dir,...at);else layoutToFit(p,made,zones,parentOf,...at);noteColumn(p,notes.map(t=>cleanText(t,1e7)),p.activeLayer);routeAround(p);
+  if(isNew){doc.pages.push(p);doc.active=doc.pages.length-1;settleIn([p],p.name);}
   sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());if(msg)toast(msg,msg.length>60?6000:2600);return p;}
 
 // More than this cannot be read as a picture, and drawing it would freeze the page.
@@ -68,8 +77,11 @@ function checkSize(shapes,links){if(shapes>MAX_SHAPES||links>MAX_LINKS)throw new
 //   name [type] address   declares a shape (type and IPv4 / IPv6 / CIDR optional)
 //   zone Name CIDR: a, b  puts shapes in a zone (CIDR optional)
 //   # comment             at the start of a line or after a space
-function parseTopology(txt){const nodes=new Map(),links=[],zones=[],skipped=[];
-  const decl=s=>{let t=s.trim(),type='',ip='';let m=t.match(/\s+(\S+)$/);if(m&&isAddr(m[1])){ip=m[1];t=t.slice(0,m.index).trim();}m=t.match(/\s*\[([^\]]+)\]$/);if(m){type=m[1].trim();t=t.slice(0,m.index).trim();}
+// A line that is none of these but a sentence is in notes, not among the shapes.
+function parseTopology(txt){const nodes=new Map(),links=[],zones=[],skipped=[],notes=[];
+  const decl=s=>{const B=bracketAddr(s.trim());let t=B.name,type='',ip=B.ip;let m=t.match(/\s+(\S+)$/);if(m&&!ip&&isAddr(m[1])){ip=m[1];t=t.slice(0,m.index).trim();}
+    // An address in front or between commas belongs to the device as well.
+    if(!ip){const F=t.split(/\s*[,;|]\s*/),i=F.length>1?F.findIndex(isAddr):-1;m=t.match(/^(\S+)\s+(?=\S)/);if(i>=0){ip=F[i];t=F.filter((_,j)=>j!==i).join(', ');}else if(m&&isAddr(m[1])){ip=m[1];t=t.slice(m[0].length);}}if(ip)t=t.replace(/\s*[,;|]$|\s+[-–]$/,'');m=t.match(/\s*\[([^\]]+)\]$/);if(m){type=m[1].trim();t=t.slice(0,m.index).trim();}
     if(!t)return null;const k=t.toLowerCase();let n=nodes.get(k);if(!n){n={name:t,type:'',ip:''};nodes.set(k,n);}if(type)n.type=type;if(ip)n.ip=ip;return k;};
   // Runs of spaces are collapsed first: several patterns below would otherwise try every split of them.
   for(const raw of txt.split(/\r?\n/)){const line=raw.replace(/\s+/g,' ').replace(/(^|\s)#.*$/,'').trim();if(!line)continue;
@@ -84,15 +96,21 @@ function parseTopology(txt){const nodes=new Map(),links=[],zones=[],skipped=[];
       const ks=[];for(let i=0;i<parts.length;i+=2)ks.push(decl(parts[i]));
       for(let i=1;i<parts.length;i+=2){const op_=parts[i].trim(),a=ks[(i-1)/2],b=ks[(i+1)/2];if(!a||!b){skipped.push(line);continue;}
         links.push(op_==='<-'?{a:b,b:a,end:'arrow',start:'none',label}:{a,b,end:op_==='--'?'none':'arrow',start:op_==='<->'?'arrow':'none',label});}continue;}
-    decl(line);}
-  return{nodes,links,zones,skipped};}
+    if(isSentence(line))notes.push(line);else decl(line);}
+  // "web01 talks to db01 on 5432." is a connection when both are machines or stand in the text, and says no more than that.
+  if(nodes.size)for(const line of notes.slice(0,200)){if(line.length>200)continue;let P=null;try{P=readNotes(line,'',false).pages;}catch(_){}const g=P&&P.length===1&&P[0];if(!g||g.notes.length||!g.edges.length||g.nodes.some(n=>n.zone||n.parent||!nodes.has(n.label.toLowerCase())&&!oneHost(n.label)))continue;
+    const L=g.edges.map(e=>({a:g.nodes.find(n=>n.id===e.s).label.toLowerCase(),b:g.nodes.find(n=>n.id===e.t).label.toLowerCase(),start:e.start,end:e.end,label:e.label||''}));if(L.some(e=>links.some(q=>q.a===e.a&&q.b===e.b||q.a===e.b&&q.b===e.a)))continue;
+    for(const n of g.nodes)decl(n.label+(n.data.ip?' '+n.data.ip:''));links.push(...L);notes.splice(notes.indexOf(line),1);}
+  return{nodes,links,zones,skipped,notes};}
+// Is a text written in this notation? At least half of its lines have to show it.
+function isTopology(t){const L=t.split('\n').filter(l=>l.trim()&&!/^\s*#/.test(l));return L.filter(l=>l.length<3000&&/->|<-|--|^\s*zone\s|\[[\w -]+\]|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/i.test(l)).length*2>=L.length;}
 buildFromText=function(txt,newPg){if(MM_HEAD.test(txt))return buildFromMermaid(txt,newPg);
   const T=parseTopology(txt);if(!T.nodes.size){toast('Nothing to build. Use lines like  a -> b : label');return null;}
   checkSize(T.nodes.size,T.links.length);const p=startImport('Imported topology',newPg),ids=new Map(),made=[],parentOf=new Map();
   for(const[k,n]of T.nodes){const o=makeNode(guessItem(n.name,n.type),0,0);o.label=n.name;o.layer=p.activeLayer;if(n.ip)o.data={ip:n.ip,show:true};made.push(o);ids.set(k,o.id);}
   const zones=T.zones.map((z,i)=>{const o=addZone(p,z.name,i,z.cidr);z.members.forEach(k=>parentOf.set(ids.get(k),o.id));return o;});
   for(const l of T.links){const e=makeEdge({id:ids.get(l.a),port:'auto'},{id:ids.get(l.b),port:'auto'},{label:l.label});e.layer=p.activeLayer;e.style.start=l.start;e.style.end=l.end;p.edges.push(e);}
-  return finishImport(p,made,zones,parentOf,'',`Built ${made.length} shape${made.length===1?'':'s'}`+(T.skipped.length?`. ${T.skipped.length} line${T.skipped.length>1?'s':''} could not be read`:''));};
+  return finishImport(p,made,zones,parentOf,'',`Built ${made.length} shape${made.length===1?'':'s'}`+(T.skipped.length?`. ${T.skipped.length} line${T.skipped.length>1?'s':''} could not be read`:'')+notesText(T.notes.length),T.notes);};
 
 /* ---------- Mermaid flowcharts ---------- */
 // First line of a flowchart, alone on its line: "graph-db -> api" in a text topology is not one.
@@ -171,10 +189,10 @@ buildFromMermaid=function(txt,newPg){
   // device. In an ordinary flowchart ("Check user", "Send mail") they stay boxes.
   const plain=[...M.nodes.values()].filter(n=>!n.shape),lab=n=>n.label??n.id;const infra=plain.filter(n=>guessIcon(lab(n).split('\n')[0])).length*2>=plain.length;
   checkSize(M.nodes.size,M.links.length);const p=startImport('Imported Mermaid',newPg),ids=new Map(),made=[],parentOf=new Map();
-  for(const n of M.nodes.values()){let lines=lab(n).split('\n');const ip=!n.shape&&lines.length>1&&isAddr(lines[lines.length-1])?lines.pop().trim():'';const g=!n.shape&&infra?guessIcon(lines[0]):'';
-    const o=makeNode(LIB.find(i=>i.id===(g||'s_rect_basic')),0,0);if(n.shape)o.type=n.shape;o.label=lines.join('\n');o.layer=p.activeLayer;if(ip)o.data={ip,show:true};
+  for(const n of M.nodes.values()){let lines=lab(n).split('\n'),said=false;let ip=!n.shape&&lines.length>1&&isAddr(lines[lines.length-1])?lines.pop().trim():'';if(!ip){const q=bracketAddr(lines[0]);if(q.ip){ip=q.ip;lines[0]=q.name;said=true;}}const g=!n.shape&&infra?guessIcon(lines[0]):'';
+    const o=makeNode(LIB.find(i=>i.id===(g||'s_rect_basic')),0,0);if(n.shape)o.type=n.shape;o.label=lines.join('\n');o.layer=p.activeLayer;if(ip)o.data={ip,show:true};if(said&&o.kind==='shape')o.style.details=true;
     // Room for the label: boxes grow with their text.
-    if(!g){const w=Math.max(...lines.map(l=>measure(l,13)));const pad=['diamond','hexagon','circle','ellipse','parallelogram'].includes(o.type)?1.7:1.15;o.w=Math.round(clamp(w*pad+26,90,260));o.h=Math.round(Math.max(o.type==='diamond'?80:o.type==='circle'?o.w:o.type==='cylinder'?64:44,wrap(o.label,o.w-14,13).length*17*(pad>1.5?1.6:1)+16));}
+    if(!g){const w=Math.max(...lines.map(l=>measure(l,13)));const pad=['diamond','hexagon','circle','ellipse','parallelogram'].includes(o.type)?1.7:1.15;o.w=Math.round(clamp(w*pad+26,90,260));o.h=Math.round(Math.max(o.type==='diamond'?80:o.type==='circle'?o.w:o.type==='cylinder'?64:44,wrap(o.label,o.w-14,13).length*17*(pad>1.5?1.6:1)+(said?32:16)));}
     n.cls.forEach(c=>mmStyle(o,M.classes[c]));if(M.classes.default&&!n.cls.length)mmStyle(o,M.classes.default);mmStyle(o,n.style);made.push(o);ids.set(n.id,o.id);}
   const zoneOf_=new Map();const zones=M.subs.map((s,i)=>{const c=s.label.match(/^(.*?)\s*[·|(,-]?\s*(\d+\.\d+\.\d+\.\d+\/\d+)\)?\s*$/s);const cidr=c&&ipv4(c[2])?c[2]:'';const z=addZone(p,(cidr?c[1].trim()||cidr:s.label).replace(/\n/g,' '),i,cidr);const v=s.label.match(/\bVLAN\s*(\d{1,4})\b/i);if(v)z.data.vlan=v[1];zoneOf_.set(s,z.id);if(!ids.has(s.id))ids.set(s.id,z.id);return z;});
   M.subs.forEach(s=>{if(s.parent)parentOf.set(zoneOf_.get(s),zoneOf_.get(s.parent));});for(const n of M.nodes.values())if(n.sub)parentOf.set(ids.get(n.id),zoneOf_.get(n.sub));
@@ -223,12 +241,19 @@ function csvZones(zn,cidr){const segs=(zn?zn.split(ZONE_SEP):[]).map(t=>{t=t.tri
 // True when text is probably a CSV inventory: its first line has a delimiter and at least two known
 // column names. Used for files without a .csv extension and for dropped text.
 function looksCSV(s){const first=s.split(/\r?\n/).find(l=>l.trim())||'';const d=csvDelim(first);if(!first.includes(d))return false;const H=parseCSV(first,d)[0]||[];const C=csvColumns(H);return Object.values(C).filter(i=>i>=0).length>=2;}
-importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0);if(rows.length<2)throw new Error('the CSV needs a header row and at least one data row');const C=csvColumns(rows[0],rows.slice(1));if(C.label<0&&C.host<0)throw new Error('no Name or Hostname column. Columns found: '+rows[0].map(h=>h.trim()).filter(Boolean).slice(0,8).join(', '));
+// The VLANs an inventory puts on a zone, as hlyVlanClash() reads them: with the names and subnets of these zones.
+function csvVlans(rows,val){const zones=new Map(),out=new Map();for(const r of rows){const segs=csvZones(val(r,'zone'),val(r,'subnet')),z=segs[segs.length-1],k=segs.map(x=>x.name+' '+x.cidr).join('>').toLowerCase();if(!z)continue;if(!zones.has(k))zones.set(k,{z,vlans:new Set()});zones.get(k).vlans.add(csvVlan(val(r,'vlan')));}
+  for(const{z,vlans}of zones.values()){const id=[...vlans][0];if(vlans.size!==1||!/^\d{1,4}$/.test(id))continue;const v=out.get(id)||{id,names:[],nets:[]};out.set(id,v);v.names.push(bareZone(z.name));if(z.cidr)v.nets.push(z.cidr);}return[...out.values()].sort((a,b)=>a.id-b.id);}
+// Returns the pages made. When a VLAN number means another network in this diagram, it asks first where the inventory goes and returns
+// none yet. o.where: the answer, 'replace' (a diagram of its own) or 'add'; o.then runs once it is imported.
+importCSV=function(text,name,o={}){const rows=parseCSV(text);checkSize(rows.length,0);if(rows.length<2)throw new Error('the CSV needs a header row and at least one data row');const C=csvColumns(rows[0],rows.slice(1));if(C.label<0&&C.host<0)throw new Error('no Name or Hostname column. Columns found: '+rows[0].map(h=>h.trim()).filter(Boolean).slice(0,8).join(', '));
   const v=(r,k)=>C[k]>=0?(r[C[k]]||'').trim().replace(/^'(?=[=+\-@])/,''):'';
   // One page per value of a Page column (a multi-page VisionChart export), otherwise one page.
   const byPage=new Map();for(const r of rows.slice(1)){if(!(v(r,'label')||v(r,'host')))continue;const k=v(r,'page');if(!byPage.has(k))byPage.set(k,[]);byPage.get(k).push(r);}
-  if(!byPage.size)throw new Error('no rows with a name');let total=0,nZones=0;const missing=new Set();const done=[];
-  for(const[pn,list]of byPage){const p=newPage(uniquePageName((byPage.size>1&&pn)||name||'Imported inventory'));const zones=new Map(),made=[],parentOf=new Map(),links=[],byName=new Map(),norm=t=>t.replace(/\s+/g,' ').trim().toLowerCase();
+  if(!byPage.size)throw new Error('no rows with a name');const vlans=csvVlans([].concat(...byPage.values()),v),clash=o.where?[]:hlyVlanClash({vlans});if(clash.length){const k=[...byPage.values()].reduce((a,l)=>a+l.length,0),d=openDialog('Import inventory',`<p style="margin:0 0 8px">Read <b>${esc(name||'the inventory')}</b>: ${k} asset${k===1?'':'s'}.</p>${whereField(clash)}`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="csvWhere">Import</button>`);
+    d.querySelector('#csvWhere').onclick=()=>{const where=d.querySelector('input[name="hlyMode"]:checked').value,was=hist.cur;closeDialog();try{importCSV(text,name,{where,then:o.then});}catch(err){toast('Couldn’t import: '+plainError(err),6000);}if(hist.cur!==was)roomForDrawing();};return[];}
+  const own=o.where==='replace';leaveDemo();let total=0,nZones=0;const missing=new Set();const done=[];
+  for(const[pn,list]of byPage){const pageName=(byPage.size>1&&pn)||name||'Imported inventory',p=newPage(own?pageName:uniquePageName(pageName));const zones=new Map(),made=[],parentOf=new Map(),links=[],byName=new Map(),norm=t=>t.replace(/\s+/g,' ').trim().toLowerCase();
     // Two zones may share a name ("Guest" at every site) and differ in the subnet. A row that names no subnet
     // belongs to the one there is, if there is only one.
     const where=new Map(list.map(r=>[r,csvZones(v(r,'zone'),v(r,'subnet'))])),path=(segs,k)=>segs.slice(0,k).map(x=>norm(x.name)).join('>'),nets=new Map();
@@ -252,9 +277,10 @@ importCSV=function(text,name){const rows=parseCSV(text);checkSize(rows.length,0)
     total+=made.length;nZones+=zones.size;done.push([p,made,[...zones.values()],parentOf]);}
   // Clean and lay out every page first, then add them together so one undo removes the import.
   for(const[p,made,zones,parentOf]of done){p.nodes=[...zones,...made];const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;layoutToFit(p,made,zones,parentOf);routeAround(p);}
-  const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());
-  const miss=[...missing];toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:''),miss.length?7000:2600);
-  return done.map(d=>d[0]);};
+  let kept=null;if(own){kept=keepAside();const nd=newDoc();nd.title=/^Imported \w+$/.test(name||'Imported x')?nd.title:cleanText(name,120);nd.pages=done.map(([p])=>p);if(typeof navStack!=='undefined')navStack.length=0;openDoc(nd,true);}
+  else{if(!blankDoc())holdVlans({vlans});const at=doc.pages.length;done.forEach(([p])=>doc.pages.push(p));doc.active=at;settleIn(done.map(([p])=>p),name||done[0][0].name);sel.clear();selChanged();commit();refreshAll();requestAnimationFrame(()=>fit());}
+  const miss=[...missing],say=n=>toast(`Imported ${total} asset${total===1?'':'s'}${nZones?` into ${nZones} zone${nZones===1?'':'s'}`:''}`+(miss.length?`. Not found, so not linked: ${miss.slice(0,3).join(', ')}${miss.length>3?` and ${miss.length-3} more`:''}`:'')+keptText(n),n!==''?6000:miss.length?7000:2600);
+  if(kept)kept.then(n=>{say(n);if(o.then)o.then();});else{say('');if(o.then)o.then();}return done.map(d=>d[0]);};
 // Inventory CSV of every page: one row per asset with its zone, subnet and links, so the file can be
 // edited in a spreadsheet and imported again. A link is listed once, on its source, by label (by
 // hostname when several shapes share the label); a link label follows in brackets. Nested zones are written as a
@@ -293,7 +319,7 @@ importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'')
     const c=readerFor(s,name),r=c&&FILE_READERS.find(x=>x.first&&x.test(c));if(r){addGraphs(await r.read(c),name,r.name);return;}
     if(s.slice(0,4000).includes('\u0000'))return say('it is not a text file');
     if(!/^\{\\rtf/.test(s)&&(nm.endsWith('.json')||s.startsWith('{')||s.startsWith('['))){let o;try{o=JSON.parse(s);}catch(e){if(nm.endsWith('.json')||s.startsWith('{'))return say('the JSON is damaged or incomplete');}
-      if(o){if(o.app==='patchbay'){if(openDoc(o)!==false)toast('Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}
+      if(o){if(o.app==='patchbay'){replaceDoc(o,'Opened '+(name||'diagram'));return;}if(o.patchbay==='fragment'){pasteFragment(o,null,null,20);return;}
         const j=JSON_IMPORTERS.find(x=>x.test(o));if(j)return j.run(o,name);const k=Object.assign(readerFor(s,name),{json:o}),q=FILE_READERS.find(x=>x.test(k));if(q){addGraphs(await q.read(k),name,q.name);return;}return say('it is JSON, but not a diagram VisionChart knows');}}
     if(/^<[!?\w]/.test(s)&&!/<mxfile|<mxGraphModel|&lt;mxfile/.test(s.slice(0,2e6))){let x=null;const page=/<(?:html|body|table|ul|ol|p|div|h[1-6])\b/i.test(s.slice(0,5000))&&!/<(?:svg|mxfile|graphml|opml|map|definitions|\w+:definitions|office:document)\b/i.test(s.slice(0,600));if(page||/\.html?$/.test(nm)){await importNotes(s,name);return;}x=xdoc(s).documentElement;const k=Object.assign(readerFor(s,name),{xml:x}),q=FILE_READERS.find(y=>y.test(k));if(q){addGraphs(await q.read(k),name,q.name);return;}if(x)return say('it is XML, but not a diagram VisionChart knows');}
     if(nm.endsWith('.drawio')||nm.endsWith('.xml')||s.startsWith('<')){await importDrawio(s,name.replace(/\.(drawio|xml|svg)$/i,''));return;}
@@ -302,8 +328,9 @@ importText=async function(t,name=''){const nm=name.toLowerCase(),s=String(t||'')
     if(MM_HEAD.test(s)&&!/\.(csv|tsv)$/.test(nm)||/\.(mmd|mermaid)$/.test(nm)){buildFromMermaid(s,true);return;}
     {const k=readerFor(s,name),q=FILE_READERS.find(x=>x.test(k));if(q){addGraphs(await q.read(k),name,q.name);return;}}
     if(/\.(csv|tsv)$/.test(nm)||looksCSV(s)){importCSV(s,name.replace(/\.(csv|tsv|txt)$/i,''));return;}
-    // The short notation (a -> b : label) when every line fits it, otherwise the reader for notes.
-    const T=/^\s*(?:\{\\rtf|<)/.test(s)?null:parseTopology(s),L=s.split('\n').filter(l=>l.trim()&&!/^\s*#/.test(l)),fits=L.filter(l=>l.length<3000&&/->|<-|--|^\s*zone\s|\[[\w -]+\]|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/i.test(l)).length;if(T&&T.nodes.size&&!T.skipped.length&&fits*2>=L.length&&!readAscii(raw)&&!/\.(md|html?|rtf|log)$/.test(nm)){buildFromText(s,true);return;}
-    await importNotes(raw,name);
+    // The short notation (a -> b : label) when it is a text of such lines, with or without a sentence between them, otherwise the reader for notes, which finds the connections in sentences and
+    // keeps the others as text. In this notation, and in what was typed into the dialog (no file name), other short lines name a shape.
+    const T=/^\s*(?:\{\\rtf|<)/.test(s)?null:parseTopology(s),read=!!T&&T.nodes.size>0&&!T.skipped.length&&!/\.(md|html?|rtf|log)$/.test(nm)&&!readAscii(raw),fits=read&&isTopology(s);if(fits){buildFromText(s,true);return;}
+    await importNotes(raw,name,read&&!name);
   }catch(err){say(plainError(err));}};
 
