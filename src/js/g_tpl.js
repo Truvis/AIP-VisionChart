@@ -174,18 +174,21 @@ let DL=null;(async()=>{try{if(window.claude&&window.claude.use)DL=await window.c
 // Replace var(--name) references with the current computed values, so exported SVG keeps the
 // theme's colours when opened outside the app (unknown variables become grey).
 // The short form "font:600 13px …" is for browsers only; other programs would draw every text in one size.
-const longFonts=s=>s.replace(/style="[^"]*font:[^"]*"/g,m=>m.replace(/font:(italic )?(\d{3}) ([\d.]+)px ((?:'[^']*'|[^;"'])+)/g,(x,it,w,z,fam)=>`${it?'font-style:italic;':''}font-weight:${w};font-size:${z}px;font-family:${fam}`));
-function resolveVars(s){const cs=getComputedStyle(document.documentElement);return longFonts(s.replace(/var\(--([\w-]+)\)/g,(m,k)=>(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'")));}
+const longFont=m=>m.replace(/font:(italic )?(\d{3}) ([\d.]+)px ((?:'[^']*'|[^;"'])+)/g,(x,it,w,z,fam)=>`${it?'font-style:italic;':''}font-weight:${w};font-size:${z}px;font-family:${fam}`);
+// f for every style in a picture. There are thousands of them and only a few dozen different ones.
+const eachStyle=(s,f)=>{const F=new Map();return s.replace(/style="[^"]*"/g,m=>{let r=F.get(m);if(r===undefined)F.set(m,r=f(m));return r;});};
+function resolveVars(s){const cs=getComputedStyle(document.documentElement),V=new Map(),vars=s=>s.replace(/var\(--([\w-]+)\)/g,(m,k)=>{let v=V.get(k);if(v===undefined)V.set(k,v=(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'"));return v;});
+  s=eachStyle(s,m=>longFont(vars(m)));return s.includes('var(--')?vars(s):s;}
 // Programs other than browsers paint the outline of a text over the text, because they do not know paint-order, and some take
 // "transparent" for black. So the outline becomes a text of its own below the text (data-outline: readSvg passes over it), and areas
 // that nobody sees get no colour at all.
-function plainSVG(s){return s.replace(/style="[^"]*"/g,m=>m.replace(/(fill|stroke):transparent/g,'$1:none')).replace(/<text\b([^>]*?) style="([^"]*paint-order:stroke[^"]*)"([^>]*)>([\s\S]*?)<\/text>/g,(m,a,css,b,t)=>{const under=css.replace(/paint-order:stroke;?/,''),low=`${a} style="${under}"${b} aria-hidden="true" data-outline="1"`,
+function plainSVG(s){return eachStyle(s,m=>m.replace(/(fill|stroke):transparent/g,'$1:none')).replace(/<text\b([^>]*?) style="([^"]*paint-order:stroke[^"]*)"([^>]*)>([\s\S]*?)<\/text>/g,(m,a,css,b,t)=>{const under=css.replace(/paint-order:stroke;?/,''),low=`${a} style="${under}"${b} aria-hidden="true" data-outline="1"`,
   // Of the numbers on a faceplate only those on a coloured socket have an outline.
   some=/(^|;)stroke:none/.test(css)&&(t.match(/<tspan[^>]* style="stroke:[^"]*"[^>]*>[^<]*<\/tspan>/g)||[]).join('').replace(/(<\/?)tspan/g,'$1text');
   return(some===false?`<text${low}>${t}</text>`:some&&`<g${low}>${some}</g>`)+`<text${a} style="${under.replace(/(^|;)stroke[^;]*/g,'')}"${b}>${t.replace(/ style="stroke:[^"]*"/g,'')}</text>`;});}
 // Standalone SVG of a page: what is drawn on it plus a margin, an optional background rectangle and
 // the three scene layers in export mode (no editor hooks). here: for this browser, which needs no plainSVG.
-function exportSVG(p=pg(),opt={}){const pad=opt.pad??28,s=sceneItems(p,true),all=[...s.cont,...s.edges,...s.nodes,...s.front],edge=pageEdge(p),near=new Set(edge?edge.near.map(o=>o.id):[]),ink=[pageBounds(p),...inkBoxes([all.filter(x=>near.has(x[0].split(' ')[0])).map(x=>x[1]).join('')])].filter(Boolean);const b=unionBox(ink)||{x:0,y:0,w:400,h:300};const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
+function exportSVG(p=pg(),opt={}){const pad=opt.pad??28,s=sceneItems(p,true),all=[...s.cont,...s.edges,...s.nodes,...s.front],b=pictureBox(p,all,pad)||{x:0,y:0,w:400,h:300};const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
   const bg=opt.transparent?'':`<rect x="${b.x-pad}" y="${b.y-pad}" width="${W}" height="${H}" style="fill:${p.settings.bg&&p.settings.bg!=='auto'?p.settings.bg:'var(--canvas)'}"/>`;
   const out=resolveVars(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(b.x-pad)} ${r1(b.y-pad)} ${W} ${H}" width="${W}" height="${H}">${bg}${all.map(x=>x[1]).join('')}</svg>`);return opt.here?out:plainSVG(out);}
 // Rasterise exportSVG through an <img> and a <canvas>. The scale is capped so the longest side

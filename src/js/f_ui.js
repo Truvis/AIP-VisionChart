@@ -635,7 +635,8 @@ function openDoc(d,keepHist){if(!d||d.app!=='patchbay'||!Array.isArray(d.pages)|
   // Shown first and stored after that: commit() starts the autosave, and a document that cannot be shown must not
   // replace the one that can. Returns false when nothing was opened.
   finishText();const before=doc;doc=d;sel.clear();try{refreshAll();}catch(err){console.warn(err);doc=before;refreshAll();toast('That diagram cannot be shown, so it was not opened. Yours is unchanged.',7000);return false;}
-  commit();requestRender();requestAnimationFrame(()=>fit());return true;}
+  // The view is set first in the next frame, so that this frame draws it, and not one more after it.
+  requestAnimationFrame(()=>fit());commit();requestRender();return true;}
 function refreshAll(){renderPages();render();renderProps();updateUndo();}
 // File > Open: read a .json chosen by the user.
 $('#fileJson').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const fr=new FileReader();fr.onload=()=>{try{replaceDoc(JSON.parse(fr.result),'Opened '+f.name);}catch(_){toast('Couldn’t read that file. Choose a .json exported from VisionChart.');}};fr.readAsText(f);});

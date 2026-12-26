@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sZnsB2NZXYrdUrFVE62rvZZdJYePdossbeaJ1luolqs='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RMeDCrphexTUxu7Ig3d/Wf5HyBaXlkCTUzYP3JmTdZ8='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -1629,13 +1629,19 @@ const TRIM={arrow:.8,triangle:1,diamond:1.2,odiamond:1.2,circle:.8,ocircle:.8};
 const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
-let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;if(f!==mfont)mctx.font=mfont=f;return mctx.measureText(t).width;}
+// Widths are remembered, because every redraw asks for those of all labels again. They depend on the text and the font only; while a font is
+// loading none is kept, and when one has been loaded all are forgotten.
+let mfont='';const _widths=new Map();function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;let M=_widths.get(f);if(!M){if(_widths.size>200)_widths.clear();_widths.set(f,M=new Map());}let w=M.get(t);if(w!==undefined)return w;
+  if(f!==mfont)mctx.font=mfont=f;w=mctx.measureText(t).width;if(!document.fonts||document.fonts.status==='loaded'){if(M.size>5000)M.clear();M.set(t,w);}return w;}
 // Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
 const _wrapMemo=new Map();
-try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();_names=new WeakMap();if(typeof requestRender==='function')requestRender();});}catch(_){}
+try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();_widths.clear();_names=new WeakMap();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
+// For the tests: forget what is remembered between redraws, so that a picture can be compared with one from nothing. A file that remembers
+// something of its own adds to it in the same way.
+window.forgetAll=(was=>()=>{if(was)was();_widths.clear();_wrapMemo.clear();_names=new WeakMap();})(window.forgetAll);
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
 // A word may stick out a little: "dc01.example.org" is easier to read whole.
 function wrapText(text,maxW,fs,bold,fam){return wrapWith(text,maxW,fs,s=>measure(s,fs,bold,fam),1.15);}
@@ -1929,7 +1935,7 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
   let dash=dashOf(s.dash);
   // Animated "flow" dashes are an editor effect; exports keep a static dash.
   const flow=(s.flow)&&!forExport;if(flow&&!dash)dash='10 8';
-  let m='';
+  let m='',first='',place=null,named=false;const whole=m=>`<g${forExport?'':` class="ed" data-eid="${e.id}"${editable(e,p)?'':' pointer-events="none"'}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`,drawnAs=m=>{if(!forExport)_look=named?null:lookOf(g,cuts,place);return m;};
   if(edgePart!=='text'&&(d||faint)){
   // Invisible hit path, 16 screen pixels wide at any zoom (non-scaling stroke), so thin lines are easy
   // to click and zooming does not change the markup.
@@ -1939,44 +1945,56 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
   if(s.halo)m+=`<path d="${d+faint}" style="fill:none;stroke:${color};stroke-opacity:.18;stroke-width:${r1(sw+7*k)};stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
   if(faint)m+=`<path d="${faint}" style="fill:none;stroke:${color};stroke-width:${r1(sw*.6*10)/10};stroke-opacity:.38;stroke-linejoin:round" pointer-events="none"/>`;
   if(d)m+=`<path d="${d}"${flow?' class="flow"':''} style="fill:none;stroke:${color};stroke-width:${sw};${dash?`stroke-dasharray:${dash};`:''}stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
-  if(edgePart==='under')return`<g${forExport?'':` class="ed" data-eid="${e.id}"${editable(e,p)?'':' pointer-events="none"'}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`;
+  if(edgePart==='under')return drawnAs(whole(m));
   m+=arrowHead(s.end,tipE,dEnd,szE,color,edge(szE))+arrowHead(s.start,tipS,dStart,szS,color,edge(szS));
   if(cord)for(const q of cord.plugs)m+=`<circle cx="${r1(q.x)}" cy="${r1(q.y)}" r="${r1(q.r)}" style="fill:${color};stroke:none" pointer-events="none"/>`;
-  }if(edgePart==='under')return'';if(edgePart!=='line'){
+  }if(edgePart==='under')return'';if(edgePart==='both'){first=whole(m);m='';}if(edgePart!=='line'){
   if(cord)for(const q of cord.nums)m+=`<text x="${r1(q.x)}" y="${r1(q.y)}" text-anchor="middle" style="font:500 ${r1(q.fs)}px var(--f-mono);fill:var(--d-muted);paint-order:stroke;stroke:var(--d-label-bg);stroke-width:${r1(q.fs*.4)}px;stroke-linejoin:round" pointer-events="none">${esc(q.t)}</text>`;
   const lines=[];if(e.label)lines.push(...String(e.label).split('\n'));const proto=e.data?.proto;const att=e.data?.attack;
   // Interface label placed a short way along the edge from one end (for example Gi1/0/1).
-  const ifl=(txt,fromEnd)=>{const q=nameSpot(txt,e,p,g.pts,fromEnd,sw);return q?textBlock([txt],q.x,q.y+3.5,10,'var(--d-muted)',{mono:true,halo:true}):'';};
+  const ifl=(txt,fromEnd)=>{if(txt)named=true;const q=nameSpot(txt,e,p,g.pts,fromEnd,sw);return q?textBlock([txt],q.x,q.y+3.5,10,'var(--d-muted)',{mono:true,halo:true}):'';};
   m+=ifl(e.data?.sport,false)+ifl(e.data?.tport,true);
   let noteAt=null;
   // Edge label: text lines, protocol and ATT&CK ids in a pill at labelPos (fraction of the length), or where labelSpot
   // puts it.
-  if(lines.length||proto||att){const spot=labelSpot(e,p,g);if(spot.flag){m+=flagMarkup([...lines,proto,att].filter(Boolean).join(' · '),spot,color,col(s.text,'text'));}else{const at=spot.k?{x:0,y:0}:spot;const fs=s.fs||11;const tc=col(s.text,'text');if(spot.lead)m+=leadMarkup(spot,color);if(spot.k)m+=`<g transform="translate(${r1(spot.x)} ${r1(spot.y)}) scale(${spot.k})">`;
+  if(lines.length||proto||att){const spot=place=labelSpot(e,p,g);if(spot.flag){m+=flagMarkup([...lines,proto,att].filter(Boolean).join(' · '),spot,color,col(s.text,'text'));}else{const at=spot.k?{x:0,y:0}:spot;const fs=s.fs||11;const tc=col(s.text,'text');if(spot.lead)m+=leadMarkup(spot,color);if(spot.k)m+=`<g transform="translate(${r1(spot.x)} ${r1(spot.y)}) scale(${spot.k})">`;
     const all=[...lines.map(t=>({t,mono:false})),...(proto?[{t:proto,mono:true}]:[]),...(att?[{t:att,mono:true,red:true}]:[])];
     const tw=Math.max(...all.map(l=>l.mono?l.t.length*(fs-1)*.6:measure(l.t,fs,true)))+12,th=all.length*fs*1.25+6;
     const own=forExport?'':' class="elb"';m+=`<rect${own} x="${r1(at.x-tw/2)}" y="${r1(at.y-th/2)}" width="${r1(tw)}" height="${r1(th)}" rx="4" style="fill:var(--d-label-bg);fill-opacity:.94;stroke:${color};stroke-opacity:.25"/>`;
     noteAt=spot.k?[spot.x+(tw/2-5)*spot.k,spot.y-th/2*spot.k-7]:[at.x+tw/2-5,at.y-th/2-7];let y=at.y-th/2+3+fs*.95;for(const l of all){if(String(l.t).trim())m+=`<text${own} x="${r1(at.x)}" y="${r1(y)}" text-anchor="middle" style="font:${l.mono?'400':'600'} ${l.mono?fs-1:fs}px ${l.mono?'var(--f-mono)':'var(--f-ui)'};fill:${l.red?'#dc4a4a':l.mono?'var(--d-muted)':tc}">${esc(l.t)}</text>`;y+=fs*1.25;}if(spot.k)m+='</g>';}}
   if(noteOf(e)){if(!noteAt){const at=pointAt(g.pts,e.labelPos??.5);noteAt=[at.x-6,at.y-6];}m+=noteMark(e,p,...noteAt,forExport);if(!forExport)m+=`<title>${esc('Note: '+noteOf(e).slice(0,600))}</title>`;}
-  if(!m)return'';}
-  const lock=!forExport&&!editable(e,p);
-  return`<g${forExport?'':` class="ed" data-eid="${e.id}"${lock?' pointer-events="none"':''}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`;
+  if(first){_both={line:first,text:m&&whole(m)};return drawnAs(_both.all=first+_both.text);}if(!m)return'';}
+  return drawnAs(whole(m));
 }
 
 /* cables plugged into a faceplate */
 // What they need, filled in by yc_cords.js: which cables lie in front of the devices, whether such a cable has a way of its
-// own that must not be led around the devices, how it looks, where its label goes, and the names of devices under these
-// cables, as [id, markup].
+// own that must not be led around the devices, how it looks, where its label goes (cordSpot: the box of it, when that has been worked out),
+// and the names of devices under these cables, as [id, markup].
 function inFront(e,p){return false;}
 function ownWay(e,p){return false;}
 function cordLook(e,p,g){return null;}
 // Does a part of it lie under a shape that is neither a faceplate nor a rack device?
 function sunkWay(e,p){return false;}
 function labelSpot(e,p,g){return pointAt(g.pts,e.labelPos??.5);}
+function cordSpot(e,p){return null;}
 function frontNames(p,cables,forExport){return[];}
 // They are drawn in two goes, all lines and then everything written on them, so that no cable crosses out the label of
-// another. edgePart tells edgeMarkup which part is wanted ('' = the whole cable, 'under' = what a shape covers).
-let edgePart='';
-function frontItem(e,part,p,forExport,z,hops){edgePart=part;try{return[part==='line'?e.id:e.id+' '+part,itemMarkup(e,p,forExport,z,hops)];}finally{edgePart='';}}
+// another. edgePart tells edgeMarkup which part is wanted ('' = the whole cable, 'under' = what a shape covers, 'both' = the line and
+// what is written on it, each on its own in _both: they need the same preparation).
+let edgePart='',_both=null;
+// _look: what the last connector was drawn from, for keptItems() in e_app.js, or null when it has to be drawn again in any case, because the names
+// at its ends make room for other cables. at: all places on the page (x, y, x, y, …), rest: whatever else its way, the pieces that are drawn
+// in another way and the place of its label say. Numbers of its own, so that nothing can change them later.
+let _look=null;
+function lookOf(g,cuts,spot){const at=[],rest=[g.r==null?'':Math.round(g.r*1e4),g.pts.length,g.segs?g.segs.length:''],put=q=>{at.push(q.x,q.y);},box=b=>{at.push(b.x1,b.y1,b.x2,b.y2);};g.pts.forEach(put);if(g.segs)for(const s of g.segs)s.forEach(put);
+  if(cuts){rest.push('cut',cuts.thin.length,cuts.under.length);cuts.thin.forEach(box);cuts.under.forEach(box);}
+  if(spot){put(spot);rest.push('label',spot.k,spot.lw);if(spot.lead){rest.push(spot.lead.length);spot.lead.forEach(put);}if(spot.flag){rest.push(spot.flag.s,spot.flag.fs);put(spot.flag);}}return{at,rest:rest.join(),label:!!spot};}
+function frontItem(e,part,p,forExport,z,hops){edgePart=part;_look=null;try{return[part==='line'?e.id:e.id+' '+part,itemMarkup(e,p,forExport,z,hops),_look];}finally{edgePart='';}}
+// The line and the text of a cable in front. Should a wrapper of edgeMarkup have changed what they make together, or one of them have
+// failed, each is made on its own.
+function frontPair(e,p,forExport,z,hops){edgePart='both';_both=_look=null;let m,b,l;try{m=itemMarkup(e,p,forExport,z,hops);b=_both;l=_look;}finally{edgePart='';_both=null;}
+  return b&&m===b.all?[[e.id,b.line,l],[e.id+' text',b.text,l]]:[frontItem(e,'line',p,forExport,z,hops),frontItem(e,'text',p,forExport,z,null)];}
 
 /* full scene markup for a page (used for canvas, export, thumbnails) */
 // Render a page as three markup layers the canvas stacks: containers, edges, other nodes (hidden
@@ -1987,7 +2005,7 @@ function sceneParts(p,forExport,z=1){const s=sceneItems(p,forExport,z),j=a=>a.ma
 // odd value must never leave the whole canvas empty, least of all after a reload.
 const _undrawn=new Set();
 function itemMarkup(o,p,forExport,z,hops){const node=!!o.kind;try{return node?nodeMarkup(o,p,forExport):edgeMarkup(o,p,forExport,z,hops);}
-  catch(err){if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
+  catch(err){_look=null;if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
     return`<g${forExport?'':` class="nd" data-nid="${esc(o.id)}"`} transform="translate(${+o.x||0} ${+o.y||0})"><path d="M0 0H${w}V${h}H0ZM0 0L${w} ${h}M${w} 0L0 ${h}" style="fill:var(--d-label-bg);stroke:var(--danger);stroke-dasharray:4 3"/></g>`;}}
 // The same layers as lists of [id, markup], which lets the editor replace only what changed.
 // Where the interface name of one end goes: a little way along the cable. When several named cables leave the same
@@ -2011,41 +2029,72 @@ function namePos(e,p,P,L,node,txt,w){const near=Math.min(.45*L,22);if(!node)retu
   return Math.min(far,near+(Math.abs(pointAt(P,near/L).dx)>.5?w+7:13)*Math.max(0,[...new Set(all.map(m=>m.txt))].indexOf(txt)));}
 // The middle of an interface name: beside its cable, however long the name and wide the line.
 function nameSpot(txt,e,p,pts,fromEnd,sw=1.75){if(!txt)return null;const P=fromEnd?[...pts].reverse():pts,L=polyLen(P);if(L<40)return null;const w=measure(txt,10,false,'mono'),at=namePos(e,p,P,L,(fromEnd?e.t:e.s).id,txt,w);if(at==null)return null;const q=pointAt(P,at/L),nx=-q.dy,ny=q.dx,s=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1,off=(5+Math.abs(ny)*5+Math.abs(nx)*w/2+Math.max(0,sw-2)/2)*s;return{x:q.x+nx*off,y:q.y+ny*off,w,h:12};}
-function sceneItems(p,forExport,z=1){_cbCache.k='';_ends.p=null;
+// kept: what is on the canvas already and has at most moved (keptItems in e_app.js), instead of its markup.
+function sceneItems(p,forExport,z=1,kept=null){_cbCache.k='';_ends.p=null;
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
-  const prev=p.settings.jumps?[]:null;const back=[],top=[];for(const e of p.edges)if(visible(e,p))(inFront(e,p)?top:back).push(e);const draw=(L,front)=>L.map(e=>{const it=front?frontItem(e,'line',p,forExport,z,prev):[e.id,itemMarkup(e,p,forExport,z,prev)],m=it[1];if(m&&prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return it;});
-  endsAt('',p);const edges=[...draw(back),...top.filter(e=>sunkWay(e,p)).map(e=>frontItem(e,'under',p,forExport,z,null))],front=[...draw(top,true),...frontNames(p,top,forExport),...top.map(e=>frontItem(e,'text',p,forExport,z,null))],shapes=L=>L.map(n=>[n.id,itemMarkup(n,p,forExport)]),out={cont:shapes(cont),edges,front,nodes:shapes(other)};_ends.p=null;return out;
+  const prev=p.settings.jumps?[]:null,back=[],top=[],text=[],crossed=e=>{if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}};for(const e of p.edges)if(visible(e,p))(inFront(e,p)?top:back).push(e);
+  endsAt('',p);const edges=back.map(e=>{const k=kept&&kept.line(e);if(k)return k;_look=null;const it=[e.id,itemMarkup(e,p,forExport,z,prev),_look];if(it[1])crossed(e);return it;}),front=top.map(e=>{const[a,b]=kept&&kept.cord(e)||frontPair(e,p,forExport,z,prev);text.push(b);if(a[1])crossed(e);return a;});
+  for(const e of top)if(sunkWay(e,p))edges.push(kept&&kept.under(e)||frontItem(e,'under',p,forExport,z,null));front.push(...frontNames(p,top,forExport),...text);
+  const shapes=L=>L.map(n=>kept&&kept.shape(n)||[n.id,itemMarkup(n,p,forExport)]),out={cont:shapes(cont),edges,front,nodes:shapes(other)};_ends.p=null;return out;
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
 // layout.
 function labelBox(n){const b=bareBox(n),d=detailsBox(n);return d?unionBox([b,d]):b;}
 function bareBox(n){const b=nodeBox(n);let extra=0;if(['icon','iso','image'].includes(n.kind)||n.type==='actor'){extra=(n.label?((wrap(n.label,Math.max(110,n.w*1.9),n.style.fs||12,true).length)*(n.style.fs||12)*1.25+8):0)+metaLines(n).length*13;}
   const tw=n.kind==='icon'?Math.max(110,n.w*1.9):n.w;return{x:Math.min(b.x,b.x+b.w/2-tw/2),y:b.y-((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0),w:Math.max(b.w,tw),h:b.h+extra+((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0)};}
-const boxOf=P=>{const X=P.map(q=>q.x),Y=P.map(q=>q.y),x=Math.min(...X),y=Math.min(...Y);return{x,y,w:Math.max(...X)-x,h:Math.max(...Y)-y};};
+const boxOf=P=>{let x=Infinity,y=Infinity,X=-Infinity,Y=-Infinity;for(const q of P){x=Math.min(x,q.x);y=Math.min(y,q.y);X=Math.max(X,q.x);Y=Math.max(Y,q.y);}return{x,y,w:X-x,h:Y-y};};
 // What stands outside the outline of a shape, as boxes on the page: its name with the details below it, the row of STRIDE letters
 // and techniques, and its tags.
 function outerBoxes(n,p){const out=[],add=(x,y,w,h)=>out.push(boxOf([[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([a,b])=>local2world(n,a,b)))),name=nameBox(n.rot?Object.assign({},n,{rot:0}):n),row=badgeRow(n,p),tags=chipRow(n,p).w;
   if(name)add(name.x-n.x,name.y-n.y,name.w,name.h);if(row)add(row.x,-17,row.w,14);if(tags){const y=n.kind==='container'?zoneChipsY(n):0;add(n.w-tags-(y?8:0),y-21,tags,15);}return out;}
 // The label of a connector as a box on the page, or null.
-function labelPlace(e,p){const z=cableLabel(e,p);if(!z)return null;const s=labelSpot(e,p,edgeGeom(e,p));if(s.at)return s.at;const k=s.k||1;return{x:s.x-z.w*k/2,y:s.y-z.h*k/2,w:z.w*k,h:z.h*k};}
+function labelPlace(e,p){const at=e.label&&cordSpot(e,p);if(at)return at;const z=cableLabel(e,p);if(!z)return null;const s=labelSpot(e,p,drawnGeom(e,p));if(s.at)return s.at;const k=s.k||1;return{x:s.x-z.w*k/2,y:s.y-z.h*k/2,w:z.w*k,h:z.h*k};}
 // How far the name, the marks and the label of an item can stand outside of its outline at most. Mostly far less.
 function reachOf(o,p){const d=o.data||{},s=o.style||{},len=(...L)=>L.reduce((a,x)=>a+String(x||'').length,0);if(!o.kind)return 200+9*Math.max(1,(s.fs||11)/13)*len(o.label,d.proto,d.attack,d.sport,d.tport)+(d.vlan||d.sif||d.tif||p.settings.vlanLines||(o.tags||[]).length?500:0);
   return 80+Math.max(13,s.fs||0)*.7*(len(o.label,d.attack,s.tag)+(d.stride?18:0)+(detailsOn(o)?len(d.host,d.ip,d.os,d.vlan)+12:0)+(TG().some(g=>g.chips)?60:0));}
-// { box: the outlines and lines of a page, near: the items whose names, marks and labels can reach beyond it }, or null when nothing is
-// drawn. All others stand too far inside. This is asked for often, and what is written on an item takes time to work out.
-function pageEdge(p){const L=[];for(const o of[...p.nodes,...p.edges])if(visible(o,p)&&!tagHidden(o,p))L.push([o,o.kind?labelBox(o):boxOf(edgeGeom(o,p).pts)]);const B=unionBox(L.map(x=>x[1]));if(!B)return null;
-  return{box:B,near:L.filter(([o,b])=>{const r=reachOf(o,p);return b.x-r<B.x||b.y-r<B.y||b.x+b.w+r>B.x+B.w||b.y+b.h+r>B.y+B.h;}).map(x=>x[0])};}
-// What a page takes up on the canvas, for the view and the overview map. Pictures are measured as well (inkBoxes).
-function pageBounds(p){const own=_ends.p!==p,E=pageEdge(p);if(!E)return null;const out=[E.box];
-  // An item that cannot be drawn (itemMarkup) has no marks either.
-  for(const o of E.near)try{if(o.kind)out.push(...outerBoxes(o,p));else out.push(labelPlace(o,p)||E.box);}catch(_){}
-  if(own)_ends.p=null;return unionBox(out);}
+// { box: the outlines and lines of a page, near: the items whose names, marks and labels can reach beyond it, as [item, its own box] }, or
+// null when nothing is drawn. All others stand too far inside. This is asked for often, and what is written on an item takes time to work out.
+function pageEdge(p){const L=[];for(const o of[...p.nodes,...p.edges])if(visible(o,p)&&!tagHidden(o,p))L.push([o,o.kind?labelBox(o):boxOf(drawnGeom(o,p).pts)]);const B=unionBox(L.map(x=>x[1]));if(!B)return null;
+  return{box:B,near:L.filter(([o,b])=>{const r=reachOf(o,p);return b.x-r<B.x||b.y-r<B.y||b.x+b.w+r>B.x+B.w||b.y+b.h+r>B.y+B.h;})};}
+// What a page takes up on the canvas, for the view and the overview map. Pictures are measured as well (pictureBox).
+function pageBounds(p,E){const own=_ends.p!==p;endsAt('',p);try{E=E||pageEdge(p);if(!E)return null;const out=[E.box];
+    // An item that cannot be drawn (itemMarkup) has no marks either.
+    for(const x of E.near)try{const o=x[0];if(o.kind)out.push(...(x[2]=outerBoxes(o,p)));else{x[2]=labelPlace(o,p);out.push(x[2]||E.box);}}catch(_){}
+    return unionBox(out);}finally{if(own)_ends.p=null;}}
 // Where there is ink: one box on the page for each piece of markup, measured by the browser, or null for a piece that draws nothing.
 // Whatever stands outside of its shape is in it (names, badges, tags, notes, labels), so that no picture cuts anything off.
 function inkBoxes(parts){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('aria-hidden','true');s.style.cssText='position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;visibility:hidden';
   // A photo counts with its frame. Without its data it is not decoded once more.
   s.innerHTML=parts.map(m=>`<g>${m.replace(/ href="data:[^"]*"/g,'')}</g>`).join('');document.body.appendChild(s);
   try{return[...s.children].map(g=>{const b=g.getBBox();return b.width||b.height?{x:b.x,y:b.y,w:b.width,h:b.height}:null;});}finally{s.remove();}}
+
+// How far the ink of an item can reach, as a box on the page, or null when that is not known closely. b: its outline or its way, written:
+// what pageBounds() found out about it. Known for what a page with many cables is full of: devices in a rack, and connectors. The marks of
+// a device (criticality, link, colour) stand out less than 9 px, and the browser may need a little more room for a text than measure().
+// Some widths are only counted by the number of letters (protocol, techniques, tags): too little for Chinese, Japanese and other wide
+// letters, so an item with such a text is always measured.
+const WIDE_TEXT=/[^\x20-\u024f\u2010-\u2026]/;
+function inkReach(o,b,written,p){const L=[],add=(b,m,n=m)=>L.push({x:b.x-m,y:b.y-n,w:b.w+2*m,h:b.h+2*n});
+  if(o.kind){if(o.kind!=='rackdev'||o.rot||o.w<160||o.h<14||WIDE_TEXT.test([o.data&&o.data.attack,...chipRow(o,p).show.map(c=>c.txt)].join('')))return null;const N=rackName(o);add(nodeBox(o),9);if(N)add({x:o.x+N.box.x,y:o.y+N.box.y,w:N.box.w,h:N.box.h},N.box.h/2+N.box.w*.05);for(const q of written)add(q,6);return unionBox(L);}
+  // A line: its tips, plugs and the numbers beside its sockets, a name at each end, and how far a curve bulges out between two of its points.
+  const g=drawnGeom(o,p),s=o.style||{},sw=Math.max(+s.sw||1.75,p.settings.speedWidth?7:0)+1.5,d=shownData(o,p);if(WIDE_TEXT.test([d.proto,d.attack].join('')))return null;let m=11+sw*2.7;
+  for(const k of['s','t']){const f=socketAt(o,k,p);if(f&&f.n&&f.n.kind!=='rackdev')m=Math.max(m,f.q.h+20);}
+  if(d.sport||d.tport)m=Math.max(m,18+sw+1.05*Math.max(...[d.sport,d.tport].map(t=>t?measure(t,10,false,'mono'):0)));
+  if(g.segs)m+=Math.max(...g.segs.map(([a,b,c,e])=>{const D=Math.max(Math.hypot(a.x-2*b.x+c.x,a.y-2*b.y+c.y),Math.hypot(b.x-2*c.x+e.x,b.y-2*c.y+e.y));return Math.min(D*.05,3+D*.003);}));
+  // Its text stands 6 px inside of the label, but a flag is nothing but text. The mark of a note hangs over the corner.
+  add(b,m);if(written){const q=labelSpot(o,p,g),n=noteOf(o)?13:q.flag?5:1;add(written,n+Math.max(0,written.w*.05-5),n+(s.fs||11)*.3);if(q.lead)add(boxOf(q.lead),1);}
+  return unionBox(L);}
+// The box of a picture: what the page takes up, and all ink outside of that. all: [id, markup] of everything on the page. Only the browser
+// knows where ink is, but to ask it for every socket and number in a rack takes longer than to draw them. So it is asked for what can
+// decide about the size: whatever may reach the edge. pad: the margin that comes to it.
+function pictureBox(p,all,pad){const E=pageEdge(p);if(!E)return null;const B=pageBounds(p,E),X=B.x+B.w,Y=B.y+B.h,near=new Set(),most=new Set(),of=(x,S)=>S.has(x[0].split(' ')[0]);
+  const own=_ends.p!==p;for(const[o,b,written]of E.near){near.add(o.id);let r=null;if(written!==undefined)try{r=inkReach(o,b,written,p);}catch(_){}if(!r||!(r.x>B.x+.01&&r.y>B.y+.01&&r.x+r.w<X-.01&&r.y+r.h<Y-.01))most.add(o.id);}if(own)_ends.p=null;
+  // The numbers of the units in a rack are one column inside its frame: the first and the last of them say as much as all.
+  const units=/(<text [^>]*;opacity:\.7">\d+<\/text>)(?:<text [^>]*;opacity:\.7">\d+<\/text>)+(?=<text [^>]*;opacity:\.7">1<\/text>)/g,ink=L=>L.length?inkBoxes([L.map(x=>x[1]).join('').replace(units,'$1')])[0]:null,L=all.filter(x=>of(x,near)),l=L.filter(x=>of(x,most));let C=ink(l),b=unionBox([B,C].filter(Boolean));
+  // The browser gives a box as its corner and its size, both rounded, and the size of a picture is a whole number. Where a hair decides about
+  // that number, the corner has to be that of everything, not only of what was measured.
+  const hair=(x,w)=>{const v=b[w]+pad*2;return Math.abs(v-Math.round(v))<1e-3&&C&&C[x]>B[x]+.01&&C[x]+C[w]>B[x]+B[w]-.01;};
+  if(l.length<L.length&&(hair('x','w')||hair('y','h'))){C=ink(L);b=unionBox([B,C].filter(Boolean));}return b;}
 
 /* line jumps, tables, colour-by */
 // Intersection of segments ab and cd, or null: used to find where edges cross for line hops.
@@ -2117,11 +2166,11 @@ const svg=$('#svg'),vpG=$('#vp'),gCont=$('#gContainers'),gEdges=$('#gEdges'),gNo
 gOv.setAttribute('pointer-events','none');
 // Coalesce redraw requests into one animation frame (many model edits, one render). A request for the
 // whole page wins over requests for single items, which win over a view change.
-let rq=0,rqAll=false,rqIds=null;
-const rqFlush=()=>{rq=0;const all=rqAll,ids=rqIds;rqAll=false;rqIds=null;if(all)render();else if(ids)renderSome(ids);else renderView();};
+let rq=0,rqAll=false,rqIds=null,rqMoved=true;
+const rqFlush=()=>{rq=0;const all=rqAll,ids=rqIds,moved=rqMoved;rqAll=false;rqIds=null;rqMoved=true;if(all)render();else if(ids)renderSome(ids,moved);else renderView();};
 // requestRender(): the whole page. requestRender(ids), with an array or Set: only these items and the
-// connectors attached to them, for the frames of a drag.
-const requestRender=ids=>{if(Array.isArray(ids)||ids instanceof Set){if(!rqAll){rqIds=rqIds||new Set();for(const i of ids)rqIds.add(i);}}else rqAll=true;if(!rq)rq=requestAnimationFrame(rqFlush);};
+// connectors attached to them, for the frames of a drag. moved: they were moved and nothing else about the diagram has changed.
+const requestRender=(ids,moved)=>{if(Array.isArray(ids)||ids instanceof Set){if(!moved)rqMoved=false;if(!rqAll){rqIds=rqIds||new Set();for(const i of ids)rqIds.add(i);}}else rqAll=true;if(!rq)rq=requestAnimationFrame(rqFlush);};
 // Pan and zoom: nothing on the page changed, only the viewport moves.
 const requestView=()=>{if(!rq)rq=requestAnimationFrame(rqFlush);};
 let rqo=0;const requestOverlay=()=>{if(!rqo)rqo=requestAnimationFrame(()=>{rqo=0;renderOverlay();});};
@@ -2140,40 +2189,77 @@ function updateGrid(){
   else if(s.grid==='iso'){const W=g*2,H=g;pat=`<pattern id="gridPat" patternUnits="userSpaceOnUse" width="${W}" height="${H}" ${tf}><path d="M0 0L${W} ${H}M0 ${H}L${W} 0M-${W} 0L${W} ${H*2}" style="fill:none;stroke:var(--grid-major);stroke-width:${sw}"/></pattern>`;}
   $('#defs').innerHTML=pat;$('#gridRect').style.display=s.grid==='none'?'none':'';
 }
-// The elements on the canvas, per layer: item id -> { h: its markup, el: its element }. Parsing SVG and
-// laying out its text is by far the slowest part of a redraw, so an element is kept for as long as its
-// markup stays the same.
+// The elements on the canvas, per layer: item id -> { h: its markup, el: its element, look: what a connector was drawn from,
+// to: how far the element has been shifted since }. Parsing SVG and laying out its text is by far the slowest part of a
+// redraw, so an element is kept for as long as its markup stays the same.
 const drawn={cont:new Map(),edges:new Map(),nodes:new Map(),front:new Map()};
 const parseG=document.createElementNS('http://www.w3.org/2000/svg','g');
 // Turn a list of markup strings into elements (one string = one root element; '' = nothing drawn).
 function parseItems(list){parseG.innerHTML=list.map(x=>x[1]).join('');const want=list.reduce((a,x)=>a+(x[1]?1:0),0);
   if(parseG.children.length!==want)parseG.innerHTML=list.map(x=>x[1]?`<g>${x[1]}</g>`:'').join('');   // a wrapper returned several roots
   const els=[...parseG.children];let i=0;return list.map(x=>x[1]?els[i++]:null);}
-// Make layer group g show exactly items ([id, markup] in drawing order): new and changed items are
+// The place in the markup of a shape, as [from, to]: transform="translate(…)", the first one there is.
+const PLACED_AT=' transform="',placeIn=h=>{const i=h.indexOf(PLACED_AT);return i<0?null:[i+PLACED_AT.length,h.indexOf('"',i+PLACED_AT.length)];};
+// A shape that has only been moved keeps its element, too: everything in it is drawn from its own corner. Returns false when more
+// than its place is different.
+function moveEl(o,h){const a=placeIn(o.h),b=a&&placeIn(h);if(!b||a[0]!==b[0]||o.h.length-a[1]!==h.length-b[1]||o.h.slice(0,a[0])!==h.slice(0,b[0])||o.h.slice(a[1])!==h.slice(b[1]))return false;
+  let el=o.el;for(let i=h.indexOf('<',1);el&&i>0&&i<b[0];i=h.indexOf('<',i+1))el=el.firstElementChild;   // inside the group that fades it
+  if(!el||el.getAttribute('transform')!==o.h.slice(...a))return false;el.setAttribute('transform',h.slice(...b));o.h=h;return true;}
+// Shift the element of a connector for the frames of a drag. Its markup stays that of the place where it was drawn.
+function shiftEl(o,to){const x=to?Math.round(to[0]*1000)/1000:0,y=to?Math.round(to[1]*1000)/1000:0,t=x||y?`translate(${x} ${y})`:'';if(t===(o.to||''))return;o.to=t;if(!o.el)return;if(t)o.el.setAttribute('transform',t);else o.el.removeAttribute('transform');}
+// Is this item on the canvas already, or does its element only have to be moved?
+const stays=(o,it)=>{if(!o||o.h!==it[1]&&!(o.el&&it[1]&&!it[2]&&moveEl(o,it[1])))return false;shiftEl(o,it[3]);o.look=it[2];return true;};   // also when there is none any more: an old one would fit again as soon as all is back where it was
+// Make layer group g show exactly items ([id, markup, look, shift] in drawing order): new and changed items are
 // parsed in one go, the others keep their element.
-function patchLayer(g,map,items){const next=new Map(),fresh=[];
-  for(const it of items){let k=it[0];while(next.has(k))k+='~';const old=map.get(k);if(old&&old.h===it[1])next.set(k,old);else{next.set(k,null);fresh.push([k,it[1]]);}}
+function patchLayer(g,map,items){const next=new Map(),fresh=[];let same=items.length===map.size;const was=same&&map.keys();
+  for(const it of items){let k=it[0];while(next.has(k)){k+='~';_twins=true;}if(same&&was.next().value!==k)same=false;const old=map.get(k);if(stays(old,it))next.set(k,old);else{next.set(k,null);fresh.push([k,it[1],it[2]]);}}
+  if(same&&!fresh.length)return;   // the same elements in the same order
   for(const[k,o]of map)if(o.el&&!next.get(k)&&!next.has(k))o.el.remove();
-  if(fresh.length){const els=parseItems(fresh);fresh.forEach(([k,h],i)=>{const old=map.get(k),el=els[i];if(old&&old.el){if(el)old.el.replaceWith(el);else old.el.remove();}next.set(k,{h,el});});}
+  if(fresh.length){const els=parseItems(fresh);fresh.forEach(([k,h,look],i)=>{const old=map.get(k),el=els[i];if(old&&old.el){if(el)old.el.replaceWith(el);else old.el.remove();}next.set(k,{h,el,look});});}
   let at=g.firstChild;for(const o of next.values()){if(!o.el)continue;if(o.el===at)at=at.nextSibling;else g.insertBefore(o.el,at);}
   map.clear();for(const[k,o]of next)map.set(k,o);}
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
-function render(){_canvas=null;canvasRect();
-  docRev++;const p=pg();if(_cables.doc!==doc||!_cables.pages.has(p.id))noteCables(p);applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);patchLayer(gFront,drawn.front,sp.front);
+function render(){const kept=_kept;_kept=null;_canvas=null;canvasRect();
+  docRev++;const p=pg();if(_cables.doc!==doc||!_cables.pages.has(p.id))noteCables(p);applyView();const rest=restOf(p),sp=sceneItems(p,false,p.view.z,kept);_twins=false;patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);patchLayer(gFront,drawn.front,sp.front);standAt(p,null,rest);
   _mmDirty=true;_mmFresh=false;for(const f of[renderOverlay,renderMinimap,updateStatus,typeof renderExtras==='function'?renderExtras:null])try{if(f)f();}catch(err){console.warn(err);}   // the drawing itself stays usable
 }
+/* While shapes are dragged nothing about the diagram changes but where they are. What moves as a whole keeps its elements then:
+   making, reading and laying out its markup in every frame made dragging a full rack slow. A shape is drawn from its own corner, so
+   only its place changes. The markup of a connector holds places on the page, so its element is shifted until the full redraw at the
+   end of the drag, but only when everything it is drawn from (_look in d_core.js) lies as it did, just elsewhere.
+   One more thing depends on where a shape is: a zone gives it a VLAN, and with it colours, texts and whether it is hidden, also to
+   connectors far away from it. When a shape comes into a zone or leaves one, all is drawn anew. */
+// _twins: two items have the same id, so what is known about one may belong to the other.
+let _kept=null,_stand=null,_twins=false;
+// Where all shapes stood when the canvas was drawn. ids: only these items (and their connectors) are up to date; null: the page is.
+// rest: tags, settings and layers before the drawing. The list of VLANs is completed when somebody asks for it, without a redraw or in the middle of one.
+function standAt(p,ids,rest){_stand={p,ids,rest,nodes:p.nodes.slice(),at:p.nodes.map(n=>[n.x,n.y])};}
+const restOf=p=>JSON.stringify([doc.tagGroups,p.settings,p.layers]);
+// Have these items only moved since then, with every shape in the same zones as before and the rest as it was?
+function onlyMoved(p,ids,was,rest){const L=p.nodes;if(!was||was.p!==p||was.nodes.length!==L.length||was.ids&&[...ids].some(i=>!was.ids.has(i))||was.rest!==rest)return false;const Z=[];for(let i=0;i<L.length;i++){if(was.nodes[i]!==L[i])return false;if(L[i].kind==='container')Z.push([i,nodeBox(L[i])]);}if(!Z.length)return true;
+  const moved=L.map((n,i)=>n.x!==was.at[i][0]||n.y!==was.at[i][1]);for(let i=0;i<L.length;i++)for(const[j,b]of Z){if(i===j||!moved[i]&&!moved[j])continue;const n=L[i],z=L[j],c=center(n),q={x:c.x,y:c.y,w:0,h:0},r={x:q.x-n.x+was.at[i][0],y:q.y-n.y+was.at[i][1],w:0,h:0},a={x:b.x-z.x+was.at[j][0],y:b.y-z.y+was.at[j][1],w:b.w,h:b.h};if(inside(q,b)!==inside(r,a))return false;}
+  return true;}
+// How far the places in one list lie from those in another, [dx, dy], or null when it is not the same for all of them.
+function shiftOf(P,Q){if(P.length!==Q.length)return null;const dx=P[0]-Q[0],dy=P[1]-Q[1];for(let i=0;i<P.length;i+=2)if(!(Math.abs(P[i]-Q[i]-dx)<1e-6&&Math.abs(P[i+1]-Q[i+1]-dy)<1e-6))return null;return[dx,dy];}
+// The items of page p as they are on the canvas, for sceneItems() and renderSome(): each function returns [id, markup, look, shift], or null
+// when the item has to be drawn.
+function keptItems(p){const part=(map,k,e,front)=>{const o=map.get(k),l=o&&o.look;if(!l)return null;const g=drawnGeom(e,p),now=lookOf(g,front?cutsAt(e,p):null,l.label?labelSpot(e,p,g):null),by=now.rest===l.rest?shiftOf(now.at,l.at):null;return by&&[k,o.h,l,by];};
+  return{shape(n){const o=(n.kind==='container'?drawn.cont:drawn.nodes).get(n.id),at=o&&!badgeRow(n,p)&&placeIn(o.h);if(!at)return null;const i=o.h.indexOf(')',at[0]);return i<at[1]?[n.id,o.h.slice(0,at[0])+`translate(${r1(n.x)} ${r1(n.y)}`+o.h.slice(i)]:null;},
+    line:e=>part(drawn.edges,e.id,e),under:e=>part(drawn.edges,e.id+' under',e,true),
+    cord(e){const b=part(drawn.front,e.id+' text',e,true),a=b&&part(drawn.front,e.id,e,true);return a&&[a,b];}};}
 // Redraw only the given items and the connectors attached to them. Used while dragging; what depends
 // on the rest of the page (VLAN colours from the zone a shape is over, legend, overview map) catches
 // up with the full redraw when the drag ends. Line jumps depend on every connector, so pages that
-// show them are redrawn in full.
-function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();_ends.p=null;const cont=[],nodes=[],edges=[],front=[];
-  for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p)){(n.kind==='container'?cont:nodes).push([id,itemMarkup(n,p,false)]);if(drawn.front.has(id+' name'))front.push([id+' name',faceName(n,p)?.markup||'']);}}
+// show them are redrawn in full, and so is a page of which more than half moves, for the ways and labels that this changes. moved: see requestRender().
+function renderSome(ids,moved){const p=pg(),was=_stand,rest=restOf(p),kept=moved&&!_twins&&!p.settings.jumps&&onlyMoved(p,ids,was,rest)?keptItems(p):null;_stand=null;
+  if(p.settings.jumps||ids.size>p.nodes.length/2){_kept=kept;render();return;}applyView();_ends.p=null;endsAt('',p);const cont=[],nodes=[],edges=[],front=[],z=p.view.z;try{
+  for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p)){(n.kind==='container'?cont:nodes).push(kept&&kept.shape(n)||[id,itemMarkup(n,p,false)]);if(drawn.front.has(id+' name'))front.push([id+' name',faceName(n,p)?.markup||'']);}}
   for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p)){const top=inFront(e,p);if((top?drawn.edges:drawn.front).has(e.id)){render();return;}   // it has just been plugged in or out: another layer
-      const sunk=top&&sunkWay(e,p);if(drawn.edges.has(e.id+' under')!==sunk){render();return;}if(sunk)edges.push(frontItem(e,'under',p,false,p.view.z));   // the same when a shape begins to cover it
-      if(top)front.push(frontItem(e,'line',p,false,p.view.z),frontItem(e,'text',p,false,p.view.z));else edges.push([e.id,itemMarkup(e,p,false,p.view.z)]);}
-  for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes],[drawn.front,front]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
-  renderOverlay();}
+      const sunk=top&&sunkWay(e,p);if(drawn.edges.has(e.id+' under')!==sunk){render();return;}   // the same when a shape begins to cover it
+      if(top)front.push(...kept&&kept.cord(e)||frontPair(e,p,false,z,null));else{_look=null;edges.push(kept&&kept.line(e)||[e.id,itemMarkup(e,p,false,z),_look]);}if(sunk)edges.push(kept&&kept.under(e)||frontItem(e,'under',p,false,z,null));}}finally{_ends.p=null;}
+  for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes],[drawn.front,front]]){const ch=list.filter(it=>map.has(it[0])&&!stays(map.get(it[0]),it));if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h,look],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i],look});});}
+  if(moved)standAt(p,ids,rest);renderOverlay();}
 // Where the canvas is and whether the overview map is on screen. Asking the browser right after the content has
 // moved makes it lay out the whole page first (40 ms per frame with 1000 shapes in WebKit), so the answer is
 // kept until something can have changed it.
@@ -2201,6 +2287,9 @@ const HTAG='\uE000vc'+Math.random().toString(36).slice(2,8)+':',HBIG=new Map(),H
 // JSON.stringify replacer for history entries: drops view state and swaps any string over 32 KB
 // (images as data: URLs) for a token, keeping the real string once in HBIG / HREF.
 function hrep(k,v){if(k==='view')return undefined;if(typeof v==='string'&&v.length>32768){let id=HBIG.get(v);if(id===undefined){id=HTAG+(hbigN++);HBIG.set(v,id);HREF.set(id,v);}return id;}return v;}
+// One shape, or connector, as a string. JSON.stringify alone is many times faster than with a function that is asked about every value, and
+// writes the same as long as nothing is in it that hrep would change: a string that long, or something called "view".
+const hjson=x=>{if(x&&typeof x.src==='string'&&x.src.length>32768)return JSON.stringify(x,hrep);const t=JSON.stringify(x);return t&&(t.length>32768||t.includes('"view":'))?JSON.stringify(x,hrep):t;};
 // JSON.parse reviver: turns a token back into the stored big string.
 const hrev=(k,v)=>typeof v==='string'&&v.charCodeAt(0)===0xE000&&v.startsWith(HTAG)?(HREF.get(v)??v):v;
 // Build a history entry for the current document, reusing every string that is unchanged since
@@ -2212,7 +2301,7 @@ function hsnap(prev){prev=prev&&typeof prev==='object'?prev:null;const keep=(s,o
   // Per page: the page JSON without its nodes and edges, then one JSON string per node and per edge
   // (id list plus string list), each reused from the previous entry when identical.
   const P=doc.pages.map(p=>{const o=pp.get(p.id);const ph=JSON.stringify(p,function(k,v){return this===p&&(k==='nodes'||k==='edges')?[]:hrep(k,v);});
-    const part=(arr,oi,os)=>{const m=new Map();if(oi)for(let i=0;i<oi.length;i++)m.set(oi[i],os[i]);const ids=[],strs=[];for(const x of arr||[]){const t=JSON.stringify(x,hrep);ids.push(x&&x.id);strs.push(keep(t,m.get(x&&x.id)));}return[ids,strs];};
+    const part=(arr,oi,os)=>{const m=new Map();if(oi)for(let i=0;i<oi.length;i++)m.set(oi[i],os[i]);const ids=[],strs=[];for(const x of arr||[]){const t=hjson(x);ids.push(x&&x.id);strs.push(keep(t,m.get(x&&x.id)));}return[ids,strs];};
     const[Ni,N]=part(p.nodes,o&&o.Ni,o&&o.N),[Ei,E]=part(p.edges,o&&o.Ei,o&&o.E);return{id:p.id,h:keep(ph,o&&o.h),Ni,N,Ei,E};});
   return{h:keep(dh,prev&&prev.h),P,a:doc.active};}
 // True when two history entries describe the same document (used to skip no-op commits).
@@ -2444,7 +2533,7 @@ function renderOverlay(){
 }
 
 /* ---------- minimap ---------- */
-let mmBox=null,_mmDirty=true,_mmFresh=false,_mmBounds=null,_mmNodes='';
+let mmBox=null,_mmDirty=true,_mmFresh=false,_mmBounds=null,_mmNodes=[];
 // Narrow or low: panels that lie on the drawing keep out of its way there.
 const smallWindow=()=>innerWidth<=760||innerHeight<=800;
 const mapBounds=()=>{if(!_mmFresh){_mmFresh=true;_mmBounds=pageBounds(pg());}return _mmBounds;};
@@ -2456,13 +2545,16 @@ function mapIdle(){if(!smallWindow())return false;const b=mapBounds(),v=pg().vie
 // while the minimap is hidden.
 function renderMinimap(){const mm=$('#mm'),frame=$('#minimap');if(mm&&!frame.hidden){const idle=mapIdle();if(idle!==frame.classList.contains('idle')){frame.classList.toggle('idle',idle);_canvas=null;}}
   if(!mm||!canvasRect().map)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
-  if(_mmDirty){_mmDirty=false;let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
-      m+=`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`);}
-    if(m!==_mmNodes){_mmNodes=m;mm.firstChild.innerHTML=m;}}
+  if(_mmDirty){_mmDirty=false;const M=[];for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
+      M.push(`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`));}
+    mapBoxes(mm.firstChild,M);}
   const b=mapBounds();const r=canvasRect();const v=p.view;
   const vb={x:-v.x/v.z,y:-v.y/v.z,w:r.width/v.z,h:r.height/v.z};const all=unionBox([b||vb,vb]);const pad=40;mmBox={x:all.x-pad,y:all.y-pad,w:all.w+pad*2,h:all.h+pad*2};
   mm.setAttribute('viewBox',`${r1(mmBox.x)} ${r1(mmBox.y)} ${r1(mmBox.w)} ${r1(mmBox.h)}`);mm.setAttribute('preserveAspectRatio','xMidYMid meet');
   mm.lastChild.innerHTML=`<rect x="${r1(vb.x)}" y="${r1(vb.y)}" width="${r1(vb.w)}" height="${r1(vb.h)}" vector-effect="non-scaling-stroke" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5"/>`;}
+// Mostly one shape has moved or none: only its box is drawn again.
+function mapBoxes(g,M){const was=_mmNodes,now=M.length===was.length&&g.children.length===M.length?M.flatMap((m,i)=>m===was[i]?[]:[i]):null;_mmNodes=M;if(!now||now.length>M.length/2){g.innerHTML=M.join('');return;}
+  if(!now.length)return;parseG.innerHTML=now.map(i=>M[i]).join('');const at=now.map(i=>g.children[i]);[...parseG.children].forEach((e,k)=>at[k].replaceWith(e));}
 // Click or drag in the minimap to move the view there.
 (function(){const el=$('#minimap');let dragging=false;const go=ev=>{if(!mmBox)return;const r=el.getBoundingClientRect();const s=Math.max(mmBox.w/r.width,mmBox.h/r.height);const ox=(r.width-mmBox.w/s)/2,oy=(r.height-mmBox.h/s)/2;
   const wx=mmBox.x+(ev.clientX-r.left-ox)*s,wy=mmBox.y+(ev.clientY-r.top-oy)*s;const sr=svg.getBoundingClientRect(),v=pg().view;v.x=sr.width/2-wx*v.z;v.y=sr.height/2-wy*v.z;requestView();};
@@ -2649,7 +2741,7 @@ function dragTo(e,w){
       for(const id of op.ids){const n=nodeById(id);n.x=op.orig[id].x+dx;n.y=op.orig[id].y+dy;}
       for(const id in op.eorig){const ed=edgeById(id),o=op.eorig[id];ed.pts=o.pts.map(q=>({x:q.x+dx,y:q.y+dy}));if(!ed.s.id)ed.s={x:o.s.x+dx,y:o.s.y+dy};if(!ed.t.id)ed.t={x:o.t.x+dx,y:o.t.y+dy};}
       for(const[ed,pts,f]of op.ecorner)ed.pts=f(pts,dx,dy);
-      requestRender([...op.ids,...Object.keys(op.eorig)]);break;}
+      requestRender([...op.ids,...Object.keys(op.eorig)],true);break;}
     case'edgemove':{const dx=Math.round(w.x-op.w0.x),dy=Math.round(w.y-op.w0.y);const ed=edgeById(op.eid);ed.s={x:op.orig.s.x+dx,y:op.orig.s.y+dy};ed.t={x:op.orig.t.x+dx,y:op.orig.t.y+dy};ed.pts=op.orig.pts.map(q=>({x:q.x+dx,y:q.y+dy}));requestRender([ed.id]);break;}
     case'resize':{const n=nodeById(op.id),o=op.o;const c={x:o.x+o.w/2,y:o.y+o.h/2};const q=rotPt(w,c,-o.rot);let lx=q.x-c.x,ly=q.y-c.y;
       let x1=-o.w/2,y1=-o.h/2,x2=o.w/2,y2=o.h/2;const h=op.h;
@@ -3662,7 +3754,8 @@ function openDoc(d,keepHist){if(!d||d.app!=='patchbay'||!Array.isArray(d.pages)|
   // Shown first and stored after that: commit() starts the autosave, and a document that cannot be shown must not
   // replace the one that can. Returns false when nothing was opened.
   finishText();const before=doc;doc=d;sel.clear();try{refreshAll();}catch(err){console.warn(err);doc=before;refreshAll();toast('That diagram cannot be shown, so it was not opened. Yours is unchanged.',7000);return false;}
-  commit();requestRender();requestAnimationFrame(()=>fit());return true;}
+  // The view is set first in the next frame, so that this frame draws it, and not one more after it.
+  requestAnimationFrame(()=>fit());commit();requestRender();return true;}
 function refreshAll(){renderPages();render();renderProps();updateUndo();}
 // File > Open: read a .json chosen by the user.
 $('#fileJson').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const fr=new FileReader();fr.onload=()=>{try{replaceDoc(JSON.parse(fr.result),'Opened '+f.name);}catch(_){toast('Couldn’t read that file. Choose a .json exported from VisionChart.');}};fr.readAsText(f);});
@@ -3850,18 +3943,21 @@ let DL=null;(async()=>{try{if(window.claude&&window.claude.use)DL=await window.c
 // Replace var(--name) references with the current computed values, so exported SVG keeps the
 // theme's colours when opened outside the app (unknown variables become grey).
 // The short form "font:600 13px …" is for browsers only; other programs would draw every text in one size.
-const longFonts=s=>s.replace(/style="[^"]*font:[^"]*"/g,m=>m.replace(/font:(italic )?(\d{3}) ([\d.]+)px ((?:'[^']*'|[^;"'])+)/g,(x,it,w,z,fam)=>`${it?'font-style:italic;':''}font-weight:${w};font-size:${z}px;font-family:${fam}`));
-function resolveVars(s){const cs=getComputedStyle(document.documentElement);return longFonts(s.replace(/var\(--([\w-]+)\)/g,(m,k)=>(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'")));}
+const longFont=m=>m.replace(/font:(italic )?(\d{3}) ([\d.]+)px ((?:'[^']*'|[^;"'])+)/g,(x,it,w,z,fam)=>`${it?'font-style:italic;':''}font-weight:${w};font-size:${z}px;font-family:${fam}`);
+// f for every style in a picture. There are thousands of them and only a few dozen different ones.
+const eachStyle=(s,f)=>{const F=new Map();return s.replace(/style="[^"]*"/g,m=>{let r=F.get(m);if(r===undefined)F.set(m,r=f(m));return r;});};
+function resolveVars(s){const cs=getComputedStyle(document.documentElement),V=new Map(),vars=s=>s.replace(/var\(--([\w-]+)\)/g,(m,k)=>{let v=V.get(k);if(v===undefined)V.set(k,v=(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'"));return v;});
+  s=eachStyle(s,m=>longFont(vars(m)));return s.includes('var(--')?vars(s):s;}
 // Programs other than browsers paint the outline of a text over the text, because they do not know paint-order, and some take
 // "transparent" for black. So the outline becomes a text of its own below the text (data-outline: readSvg passes over it), and areas
 // that nobody sees get no colour at all.
-function plainSVG(s){return s.replace(/style="[^"]*"/g,m=>m.replace(/(fill|stroke):transparent/g,'$1:none')).replace(/<text\b([^>]*?) style="([^"]*paint-order:stroke[^"]*)"([^>]*)>([\s\S]*?)<\/text>/g,(m,a,css,b,t)=>{const under=css.replace(/paint-order:stroke;?/,''),low=`${a} style="${under}"${b} aria-hidden="true" data-outline="1"`,
+function plainSVG(s){return eachStyle(s,m=>m.replace(/(fill|stroke):transparent/g,'$1:none')).replace(/<text\b([^>]*?) style="([^"]*paint-order:stroke[^"]*)"([^>]*)>([\s\S]*?)<\/text>/g,(m,a,css,b,t)=>{const under=css.replace(/paint-order:stroke;?/,''),low=`${a} style="${under}"${b} aria-hidden="true" data-outline="1"`,
   // Of the numbers on a faceplate only those on a coloured socket have an outline.
   some=/(^|;)stroke:none/.test(css)&&(t.match(/<tspan[^>]* style="stroke:[^"]*"[^>]*>[^<]*<\/tspan>/g)||[]).join('').replace(/(<\/?)tspan/g,'$1text');
   return(some===false?`<text${low}>${t}</text>`:some&&`<g${low}>${some}</g>`)+`<text${a} style="${under.replace(/(^|;)stroke[^;]*/g,'')}"${b}>${t.replace(/ style="stroke:[^"]*"/g,'')}</text>`;});}
 // Standalone SVG of a page: what is drawn on it plus a margin, an optional background rectangle and
 // the three scene layers in export mode (no editor hooks). here: for this browser, which needs no plainSVG.
-function exportSVG(p=pg(),opt={}){const pad=opt.pad??28,s=sceneItems(p,true),all=[...s.cont,...s.edges,...s.nodes,...s.front],edge=pageEdge(p),near=new Set(edge?edge.near.map(o=>o.id):[]),ink=[pageBounds(p),...inkBoxes([all.filter(x=>near.has(x[0].split(' ')[0])).map(x=>x[1]).join('')])].filter(Boolean);const b=unionBox(ink)||{x:0,y:0,w:400,h:300};const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
+function exportSVG(p=pg(),opt={}){const pad=opt.pad??28,s=sceneItems(p,true),all=[...s.cont,...s.edges,...s.nodes,...s.front],b=pictureBox(p,all,pad)||{x:0,y:0,w:400,h:300};const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
   const bg=opt.transparent?'':`<rect x="${b.x-pad}" y="${b.y-pad}" width="${W}" height="${H}" style="fill:${p.settings.bg&&p.settings.bg!=='auto'?p.settings.bg:'var(--canvas)'}"/>`;
   const out=resolveVars(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(b.x-pad)} ${r1(b.y-pad)} ${W} ${H}" width="${W}" height="${H}">${bg}${all.map(x=>x[1]).join('')}</svg>`);return opt.here?out:plainSVG(out);}
 // Rasterise exportSVG through an <img> and a <canvas>. The scale is capped so the longest side
@@ -7343,7 +7439,6 @@ function edgeNet(e,p=pg()){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById
       else{const va=[...A.set][0],vb=[...B.set][0];r.vlans=new Set([va]);if(va!==vb)r.mismatch=`VLAN ${va} ≠ ${vb}`;}}
     else if(A&&A.set.size){r.vlans=A.set;r.trunk=A.trunk;}else if(B&&B.set.size){r.vlans=B.set;r.trunk=B.trunk;}}
   if(r.vlans&&r.vlans.size)r.text=vlansText(r.vlans,r.trunk);if(r.mismatch)r.text=r.mismatch;return r;}
-const edgeCarries=(e,p,v)=>{const k=edgeNet(e,p);return!!(k.vlans&&k.vlans.has(String(v)));};
 // True when a shape is in VLAN v: a zone with that VLAN, an interface carrying it, or the shape's
 // own (or inherited) VLAN.
 function nodeCarries(n,p,v){v=String(v);if(n.kind==='container')return zoneVlan(n)===v;if(n.ifaces&&n.ifaces.some(i=>ifCarries(i).has(v)))return true;return isAsset(n)&&parseVlans(netOf(n,p).vlan||'').has(v);}
@@ -7391,7 +7486,8 @@ const _nm0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const m=_nm0
 const _rl0=renderLegend;renderLegend=function(){_rl0();const p=pg();if(!p.settings.vlanLines&&!hlVlan)return;const vl=allVlans();
   // Lines of the type WAN have a colour of their own, which is no VLAN.
   const wan=p.edges.filter(e=>e.data?.medium==='wan'&&/^#/.test(e.style.stroke||''));
-  const cnt=v=>p.edges.filter(e=>edgeCarries(e,p,v)).length;const rows=vl.filter(v=>cnt(v)||hlVlan===v);
+  // What each line carries is asked once, and not for every VLAN again.
+  const nets=p.edges.map(e=>edgeNet(e,p).vlans).filter(Boolean),cnt=v=>nets.filter(s=>s.has(String(v))).length;const rows=vl.filter(v=>cnt(v)||hlVlan===v);
   const h=`<div class="lh" style="${legendEl.hidden?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>Lines by VLAN</b></div>
     ${rows.map(v=>`<button class="lrow" data-vl="${esc(v)}" aria-pressed="${hlVlan===v}" style="${hlVlan===v?'background:var(--accent-2)':''}"><span class="dot" style="background:${vlanColor(v)};border-color:${vlanColor(v)}"></span><span>${esc(typeof tagText==='function'&&tagOf(vlanGroup(),v)?tagText(vlanGroup(),tagOf(vlanGroup(),v)):'VLAN '+v)}</span><span class="n">${cnt(v)}</span></button>`).join('')||'<p class="muted" style="margin:4px 0 0">No lines carry a VLAN yet.</p>'}
     ${[...new Set(wan.map(e=>e.style.stroke))].slice(0,3).map(c=>`<div class="lrow lgwan"><span class="dot" style="background:${esc(c)};border-color:${esc(c)}"></span><span>Internet connection (WAN)</span><span class="n">${wan.filter(e=>e.style.stroke===c).length}</span></div>`).join('')}
@@ -8041,10 +8137,10 @@ function explicitVlans(item){return item.s&&item.t?parseVlans(item.data?.vlan):i
 let _hidMemo=null;
 // An item is hidden when every tag it has in some group is hidden; a connector is also hidden when
 // either end is. Memoised per render pass (cleared in render below).
-function tagHidden(item,p){if(!_hidMemo)_hidMemo=new Map();const key=p.id+'|'+item.id;if(_hidMemo.has(key))return _hidMemo.get(key);let h=false;
+function tagHidden(item,p){if(!_hidMemo)_hidMemo=new Map();let memo=_hidMemo.get(p);if(!memo)_hidMemo.set(p,memo=new Map());let h=memo.get(item.id);if(h!==undefined)return h;h=false;
   for(const g of TG()){if(!g.tags.some(t=>t.hidden))continue;const ids=itemTagIds(item,g,p);if(ids.length&&ids.every(id=>tagOf(g,id)?.hidden)){h=true;break;}}
   if(!h&&item.s&&item.t){const a=item.s.id&&nodeById(item.s.id,p),b=item.t.id&&nodeById(item.t.id,p);if((a&&tagHidden(a,p))||(b&&tagHidden(b,p)))h=true;}
-  _hidMemo.set(key,h);return h;}
+  memo.set(item.id,h);return h;}
 // Highlighted tag { g: group id, id }; VLAN highlights reuse setHlVlan from n_iface.js.
 let hlTag=null;   // {g,id}
 function setHlTag(g,id){if(g==='vlan'){setHlVlan(id||'');hlTag=id?{g,id:String(id)}:null;}else{hlTag=id?{g,id}:null;if(hlVlan)hlVlan='';requestRender();renderLegend();updateStatus();if(hlTag)toast(`Highlighting “${tagText(groupById(g),tagOf(groupById(g),id))}”. Esc clears it.`);}}
@@ -8105,8 +8201,9 @@ function newGroup(name){name=String(name||'').trim()||'New group';const g={id:ui
 function deleteTag(gid,id){const g=groupById(gid);if(!g)return;for(const p of doc.pages){for(const n of p.nodes)if(hasTag(n,g,id)&&!(g.kind==='vlan'&&n.kind==='container'))setTag(n,g,id,false);for(const e of p.edges)if(hasTag(e,g,id))setTag(e,g,id,false);}
   g.tags=g.tags.filter(t=>String(t.id)!==String(id));if(hlTag&&hlTag.g===gid&&hlTag.id===String(id))setHlTag(null,null);
   if(g.kind==='vlan'&&_discoverVlans().includes(String(id)))toast(`VLAN ${id} is still set on a zone or interface, so it will stay listed`);}
-// Items on a page that carry a tag.
-function tagCount(g,id,p=pg()){let k=0;for(const n of p.nodes)if(itemTagIds(n,g,p).includes(String(id)))k++;for(const e of p.edges)if(itemTagIds(e,g,p).includes(String(id)))k++;return k;}
+// Items on a page that carry a tag: for all tags of a group, as tag id -> number, and for one of them.
+function tagCounts(g,p=pg()){const N=new Map();for(const L of[p.nodes,p.edges])for(const o of L)for(const id of new Set(itemTagIds(o,g,p)))N.set(id,(N.get(id)||0)+1);return N;}
+function tagCount(g,id,p=pg()){return tagCounts(g,p).get(String(id))||0;}
 
 /* picker used by the toolbar popover, the right-click dialog */
 // Tag picker for the selection: each group's tags as toggle chips (partly applied tags marked) and
@@ -8167,13 +8264,13 @@ const _rpT1=renderProps;renderProps=function(){_rpT1.apply(this,arguments);const
 // one row per tag (colour, name, count on this page, show / hide, highlight, delete), and group
 // buttons to add a tag, show every hidden tag and select every tagged item. User groups can be
 // renamed or deleted; a button adds a new group.
-function tagsTabHTML(){syncVlans();const p=pg();
+function tagsTabHTML(){syncVlans();const p=pg(),N=new Map(TG().map(g=>[g,tagCounts(g,p)]));
   return TG().map(g=>`<div class="sec" data-tggroup-sec="${esc(g.id)}"><div class="tggh">${g.kind==='vlan'?`<h4 style="margin:0;flex:1">VLANs</h4>`:`<input type="text" data-tgname="${esc(g.id)}" value="${esc(g.name)}" aria-label="Group name"><button class="ibtn" data-tgdelgroup="${esc(g.id)}" title="Delete group" aria-label="Delete group">${I_DEL}</button>`}</div>
     <label class="chk"><input type="checkbox" data-tgopt="${esc(g.id)}|chips" ${g.chips?'checked':''}> Show as labels on shapes</label><label class="chk"><input type="checkbox" data-tgopt="${esc(g.id)}|legend" ${g.legend?'checked':''}> Show in legend</label>
     ${g.kind==='vlan'?`<label class="chk"><input type="checkbox" data-tgopt="vlan|lines" ${p.settings.vlanLines?'checked':''}> Colour lines by VLAN</label>`:''}
     <div>${g.tags.map(t=>`<div class="tgrow${t.hidden?' hid':''}" data-tgrow="${esc(g.id)}|${esc(t.id)}"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(tagColor(g,t))?tagColor(g,t):'#3b74e0'}" data-tgcolor aria-label="Colour of ${esc(g.kind==='vlan'?'VLAN '+t.id+(t.name?' '+t.name:''):(t.name||t.id))}">
       <div style="display:flex;gap:4px;align-items:center;min-width:0">${g.kind==='vlan'?`<span class="vid">${esc(t.id)}</span>`:''}<input type="text" data-tgrename value="${esc(t.name)}" placeholder="Name" aria-label="Name" style="flex:1;min-width:0"></div>
-      <span class="n" title="Items on this page">${tagCount(g,t.id,p)}</span><button class="ibtn" data-tgeye aria-pressed="${!t.hidden}" title="${t.hidden?'Show':'Hide'}" aria-label="${t.hidden?'Show':'Hide'}">${t.hidden?I_EYEX:I_EYE}</button>
+      <span class="n" title="Items on this page">${N.get(g).get(String(t.id))||0}</span><button class="ibtn" data-tgeye aria-pressed="${!t.hidden}" title="${t.hidden?'Show':'Hide'}" aria-label="${t.hidden?'Show':'Hide'}">${t.hidden?I_EYEX:I_EYE}</button>
       <button class="ibtn" data-tghl aria-pressed="${!!(hlTag&&hlTag.g===g.id&&hlTag.id===String(t.id))}" title="Highlight" aria-label="Highlight">${I_TGT}</button><button class="ibtn" data-tgdel title="Delete" aria-label="Delete">${I_DEL}</button></div>`).join('')||'<p class="muted" style="margin:4px 0">No tags in this group yet.</p>'}</div>
     <div class="tgnew" style="margin-top:6px"><input type="text" data-draft data-tgnew="${esc(g.id)}" placeholder="${g.kind==='vlan'?'Add VLAN: 30 Guests':'Add a tag'}" aria-label="New tag"><button class="btn" data-tgadd="${esc(g.id)}">Add</button></div>
     ${g.tags.length?`<div class="row2" style="margin-top:6px"><button class="btn" data-tgall="${esc(g.id)}|show">Show all</button><button class="btn" data-tgsel="${esc(g.id)}">Select tagged</button></div>`:''}</div>`).join('')+
@@ -8199,8 +8296,8 @@ $('#propBody').addEventListener('keydown',e=>{const el=e.target;if(el.dataset&&e
 /* ---- legend for groups that ask for it ---- */
 // Legend entries for groups that ask for one (only tags used on this page); clicking an entry
 // highlights it.
-const _rlT0=renderLegend;renderLegend=function(){_rlT0();const p=pg();const gs=TG().filter(g=>g.legend&&g.tags.length&&g.tags.some(t=>tagCount(g,t.id,p)>0));if(!gs.length&&!(hlTag&&hlTag.g!=='vlan'))return;
-  let h='';for(const g of gs){if(g.kind==='vlan'&&p.settings.vlanLines)continue;h+=`<div class="lh" style="${legendEl.hidden&&!h?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>${esc(g.name)}</b></div>`+g.tags.map(t=>`<button class="lrow" data-lgt="${esc(g.id)}|${esc(t.id)}" style="${t.hidden?'opacity:.45;':''}${hlTag&&hlTag.g===g.id&&hlTag.id===String(t.id)?'background:var(--accent-2)':''}"><span class="dot" style="background:${tagColor(g,t)};border-color:${tagColor(g,t)}"></span><span>${esc(tagText(g,t))}</span><span class="n">${tagCount(g,t.id,p)}</span></button>`).join('');}
+const _rlT0=renderLegend;renderLegend=function(){_rlT0();const p=pg();const N=new Map(),gs=TG().filter(g=>g.legend&&g.tags.length&&N.set(g,tagCounts(g,p))&&g.tags.some(t=>N.get(g).get(String(t.id))>0));if(!gs.length&&!(hlTag&&hlTag.g!=='vlan'))return;
+  let h='';for(const g of gs){if(g.kind==='vlan'&&p.settings.vlanLines)continue;h+=`<div class="lh" style="${legendEl.hidden&&!h?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>${esc(g.name)}</b></div>`+g.tags.map(t=>`<button class="lrow" data-lgt="${esc(g.id)}|${esc(t.id)}" style="${t.hidden?'opacity:.45;':''}${hlTag&&hlTag.g===g.id&&hlTag.id===String(t.id)?'background:var(--accent-2)':''}"><span class="dot" style="background:${tagColor(g,t)};border-color:${tagColor(g,t)}"></span><span>${esc(tagText(g,t))}</span><span class="n">${N.get(g).get(String(t.id))||0}</span></button>`).join('');}
   if(!h)return;if(legendEl.hidden){legendEl.innerHTML='';legendEl.hidden=false;}legendEl.insertAdjacentHTML('beforeend',h);};
 legendEl.addEventListener('click',e=>{const b=e.target.closest('[data-lgt]');if(!b)return;e.stopPropagation();const[g,id]=b.dataset.lgt.split('|');const on=hlTag&&hlTag.g===g&&hlTag.id===id;setHlTag(g,on?null:id);},true);
 
@@ -8268,7 +8365,7 @@ for(const fn of['openDoc','undo','redo']){const f0=window[fn];if(typeof f0!=='fu
   if(fn==='openDoc')openDoc=w;else if(fn==='undo')undo=w;else redo=w;}
 setTimeout(()=>{try{syncZoneTags();}catch(_){}},0);
 /* disable inspector buttons that can't do anything in the current context, so nothing looks dead */
-const _rpT2=renderProps;renderProps=function(){_rpT2.apply(this,arguments);const ns=selNodes(),es=selEdges();const dis=(sel_,cond,why)=>$$('#propBody '+sel_).forEach(b=>{if(cond){b.disabled=true;b.title=why;}});
+const _rpT2=renderProps;renderProps=function(){_rpT2.apply(this,arguments);const ns=selNodes(),es=selEdges();const dis=(sel_,cond,why)=>{if(cond)$('#propBody').querySelectorAll(sel_).forEach(b=>{b.disabled=true;b.title=why;});};
   dis('[data-act="dist-h"],[data-act="dist-v"]',ns.length<3,'Select three or more shapes to space them evenly');
   dis('[data-act="clearpts"]',es.length&&es.every(e=>!e.pts||!e.pts.length),'This connector has no manual bends');
   dis('[data-tgall]',!TG().some(g=>g.tags.some(t=>t.hidden)),'Nothing is hidden');};
@@ -8791,7 +8888,7 @@ function portCfg(n){if(!n)return null;const s=n.style||{};
     return{mode:'if',ifs,role:'device',ports:ifs.length,rows:face&&ifs.length>8?2:1,sfp:0,order:'rows',place:face?rackPlace(n):'',top:face?rackBand(n):0,lw:face?(rackPlace(n)==='left'?rackLeftW(n):26*kk):0,x1:face?Math.max((rackPlace(n)==='left'?rackLeftW(n):26*kk)+12,n.w*(rackKind(n.type)||['srv1u','srv2u','srv4u','nas2u','ups2u','fw1u','pdu1u'].includes(n.type)?.44:.9)):0,pfx:'',sfpPfx:'',start:1,rack:face,edge:!face};}
   return null;}
 const physIfaces=n=>(n&&Array.isArray(n.ifaces)?n.ifaces:[]).filter(i=>i&&!i.parent);
-const _plCache=new WeakMap();
+let _plCache=new WeakMap();window.forgetAll=(was=>()=>{was();_plCache=new WeakMap();})(window.forgetAll);
 // Port rectangles for a node: position, size, row, number, display name and whether it is an SFP
 // cage, plus byId for lookups and the pitch (spacing). Cached per style object and keyed on every
 // input that affects the geometry, so layouts are recomputed only when something changes.
@@ -8896,8 +8993,13 @@ const PN_AT=[.5,.75,1,1.25,1.5,2,2.5,3,4,5,6],PN_PX=6.5;
 const _avP0=applyView;applyView=function(){_avP0.apply(this,arguments);const z=pg().view.z;PN_AT.forEach((v,i)=>svg.classList.toggle('pz'+i,z>=v-1e-6));};
 // Draw the ports: sockets in use are filled, SFP cages are drawn differently. data-port tells the editor which socket is
 // under the pointer (yc_cords.js); the empty title keeps the tooltip of the device away from the card for the port.
-function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const p=_pmNode===n?_pmPage:null;let m='',nums='';const N=portNums(n,L),at=N&&!N.out?PN_AT.findIndex(z=>N.fs*z>=PN_PX):-1;
-  for(const q of L.ports){const x=q.x-q.w/2,y=q.y-q.h/2;const es=p?edgesAt(n,q.id,p):[];const fillc=p?portColour(n,q,p,es):null;
+// The cables at all ports of a device are sorted once, not looked for again at every port. What comes out depends only on the layout, which is
+// a new one whenever a size, number or name changes, and on what stands in key (colours, and which sockets are in use). So the layout
+// carries it (pic, one for the canvas and one for pictures), and an unchanged face is not put together again.
+function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const p=_pmNode===n?_pmPage:null;let m='',nums='';const N=portNums(n,L),at=N&&!N.out?PN_AT.findIndex(z=>N.fs*z>=PN_PX):-1,by=new Map(),put=(id,e)=>{const l=by.get(id);if(!l)by.set(id,[e]);else if(l[l.length-1]!==e)l.push(e);};
+  if(p)for(const e of cablesOf(n,p))for(const[k,f]of[['s','sif'],['t','tif']])if(e[k].id===n.id){put(e[k].port,e);if(e.data?.[f])put('if:'+e.data[f],e);}
+  const cabled=L.ports.map(q=>by.get(q.id)||[]),fills=L.ports.map((q,i)=>p?portColour(n,q,p,cabled[i]):null),kind=_pmExport?'pic':'canvas',key=[st,!!p,...fills.map((f,i)=>(f||'')+(cabled[i].length?' *':''))].join('\n'),was=(L.pic||(L.pic={}))[kind];if(was&&was.key===key)return was.m;
+  for(const[i,q]of L.ports.entries()){const x=q.x-q.w/2,y=q.y-q.h/2,es=cabled[i],fillc=fills[i];
     m+=`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(q.w)}" height="${r1(q.h)}" rx="${q.sfp?.4:.8}" style="fill:${fillc||'var(--d-label-bg)'};fill-opacity:${!fillc?.55:es.length?.9:.35};stroke:${st};stroke-width:${c.rack?.6:.9}"/>`;
     if(!q.sfp&&q.w>=6&&q.h>=5){const nw=q.w*.42,nh=Math.min(2,q.h*.22);m+=`<rect x="${r1(q.x-nw/2)}" y="${r1(q.dir<0?y+q.h-nh:y)}" width="${r1(nw)}" height="${r1(nh)}" style="fill:${st};stroke:none;opacity:.55"/>`;}
     if(N&&N.out)m+=`<text x="${r1(q.x)}" y="${r1(N.y(q))}" style="font:500 ${r1(N.fs)}px var(--f-mono);fill:var(--d-muted);stroke:none;text-anchor:middle">${q.num}</text>`;
@@ -8905,7 +9007,7 @@ function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const 
     if(p&&!_pmExport)m+=`<rect x="${r1(x-1)}" y="${r1(y-1)}" width="${r1(q.w+2)}" height="${r1(q.h+2)}" style="fill:transparent;stroke:none" data-port="${q.id}"><title></title></rect>`;}
   // A picture keeps the numbers that can be read in it at twice its size.
   if(nums&&(_pmExport?N.fs>=2.5:at>=0))m+=`<text${_pmExport?'':` class="pn pn${at}" pointer-events="none"`} text-anchor="middle" style="font:600 ${r1(N.fs)}px var(--f-cond);fill:var(--d-text);paint-order:stroke;stroke:none;stroke-width:${r1(N.fs*.24)}px;stroke-linejoin:round">${nums}</text>`;
-  return m;}
+  L.pic[kind]={key,m};return m;}
 CUSTOM_SHAPES.add('portpanel');
 // Faceplate for portpanel shapes: body, rack ears, link LED for switches, the name band and the
 // ports.
@@ -9460,13 +9562,22 @@ $('#propBody').addEventListener('change',e=>{if(e.target.id!=='rackLpos')return;
  *   - between devices above each other it runs between the columns of sockets, also across the devices in between
  *     (layCords);
  *   - any other cable whose plain way would cross ports is led beside them, through the seams between the devices
- *     (layRest, detour). Cables that share such a seam get lanes (spreadLegs);
+ *     (layRest, waysAround). Cables that share such a seam get lanes (spreadLegs);
  *   - where there is no way around, or where the bends were set by hand, the pieces over ports are drawn thin and
  *     translucent (cutsOf). What is neither a faceplate nor a rack device covers the cable, as it covers any other line.
  * Nothing of this is stored: the document keeps the two ends and the bends set by hand, and nothing else.
  *
  * Lanes depend on all cables of a page, so the ways are worked out together and kept in a plan (planOf) until something
  * has moved. The way of a cable is a new object only when it really changed; the label places in yc_cords.js rely on that.
+ *
+ * On a page with hundreds of cables most of them are the same in the next plan, so it goes on from the last one (makePlan):
+ *   - a device or shape that stands as it did is the same object in both (landOf), and so is a cable whose two sockets have
+ *     not changed (sameCable). What was found out about a cable is kept while nothing near it has come, gone or moved
+ *     (movedSince, calmNear), and looked up again otherwise;
+ *   - lanes are shared out again in every stack of cords and along every seam where something has changed;
+ *   - the line itself and what it crosses are worked out when somebody asks for that cable (drawnWay). In the frames of a
+ *     drag these are the cables of what moves.
+ * With _plan=null the next plan is made from nothing; it must be the same to the last digit (tools/test/quick-ways.test.js).
  */
 /* ============================== THE WAY OF A PLUGGED CABLE ============================== */
 // The socket of a faceplate that one end of a cable is plugged into, { n, q, L }, or null. Interface ports along the edge
@@ -9495,28 +9606,42 @@ function faceMap(n,L){if(L.map)return L.map;const N=portNums(n,L),cells=L.ports.
   return L.map=Object.assign(b,{cells,lanes:lanes.sort((a,b)=>a-b)});}
 // A device with sockets as it stands on the page. A device at an angle is taken by the boxes around its parts.
 function faceAt(n,L){const M=faceMap(n,L),turn=c=>{if(!n.rot)return{id:c.id,x1:n.x+c.x1,y1:n.y+c.y1,x2:n.x+c.x2,y2:n.y+c.y2};const P=[[c.x1,c.y1],[c.x2,c.y1],[c.x2,c.y2],[c.x1,c.y2]].map(q=>local2world(n,...q)),X=P.map(q=>q.x),Y=P.map(q=>q.y);return{id:c.id,x1:Math.min(...X),y1:Math.min(...Y),x2:Math.max(...X),y2:Math.max(...Y)};};
-  let cells=null;const b=nodeBox(n);return Object.assign(turn(M),{n,box:b,map:M,rack:n.kind==='rackdev',cells:()=>cells||(cells=M.cells.map(turn)),lanes:()=>M.lanes.map(x=>n.x+x)});}
+  let cells=null;const b=nodeBox(n);return Object.assign(turn(M),{n,box:b,whole:{x1:b.x,y1:b.y,x2:b.x+b.w,y2:b.y+b.h},sides:[Math.round(b.x-10),Math.round(b.x+b.w+10)],rot:n.rot||0,map:M,rack:n.kind==='rackdev',cells:()=>cells||(cells=M.cells.map(turn)),lanes:()=>M.lanes.map(x=>n.x+x)});}
+// Can the piece from a to c touch the box at all? Most cannot.
+const maybeIn=(a,c,b)=>(a.x>b.x1||c.x>b.x1)&&(a.x<b.x2||c.x<b.x2)&&(a.y>b.y1||c.y>b.y1)&&(a.y<b.y2||c.y<b.y2);
 // Does a line touch a box { x1, y1, x2, y2 }?
-function lineHits(P,b){for(let i=1;i<P.length;i++)if(pieceIn(P[i-1],P[i],b))return true;return false;}
+function lineHits(P,b){for(let i=1;i<P.length;i++)if(maybeIn(P[i-1],P[i],b)&&pieceIn(P[i-1],P[i],b))return true;return false;}
+// The pieces of a line that come near a box, as [a, c, a, c, …], or null. Most cables miss most of the faces around them, so this
+// is asked before anybody looks at the single sockets.
+function piecesAt(P,b,m){let K=null;const B=widerBox(b,m);for(let i=1;i<P.length;i++)if(maybeIn(P[i-1],P[i],B)){if(K)K.push(P[i-1],P[i]);else K=[P[i-1],P[i]];}return K;}
 // The part of the piece from a to c that lies in the box, as [from, to] between 0 and 1, or null.
 function pieceIn(a,c,b){if(Math.max(a.x,c.x)<=b.x1||Math.min(a.x,c.x)>=b.x2||Math.max(a.y,c.y)<=b.y1||Math.min(a.y,c.y)>=b.y2)return null;let t0=0,t1=1;const dx=c.x-a.x,dy=c.y-a.y;
   if(Math.abs(dx)>1e-9){const u=(b.x1-a.x)/dx,v=(b.x2-a.x)/dx;t0=Math.max(t0,Math.min(u,v));t1=Math.min(t1,Math.max(u,v));}if(Math.abs(dy)>1e-9){const u=(b.y1-a.y)/dy,v=(b.y2-a.y)/dy;t0=Math.max(t0,Math.min(u,v));t1=Math.min(t1,Math.max(u,v));}return t1-t0>1e-6?[t0,t1]:null;}
 const wayBox=P=>{let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;for(const q of P){if(q.x<x1)x1=q.x;if(q.x>x2)x2=q.x;if(q.y<y1)y1=q.y;if(q.y>y2)y2=q.y;}return{x1,y1,x2,y2};},boxesApart=(a,b,m=0)=>a.x2+m<=b.x1||a.x1-m>=b.x2||a.y2+m<=b.y1||a.y1-m>=b.y2;
+// The box of a way is asked for again and again.
+const boxOfWay=g=>g.box||(g.box=wayBox(g.pts));
 const widerBox=(c,m)=>({x1:c.x1-m,y1:c.y1-m,x2:c.x2+m,y2:c.y2+m});
 // A cord crosses its own two faces and those in between in free lanes: there is nothing to look for.
 const inLane=(W,F)=>W.cord&&W.e.route!=='straight'&&(F.n===W.a.n||F.n===W.b.n||!!W.stops&&W.stops.some(s=>s.F===F&&s.free));
-// The sockets under a cable, without those that it is plugged into: [{ F, cells }]. Half its width counts, too.
-function portsUnder(pts,W,P){const out=[],b=wayBox(pts),m=.45*cordScale(W.a,W.b)*Math.min(2,W.e.style.sw||1.75);for(const F of P.faces.values()){if(boxesApart(b,F,m)||inLane(W,F))continue;const own=[W.a,W.b].filter(f=>f&&f.n===F.n).map(f=>f.q.id),C=F.cells().filter(c=>!own.includes(c.id)&&!boxesApart(b,c,m)&&lineHits(pts,widerBox(c,m)));if(C.length)out.push({F,cells:C});}return out;}
+const plugged=(W,F)=>!!(W.a&&W.a.n===F.n||W.b&&W.b.n===F.n);
+// The sockets of a face under a cable, without those that it is plugged into, or null. Half its width counts, too. With one, the
+// first that is found is enough.
+const halfWide=W=>.45*cordScale(W.a,W.b)*Math.min(2,W.e.style.sw||1.75);
+function socketsUnder(pts,b,W,F,m,one){if(boxesApart(b,F,m)||inLane(W,F))return null;const K=piecesAt(pts,F,m+.01);if(!K)return null;const u=W.a&&W.a.n===F.n?W.a.q.id:null,v=W.b&&W.b.n===F.n?W.b.q.id:null,k=wayBox(K),C=[];
+  for(const c of F.cells()){if(c.id===u||c.id===v||boxesApart(k,c,m))continue;const w=widerBox(c,m);for(let i=0;i<K.length;i+=2)if(maybeIn(K[i],K[i+1],w)&&pieceIn(K[i],K[i+1],w)){C.push(c);break;}if(one&&C.length)break;}return C.length?C:null;}
 
 // What a cable that is not a cord keeps clear of on a device: its ports, and of a panel or an outlet that stands on its own the
 // whole face, unless the cable is plugged in there.
-const keptOff=(F,W)=>F.rack||W.a&&W.a.n===F.n||W.b&&W.b.n===F.n?F:{x1:F.box.x,y1:F.box.y,x2:F.box.x+F.box.w,y2:F.box.y+F.box.h};
+const keptOff=(F,W)=>F.rack||plugged(W,F)?F:F.whole;
 // Between two rows of sockets a cable covers none, but it would look as if it were plugged into all of them. levelRun: how far
 // it runs level across the ports of a face.
-const levelRun=(pts,F)=>{let l=0;for(let i=1;i<pts.length;i++){const t=pieceIn(pts[i-1],pts[i],F);if(t)l+=(t[1]-t[0])*Math.abs(pts[i].x-pts[i-1].x);}return l;},columnWide=F=>1.6*Math.max(...F.cells().map(c=>c.x2-c.x1));
+const levelRun=(pts,F)=>{let l=0;for(let i=1;i<pts.length;i++){const t=maybeIn(pts[i-1],pts[i],F)&&pieceIn(pts[i-1],pts[i],F);if(t)l+=(t[1]-t[0])*Math.abs(pts[i].x-pts[i-1].x);}return l;},columnWide=F=>F.wide||(F.wide=1.6*Math.max(...F.cells().map(c=>c.x2-c.x1)));
 // It reaches its own socket from outside, never across it.
 const overOwn=(pts,f)=>{const x=f.n.x+f.q.x,y=f.n.y+f.q.y,m=Math.min(1,f.q.h*.15),w=f.q.w/2-m,h=f.q.h/2-m;return lineHits(pts,{x1:x-w,y1:y-h,x2:x+w,y2:y+h});};
-const inTheWay=(pts,W,P)=>{const b=wayBox(pts);if(W.a&&overOwn(pts,W.a)||W.b&&overOwn(pts,W.b))return true;for(const F of P.faces.values()){const o=keptOff(F,W),own=W.a&&W.a.n===F.n||W.b&&W.b.n===F.n;if(boxesApart(b,o,-1))continue;if(own?levelRun(pts,F)>columnWide(F):lineHits(pts,widerBox(o,-1)))return true;}return portsUnder(pts,W,P).length>0;};
+const faceHit=(pts,b,W,F,m)=>{const o=keptOff(F,W);return!boxesApart(b,o,-1)&&(plugged(W,F)?levelRun(pts,F)>columnWide(F):lineHits(pts,widerBox(o,-1)))||!!socketsUnder(pts,b,W,F,m,true);};
+// What is in the way of a cable: a face, OWN for a socket or a device of its own, or null. o is what was in the way when the last plan was made
+// (undefined: not known): a face that still stands there still is, and otherwise only what has come or moved since (news) can be.
+const OWN={},inTheWay=(W,F,o)=>{const pts=W.plain.pts;if(o===OWN||o===undefined&&(W.a&&W.b&&W.a.n===W.b.n||W.a&&overOwn(pts,W.a)||W.b&&overOwn(pts,W.b)))return OWN;const b=boxOfWay(W.plain),m=halfWide(W);for(const f of F)if(faceHit(pts,b,W,f,m))return f;return null;};
 
 /* ---- from a socket to the outside ---- */
 // From a socket to the edge of all sockets and numbers of its face on side s (-1 up, 1 down), as points. A socket of the
@@ -9543,12 +9668,12 @@ function shareLanes(want,lanes){const n=want.length,m=lanes.length;if(!m)return 
   const B=[];let k=0;want.forEach((x,i)=>{while(k<m-1&&Math.abs(lanes[k+1]-x)<=Math.abs(lanes[k]-x))k++;let b={v:k-i,n:1};while(B.length&&B[B.length-1].v>=b.v){const a=B.pop();b={v:(a.v*a.n+b.v*b.n)/(a.n+b.n),n:a.n+b.n};}B.push(b);});
   const out=[];for(const b of B)for(let j=0;j<b.n;j++)out.push(lanes[clamp(Math.round(b.v),0,m-n)+out.length]);return out;}
 // Cords whose devices stand together share lanes: they are laid together. Here they are by stack, { x1…y2, L }.
-function cordStacks(L){const by=new Map();for(const W of L){const k=pairOf(W.e);let S=by.get(k);if(!S){const a=W.a.n,b=W.b.n;by.set(k,S={x1:Math.min(a.x,b.x),y1:Math.min(a.y,b.y),x2:Math.max(a.x+a.w,b.x+b.w),y2:Math.max(a.y+a.h,b.y+b.h),L:[]});}S.L.push(W);}
+function cordStacks(L){const by=new Map();for(const W of L){const k=W.pair;let S=by.get(k);if(!S){const a=W.a.n,b=W.b.n;by.set(k,S={x1:Math.min(a.x,b.x),y1:Math.min(a.y,b.y),x2:Math.max(a.x+a.w,b.x+b.w),y2:Math.max(a.y+a.h,b.y+b.h),L:[]});}S.L.push(W);}
   const out=[];for(let S of by.values()){for(let i=0;i<out.length;i++)if(!boxesApart(out[i],S,2)){const o=out.splice(i,1)[0];S={x1:Math.min(o.x1,S.x1),y1:Math.min(o.y1,S.y1),x2:Math.max(o.x2,S.x2),y2:Math.max(o.y2,S.y2),L:[...o.L,...S.L]};i=-1;}out.push(S);}return out;}
-function layCords(P,L){const pass=new Map(),pairs=new Map(),zones=new Map(),faces=[...P.faces.values()].filter(F=>!F.n.rot);
-  for(const W of L){W.rev=W.b.n.y<W.a.n.y;const[f,g]=W.rev?[W.b,W.a]:[W.a,W.b];W.top=wayOut(f,1);W.low=wayOut(g,-1);W.x0=W.top[W.top.length-1].x;W.x1=W.low[W.low.length-1].x;W.stops=[];
+function layCords(P,L){const pass=new Map(),pairs=new Map(),zones=new Map(),faces=P.below||(P.below=P.list.filter(F=>!F.n.rot).sort((a,b)=>a.y1-b.y1));
+  for(const W of L){W.rev=W.b.n.y<W.a.n.y;const[f,g]=W.rev?[W.b,W.a]:[W.a,W.b];if(!W.top){W.top=wayOut(f,1);W.low=wayOut(g,-1);}W.x0=W.top[W.top.length-1].x;W.x1=W.low[W.low.length-1].x;W.stops=[];W.short=false;W.g=null;
     if(W.e.route==='straight')continue;const y0=W.top[W.top.length-1].y,y1=W.low[W.low.length-1].y,k=f.n.id+' '+g.n.id;let mid=pairs.get(k);
-    if(!mid)pairs.set(k,mid=faces.filter(F=>F.n!==f.n&&F.n!==g.n&&F.y1>y0&&F.y2<y1&&F.x1<Math.max(f.n.x+f.n.w,g.n.x+g.n.w)&&F.x2>Math.min(f.n.x,g.n.x)).sort((a,b)=>a.y1-b.y1));
+    if(!mid)pairs.set(k,mid=faces.filter(F=>F.n!==f.n&&F.n!==g.n&&F.y1>y0&&F.y2<y1&&F.x1<Math.max(f.n.x+f.n.w,g.n.x+g.n.w)&&F.x2>Math.min(f.n.x,g.n.x)));
     for(const F of mid){const x=W.x0+(W.x1-W.x0)*((F.y1+F.y2)/2-y0)/(y1-y0);if(x<F.x1-12||x>F.x2+12)continue;if(!pass.has(F))pass.set(F,[]);pass.get(F).push({W,x});}}
   for(const[F,T]of pass){T.sort((a,b)=>a.x-b.x||a.W.x0-b.W.x0);const lanes=F.lanes(),X=shareLanes(T.map(t=>t.x),lanes);T.forEach((t,i)=>t.W.stops.push({F,x:X[i],y0:F.y1,y1:F.y2,free:lanes.length>0}));}
   // Between two faces every cord with elbows has one level leg. Cables to the right and cables to the left are counted on
@@ -9557,8 +9682,9 @@ function layCords(P,L){const pass=new Map(),pairs=new Map(),zones=new Map(),face
     // A little straight on before a cord bends, or it would graze the sockets beside it.
     for(let j=0;j<W.legs.length;j+=2){const a=W.legs[j],b=W.legs[j+1],d=Math.max(0,Math.min(1,(b.y-a.y)*.12));W.legs[j]={x:a.x,y:a.y+d};W.legs[j+1]={x:b.x,y:b.y-d};}if(W.e.route!=='ortho')continue;
     for(let j=0;j<W.legs.length;j+=2){const a=W.legs[j],b=W.legs[j+1];if(Math.abs(a.x-b.x)<.5){W.level[j/2]=null;continue;}const up=j?W.stops[j/2-1].F.n.id:(W.rev?W.b:W.a).n.id,down=j/2<W.stops.length?W.stops[j/2].F.n.id:(W.rev?W.a:W.b).n.id,k=up+' '+down+(b.x>a.x?' >':' <');let z=zones.get(k);if(!z)zones.set(k,z={T:[],top:-1e9,low:1e9,k:0,right:b.x>a.x});z.T.push({W,j:j/2,x:a.x,to:b.x});z.top=Math.max(z.top,a.y);z.low=Math.min(z.low,b.y);z.k=Math.max(z.k,cordScale(W.a,W.b)*3.2);}}
-  for(const z of zones.values()){z.T.sort((a,b)=>z.right?b.x-a.x||b.to-a.to:a.x-b.x||a.to-b.to);const n=z.T.length,H=z.low-z.top;if((n+1)*z.k>H){for(const t of z.T)t.W.short=true;continue;}const step=Math.min(H/(n+1),12);z.T.forEach((t,i)=>{t.W.level[t.j]=(z.top+z.low)/2+(i-(n-1)/2)*step;});}
-  for(const W of L)W.key=[W.e.route,W.rev,W.short,...W.top.flatMap(q=>[q.x,q.y]),...W.legs.flatMap(q=>[q.x,q.y]),...W.level,...W.low.flatMap(q=>[q.x,q.y])].join();}
+  for(const z of zones.values()){z.T.sort((a,b)=>z.right?b.x-a.x||b.to-a.to:a.x-b.x||a.to-b.to);const n=z.T.length,H=z.low-z.top;if((n+1)*z.k>H){for(const t of z.T)t.W.short=true;continue;}const step=Math.min(H/(n+1),12);z.T.forEach((t,i)=>{t.W.level[t.j]=(z.top+z.low)/2+(i-(n-1)/2)*step;});}}
+// All that the line of a cord is made of.
+function cordKey(W){const K=[W.e.route,W.rev,W.short,W.top.length,W.legs.length];for(const Q of[W.top,W.legs,W.low])for(const q of Q)K.push(q.x,q.y);K.push(...W.level);return K;}
 function cordGeom(W){const e=W.e,end=(q,d)=>Object.assign({dx:0,dy:d},q),s=W.rev?-1:1,ends=pts=>({A:end(pts[0],s),B:end(pts[pts.length-1],-s)}),turn=P=>W.rev?P.slice().reverse():P;
   if(e.route==='straight'){const pts=turn([W.top[0],W.low[0]]);return Object.assign(ends(pts),{pts,segs:null});}
   if(e.route==='ortho'&&!W.short){const P=W.top.slice(0,-1);if(!P.length)P.push(W.top[0]);for(let j=0;j<W.legs.length;j+=2){const a=W.legs[j],b=W.legs[j+1],y=W.level[j/2];P.push(a);if(y!=null)P.push({x:a.x,y},{x:b.x,y});P.push(b);}const pts=simplify(turn([...P,...(W.low.length>1?W.low.slice(0,-1):W.low).slice().reverse()]));return Object.assign(ends(pts),{pts,segs:null});}
@@ -9571,9 +9697,10 @@ function cordGeom(W){const e=W.e,end=(q,d)=>Object.assign({dx:0,dy:d},q),s=W.rev
 /* ---- all other cables ---- */
 // Which of n lanes this cable takes, counted from the upper device: { i, n }, for elbow cables between the same two devices,
 // which would all have their long leg at the same height.
-function laneOf(e,p,P){let by=P.bundles;if(!by){by=P.bundles=new Map();for(const W of P.ways.values()){if(W.cord||!W.a||!W.b||W.e.route!=='ortho'||W.a.n===W.b.n||W.bends.length)continue;const k=pairOf(W.e);if(!by.has(k))by.set(k,[]);by.get(k).push(W);}
-    for(const[k,L]of by){const x=f=>f.n.x+f.q.x+(f.L.cfg.rows>1&&f.q.dir<0?.1:0),up=W=>W.a.n.y<W.b.n.y||W.a.n.y===W.b.n.y&&W.a.n.id<W.b.n.id,T=L.map(W=>{const[u,v]=up(W)?[W.a,W.b]:[W.b,W.a];return{id:W.e.id,a:x(u),right:x(v)>=x(u)};}),m=new Map();for(const d of[true,false]){const D=T.filter(t=>t.right===d).sort((a,b)=>d?b.a-a.a:a.a-b.a);D.forEach((t,i)=>m.set(t.id,{i,n:D.length}));}by.set(k,m);}}
-  const m=e.s.id&&e.t.id&&by.get(pairOf(e));return m&&m.get(e.id)||{i:0,n:1};}
+function laneOf(e,p,P,pair=e.s.id&&e.t.id?pairOf(e):''){let by=P.bundles;if(!by){by=P.bundles=new Map();for(const W of P.ways.values()){if(W.cord||!W.a||!W.b||W.e.route!=='ortho'||W.a.n===W.b.n||W.bends.length)continue;const L=by.get(W.pair);if(L)L.push(W);else by.set(W.pair,[W]);}
+    for(const[k,L]of by){if(L.length<2){by.delete(k);continue;}const x=f=>f.n.x+f.q.x+(f.L.cfg.rows>1&&f.q.dir<0?.1:0),up=W=>W.a.n.y<W.b.n.y||W.a.n.y===W.b.n.y&&W.a.n.id<W.b.n.id,T=L.map(W=>{const[u,v]=up(W)?[W.a,W.b]:[W.b,W.a];return{id:W.e.id,a:x(u),right:x(v)>=x(u)};}),m=new Map();for(const d of[true,false]){const D=T.filter(t=>t.right===d).sort((a,b)=>d?b.a-a.a:a.a-b.a);D.forEach((t,i)=>m.set(t.id,{i,n:D.length}));}by.set(k,m);}}
+  const m=by.get(pair);return m&&m.get(e.id)||NO_LANE;}
+const NO_LANE={i:0,n:1};
 // Elbow cables between sockets of devices beside each other (two racks): the long leg moves to a lane of its own.
 function ownLane(e,p,g,P){if(e.route!=='ortho'||g.pts.length<4||!e.s.id||!e.t.id||bendsOf(e,p).length||!faceSocket(e.s,p)||!faceSocket(e.t,p))return g;const{i,n}=laneOf(e,p,P);if(n<2)return g;
   let at=0,len=0;for(let k=1;k<g.pts.length-2;k++){const l=Math.abs(g.pts[k].y-g.pts[k+1].y)<.5?Math.abs(g.pts[k].x-g.pts[k+1].x):0;if(l>len){len=l;at=k;}}if(!at)return g;
@@ -9588,94 +9715,157 @@ function plugIn(e,p,g){if(g.segs||g.pts.length<2)return g;let pts=g.pts,A=g.A,B=
     if(k==='t'){pts=P;B=Object.assign({},B,P[P.length-1],end);}else{pts=P.reverse();A=Object.assign({},A,pts[0],end);}}
   return pts===g.pts?g:Object.assign({},g,{pts:e.route==='ortho'?simplify(pts):pts,A,B});}
 const _egC0=edgeGeom,plainWay=(e,p,P)=>plugIn(e,p,ownLane(e,p,_egC0(e,p),P));
-// The plain way of a cable depends on its two shapes and sockets, its bends and its lane only.
-function layRest(P,L,old){const p=P.p,at=n=>{if(!n)return'';const b=nameBox(n);return[n.type,n.x,n.y,n.w,n.h,n.rot||0,b?b.w+' '+b.h:''].join();},far=[],led=new Set(),with_=W=>W.e.route+(W.e.s.id&&W.e.t.id?pairOf(W.e):W.e.id);
-  for(const W of L){const e=W.e,l=W.a&&W.b&&e.route==='ortho'&&!W.bends.length?laneOf(e,p,P):{i:0,n:1};W.key=['plain',e.route,at(nodeById(e.s.id,p)),e.s.port,e.s.x,e.s.y,at(nodeById(e.t.id,p)),e.t.port,e.t.x,e.t.y,...[W.a,W.b].flatMap(f=>f?[f.q.x,f.q.y,f.q.w,f.q.h,f.q.dir]:[]),l.i,l.n,...W.bends.flatMap(q=>[q.x,q.y])].join();
-    const o=old&&old.get(e.id);W.plain=o&&o.key===W.key&&o.plain||plainWay(e,p,P);
-    if(W.byHand||e.route==='straight'||W.a&&W.a.n.rot||W.b&&W.b.n.rot)continue;far.push(W);W.hits=o&&o.plain===W.plain&&o.hits!=null&&calmNear(P,wayBox(W.plain.pts))?o.hits:W.a&&W.b&&W.a.n===W.b.n||inTheWay(W.plain.pts,W,P);if(W.hits)led.add(with_(W));}
+// The plain way of a cable depends on its two shapes and sockets, its bends and its lane only: that is its key. old: the cables of
+// the last plan. A cable that has not changed is still the same object, with its key, plain way, what is in the way of it and its way around.
+function layRest(P,L,old){const p=P.p,at=n=>{if(!n)return'';const b=nameBox(n);return[n.type,n.x,n.y,n.w,n.h,n.rot||0,b?b.w+' '+b.h:''].join();},far=[],led=new Set();
+  for(const W of L){const e=W.e,l=W.a&&W.b&&e.route==='ortho'&&!W.bends.length?laneOf(e,p,P,W.pair):NO_LANE;
+    if(!W.kept||l.i!==W.lane.i||l.n!==W.lane.n){const o=old&&old.get(e.id),key=['plain',e.route,at(nodeById(e.s.id,p)),e.s.port,e.s.x,e.s.y,at(nodeById(e.t.id,p)),e.t.port,e.t.x,e.t.y,...[W.a,W.b].flatMap(f=>f?[f.q.x,f.q.y,f.q.w,f.q.h,f.q.dir]:[]),l.i,l.n,...W.bends.flatMap(q=>[q.x,q.y])].join();
+      if(o&&o.key===key){W.plain=o.plain;W.raw=o.raw;W.hit=o.sw===W.sw?o.hit:undefined;}else{W.plain=plainWay(e,p,P);W.raw=W.hit=undefined;}W.key=key;W.lane=l;}
+    W.g=W.plain;W.path=null;if(W.byHand||e.route==='straight'||W.a&&W.a.n.rot||W.b&&W.b.n.rot){W.hit=W.raw=undefined;continue;}far.push(W);
+    const F=W.hit;if(!F)W.hit=inTheWay(W,F===undefined?P.list:P.news,F);else if(F!==OWN&&P.faces.get(F.n.id)!==F)W.hit=inTheWay(W,P.list);if(W.hit)led.add(W.pack);}
   // Cables between the same two devices stay together: when one of them has to go around, all do.
-  const D=[];for(const W of far)if(led.has(with_(W))&&(W.path=detourOf(W,P,old&&old.get(W.e.id))))D.push(W);if(D.length)spreadLegs(P,D);
-  for(const W of L)if(!W.path)W.g=W.plain;}
-function cableGeom(W,o,P){let pts=simplify(W.path.pts),segs=null;const S=pts,m=S.length-1,curved=W.e.route==='curved',r=curved?cornerRoom({g:{pts}},P,26):0,key=S.map(q=>q.x+' '+q.y).join()+W.e.route+r;W.led=key;if(o&&o.led===key)return o.g;
+  const D=[];for(const W of far)if(!led.has(W.pack))W.raw=undefined;else if(W.path=detourOf(W,P)){W.g=null;D.push(W);}if(D.length)spreadLegs(P,D);}
+// was: the way that was worked out last, { g, key }.
+function cableGeom(W,was,P){let pts=simplify(W.path.pts),segs=null;const S=pts,m=S.length-1,curved=W.e.route==='curved',r=curved?cornerRoom({g:{pts}},P,26):0,key=W.led=[W.e.route,r];for(const q of S)key.push(q.x,q.y);if(was&&sameList(was.key,key))return was.g;
   if(curved){segs=roundCorners(S,r);const long=new Set(segs.filter((_,i)=>i%2));pts=curvePts(segs,c=>long.has(c));}
   const end=(q,to)=>{const l=Math.hypot(to.x-q.x,to.y-q.y)||1;return{x:q.x,y:q.y,dx:(to.x-q.x)/l,dy:(to.y-q.y)/l};};return{A:end(S[0],S[1]||S[0]),B:end(S[m],S[m-1]||S[m]),pts,segs};}
 
 /* ---- around the ports ---- */
-// The height at which cables run along a device on side s: in the seam to its neighbour, or a little outside.
-function seamAt(F,s,P,W){const from=s<0?F.y1:F.y2,edge=s<0?F.box.y:F.box.y+F.box.h;let next=Infinity,touch=false;const see=(b,face)=>{if(b.x1>=F.box.x+F.box.w||b.x2<=F.box.x)return;const d=((s<0?b.y2:b.y1)-from)*s;if(d>-.5&&d<next)next=d;};
-  for(const G of P.faces.values())if(G!==F)see(keptOff(G,W));for(const o of P.others)if(o.rack){const d=((s<0?o.y2:o.y1)-edge)*s;if(Math.abs(d)<2&&o.x1<F.box.x+F.box.w&&o.x2>F.box.x)touch=true;}else see(o);
+// The height at which cables run along a device on side s: in the seam to its neighbour, or a little outside. The same for all
+// cables that start here, except where they are plugged into a panel that stands on its own (keptOff), until something near it changes (makePlan).
+function seamAt(F,s,P,W){const own=[W.a,W.b].map(f=>f&&P.faces.get(f.n.id)).find(G=>G&&G!==F&&!G.rack)||null;let M=P.seams.get(F);if(!M)P.seams.set(F,M=new Map());let h=M.get(own);if(!h)M.set(own,h={});return s in h?h[s]:h[s]=seamOf(F,s,P,W);}
+function seamOf(F,s,P,W){const from=s<0?F.y1:F.y2,edge=s<0?F.box.y:F.box.y+F.box.h;let next=Infinity,touch=false;const see=b=>{if(b.x1>=F.box.x+F.box.w||b.x2<=F.box.x)return;const d=((s<0?b.y2:b.y1)-from)*s;if(d>-.5&&d<next)next=d;};
+  for(const G of P.list)if(G!==F)see(keptOff(G,W));for(const o of P.others)if(o.rack){const d=((s<0?o.y2:o.y1)-edge)*s;if(Math.abs(d)<2&&o.x1<F.box.x+F.box.w&&o.x2>F.box.x)touch=true;}else see(o);
   const own=(edge-from)*s;return from+s*(touch?own+1:next-own<20?next/2:own+10);}
 // Where an end can be left: { pre: points from the end outward, v: up or down, h: the height of its seam }.
 function waysOut(e,k,W,P){const f=k==='s'?W.a:W.b,end=e[k];if(f){const F=P.faces.get(f.n.id);return F?[1,-1].map(s=>({pre:wayOut(f,s),v:true,h:seamAt(F,s,P,W)})):[];}
   if(!end.id)return[{pre:[{x:end.x,y:end.y}],v:true,h:end.y},{pre:[{x:end.x,y:end.y}],v:false}];const n=nodeById(end.id,P.p);if(!n)return[];
   return(end.port&&end.port!=='auto'?[end.port]:['n','e','s','w']).map(side=>{const q=portPos(n,side),b=side==='s'&&nameBox(n),d=18;if(Math.abs(q.dx)+Math.abs(q.dy)>1.01)return null;if(b)q.y=b.y+b.h+2;return{pre:[{x:q.x,y:q.y},{x:q.x+q.dx*d,y:q.y+q.dy*d}],v:Math.abs(q.dy)>.5,h:q.y+q.dy*d};}).filter(Boolean);}
 // The way around depends on what is near the two ends and between them; spreadLegs() shifts its legs, so a clean copy is kept.
-function detourOf(W,P,o){const b=searchArea(W,P);if(!(o&&o.raw!==undefined&&o.plain===W.plain&&calmNear(P,b)))W.raw=detour(W,P,b);else W.raw=o.raw;return W.raw&&{pts:W.raw.pts.map(q=>({x:q.x,y:q.y})),move:W.raw.move};}
+function detourOf(W,P){const b=W.area||(W.area=searchArea(W,P));if(W.raw===undefined||!calmNear(P.moved,b)){let w;if(W.kept&&P.run&&!P.run.ids.has(W.a.n.id)&&!P.run.ids.has(W.b.n.id))w=detourPast(W,P,b);else{W.past=null;w=cheapest(waysAround(W,P,b))[0];}W.raw=w&&(w.raw||(w.raw=wayPts(w)));}return W.raw&&{pts:W.raw.pts.slice(),move:W.raw.move};}
 function searchArea(W,P){const box=k=>{const n=W.e[k].id&&nodeById(W.e[k].id,P.p);return n?nodeBox(n):{x:W.e[k].x,y:W.e[k].y,w:0,h:0};},u=unionBox([box('s'),box('t')]);return{x1:u.x-150,y1:u.y-150,x2:u.x+u.w+150,y2:u.y+u.h+150};}
 // The cheapest way with elbows that crosses no ports: out of the one end, along a seam, and in at the other, if need be
-// with a leg beside the devices in between. { pts, move: the legs that may be shifted aside, [index, 'x' or 'y'] }, or null.
-function detour(W,P,R){const S=waysOut(W.e,'s',W,P),T=waysOut(W.e,'t',W,P);
-  const hard=[...P.faces.values()].map(F=>Object.assign({F,box:F.box},keptOff(F,W))).filter(F=>!boxesApart(F,R)),soft=P.others.filter(o=>!boxesApart(o,R)),X=new Set();for(const F of hard)X.add(Math.round(F.box.x-10)).add(Math.round(F.box.x+F.box.w+10));for(const o of soft)if(!o.rack)X.add(Math.round(o.x1-12)).add(Math.round(o.x2+12));for(const r of P.racks)if(!boxesApart(r,R))X.add(Math.round(r.x1-10)).add(Math.round(r.x2+10));
-  let best=null,low=Infinity;const len=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
-  const look=(s,t,inner,move)=>{const from=s.pre[s.pre.length-1],to=t.pre[t.pre.length-1],Q=[from,...inner,to];let c=(inner.length-2)*45;for(let i=1;i<Q.length;i++)c+=len(Q[i-1],Q[i]);for(const w of[s,t])for(let i=1;i<w.pre.length;i++)c+=len(w.pre[i-1],w.pre[i])+(i>1?12:0);if(c>=low)return;
-    // Back over the own stub is no way.
-    for(const w of[s,t]){const a=w.pre[w.pre.length-1],b=w===s?Q[1]:Q[Q.length-2],o=w.pre[w.pre.length-2];if(o&&(a.x-o.x)*(b.x-a.x)+(a.y-o.y)*(b.y-a.y)<-.01)return;}
-    for(let i=1;i<Q.length;i++){const a=Q[i-1],b=Q[i],l={x1:Math.min(a.x,b.x)-.3,y1:Math.min(a.y,b.y)-.3,x2:Math.max(a.x,b.x)+.3,y2:Math.max(a.y,b.y)+.3};for(const F of hard)if(!boxesApart(l,F)&&!(i===1&&s.own===F.F&&boxesApart(l,F,-.4)||i===Q.length-1&&t.own===F.F&&boxesApart(l,F,-.4)))return;for(const o of soft)if(!boxesApart(l,o))c+=o.rack?40:o.name?120:300;for(const r of P.racks)if(Math.abs(a.x-b.x)<.5&&a.x>r.x1&&a.x<r.x1+r.rail&&!boxesApart(l,r))c+=30;if(c>=low)return;}
-    low=c;best={pts:[...s.pre,...inner,...t.pre.slice().reverse()],move:move.map(([i,k])=>[s.pre.length+i,k])};};
-  for(const f of[W.a&&P.faces.get(W.a.n.id)])for(const s of S)s.own=f;for(const f of[W.b&&P.faces.get(W.b.n.id)])for(const t of T)t.own=f;
-  for(const s of S)for(const t of T){const a=s.pre[s.pre.length-1],b=t.pre[t.pre.length-1];
-    if(s.v&&t.v)for(const h of[s.h,t.h])look(s,t,[{x:a.x,y:h},{x:b.x,y:h}],[[0,'y']]);else if(s.v)look(s,t,[{x:a.x,y:b.y}],[]);else if(t.v)look(s,t,[{x:b.x,y:a.y}],[]);
-    for(const x of X){const m=(w,q)=>w.v?[{x:q.x,y:w.h},{x,y:w.h}]:[{x,y:q.y}],A=m(s,a),B=m(t,b).reverse(),i=A.length;look(s,t,[...A,...B],[...(s.v?[[0,'y']]:[]),[i-1,'x'],...(t.v?[[i,'y']]:[])]);}}
-  return best;}
+// with a leg beside the devices in between. A way is { s, t, x, h }: its two ends (waysOut), and the side x that it goes along, or the height h
+// of the only seam. How long it is (least) can be told before anybody looks at what it crosses, and that only makes it dearer: so
+// the shortest are looked at first, until none that is left can be cheaper. Of two that cost the same the one with the lower rank
+// counts: they stand in the order of the ends and then of the devices on the page.
+// E is what stands around: a plan, or the part of one that stands still (stillPart).
+function waysAround(W,E,R){const S=waysOut(W.e,'s',W,E),T=waysOut(W.e,'t',W,E),X=new Map(),ways=[],Q={S,T,X,ways,hard:[],face:[],soft:[],racks:[],fa:W.a&&E.faces.get(W.a.n.id),fb:W.b&&E.faces.get(W.b.n.id)};if(!S.length||!T.length)return Q;
+  // The places for a leg beside what stands in the area. The devices of a rack share theirs.
+  const beside=(a,b,i)=>{if(!X.has(a))X.set(a,i);if(!X.has(b))X.set(b,i+1);};let u,v,i=5e6;E.list.forEach((F,k)=>{const o=keptOff(F,W);if(boxesApart(o,R))return;Q.hard.push(o);Q.face.push(F);const[a,b]=F.sides;if(a!==u||b!==v)beside(u=a,v=b,2*(E.at?E.at[k]:k));});
+  for(const o of E.others)if(!boxesApart(o,R)){Q.soft.push(o);i+=2;if(!o.rack)beside(Math.round(o.x1-12),Math.round(o.x2+12),i);}for(const r of E.racks)if(!boxesApart(r,R)){Q.racks.push(r);i+=2;beside(Math.round(r.x1-10),Math.round(r.x2+10),i);}
+  for(const w of[...S,...T]){const P=w.pre;w.end=P[P.length-1];w.from=P[P.length-2];w.own=[];for(let i=1;i<P.length;i++)w.own.push(Math.abs(P[i-1].x-P[i].x)+Math.abs(P[i-1].y-P[i].y)+(i>1?12:0));}
+  S.forEach((s,i)=>T.forEach((t,j)=>{const k=rankOf(i,j);if(s.v&&t.v)ways.push(newWay(s,t,null,s.h,k),newWay(s,t,null,t.h,k+1));else if(s.v||t.v)ways.push(newWay(s,t,null,0,k));for(const[x,i]of X)ways.push(newWay(s,t,x,0,k+2+i));}));
+  ways.sort((a,b)=>a.least-b.least||a.rank-b.rank);return Q;}
+// The cheapest of these ways, [way, what it costs], and of those that are free, if that is asked for. What a way costs is worked out once.
+function cheapest(Q,free){let way=null,low=Infinity;for(const w of Q.ways){if(w.least>low)break;if(w.cost===undefined)w.cost=wayCost(Q,w);const c=w.cost;if(c===Infinity||c>low||c===low&&w.rank>way.rank||free&&!free(w))continue;way=w;low=c;}return[way,low];}
+const rankOf=(i,j)=>(i*4+j)*1e7;
+// The corners between the two ends of a way, in CX and CY with the end itself as the last one: along the seam at height h, or up to the side at x and
+// along both seams.
+const CX=[],CY=[];
+function cornersOf(s,t,x,h){const a=s.end,b=t.end;let n=1;if(x===null){if(s.v&&t.v){CX[0]=a.x;CY[0]=h;CX[1]=b.x;CY[1]=h;n=2;}else{CX[0]=s.v?a.x:b.x;CY[0]=s.v?b.y:a.y;}}
+  else{if(s.v){CX[0]=a.x;CY[0]=s.h;CX[1]=x;CY[1]=s.h;n=2;}else{CX[0]=x;CY[0]=a.y;}if(t.v){CX[n]=x;CY[n++]=t.h;CX[n]=b.x;CY[n++]=t.h;}else{CX[n]=x;CY[n++]=b.y;}}CX[n]=b.x;CY[n]=b.y;return n;}
+function wayLength(s,t,x,h){const n=cornersOf(s,t,x,h);let c=(n-2)*45,px=s.end.x,py=s.end.y;for(let i=0;i<=n;i++){c+=Math.abs(px-CX[i])+Math.abs(py-CY[i]);px=CX[i];py=CY[i];}for(const v of s.own)c+=v;for(const v of t.own)c+=v;return c;}
+const newWay=(s,t,x,h,rank)=>({s,t,x,h,rank,least:wayLength(s,t,x,h),cost:undefined,raw:null});
+// What a way costs with all that it crosses, or Infinity where it crosses ports or runs back over its own stub.
+function wayCost(Q,w){const n=cornersOf(w.s,w.t,w.x,w.h),back=(w,x,y)=>!!w.from&&(w.end.x-w.from.x)*(x-w.end.x)+(w.end.y-w.from.y)*(y-w.end.y)<-.01;let x=w.s.end.x,y=w.s.end.y,c=w.least;if(back(w.s,CX[0],CY[0])||back(w.t,CX[n-1],CY[n-1]))return Infinity;
+  // First the ports: most ways run across some, and most of these with the leg in the middle.
+  for(let j=n>>1,m=0;m<=n;m++,j=j===n?0:j+1){const u=j?CX[j-1]:x,v=j?CY[j-1]:y,X=CX[j],Y=CY[j],x1=Math.min(u,X)-.3,y1=Math.min(v,Y)-.3,x2=Math.max(u,X)+.3,y2=Math.max(v,Y)+.3,own=j?j===n?Q.fb:null:Q.fa;
+    for(let k=0;k<Q.hard.length;k++){const F=Q.hard[k];if(x2>F.x1&&x1<F.x2&&y2>F.y1&&y1<F.y2&&!(own&&own===Q.face[k]&&boxesApart({x1,y1,x2,y2},F,-.4)))return Infinity;}}
+  if(Q.soft.length||Q.racks.length)for(let i=0;i<=n;i++){const X=CX[i],Y=CY[i],x1=Math.min(x,X)-.3,y1=Math.min(y,Y)-.3,x2=Math.max(x,X)+.3,y2=Math.max(y,Y)+.3;
+    for(const o of Q.soft)if(x2>o.x1&&x1<o.x2&&y2>o.y1&&y1<o.y2)c+=o.rack?40:o.name?120:300;for(const r of Q.racks)if(Math.abs(x-X)<.5&&x>r.x1&&x<r.x1+r.rail&&x2>r.x1&&x1<r.x2&&y2>r.y1&&y1<r.y2)c+=30;x=X;y=Y;}return c;}
+const wayCrosses=(w,o)=>{const n=cornersOf(w.s,w.t,w.x,w.h);let x=w.s.end.x,y=w.s.end.y;for(let i=0;i<=n;i++){const X=CX[i],Y=CY[i];if(Math.max(x,X)+.3>o.x1&&Math.min(x,X)-.3<o.x2&&Math.max(y,Y)+.3>o.y1&&Math.min(y,Y)-.3<o.y2)return true;x=X;y=Y;}return false;};
+// A way as { pts, move: the legs that may be shifted aside, [index, 'x' or 'y'] }: those along the seams and the one beside the devices.
+function wayPts(w){const{s,t}=w,n=cornersOf(s,t,w.x,w.h),k=s.pre.length,pts=s.pre.slice();for(let i=0;i<n;i++)pts.push({x:CX[i],y:CY[i]});pts.push(...t.pre.slice().reverse());
+  return{pts,move:w.x===null?s.v&&t.v?[[k,'y']]:[]:[...(s.v?[[k,'y']]:[]),[k+(s.v?1:0),'x'],...(t.v?[[k+(s.v?2:1),'y']]:[])]};}
+// In the frames of a drag the same few devices change again and again (P.run). The ways past everything else are then listed once, with what they
+// cost, and in every frame only what the moving devices do is looked at: they can lie on a way, or offer a leg beside themselves.
+// Not for cables that are plugged into one of these devices.
+function detourPast(W,P,R){const run=P.run,M=P.movers||moversOf(P);let q=W.past;if(!q||q.run!==run){q=W.past=waysAround(W,run.still||(run.still=stillPart(P,run)),R);q.run=run;q.best=cheapest(q);}
+  const seam=(L,F)=>!P.stirred.has(F)||!L.length||L[0].h===seamAt(F,1,P,W)&&L[1].h===seamAt(F,-1,P,W),afresh=()=>cheapest(waysAround(W,P,R))[0];if(!seam(q.S,q.fa)||!seam(q.T,q.fb))return afresh();
+  let[way,low]=q.best,near=0;for(const m of M)if(m.on=!boxesApart(m.box,R))near++;if(!near)return way;const free=w=>!M.some(m=>m.on&&wayCrosses(w,m.box));if(way&&!free(way))[way,low]=cheapest(q,free);
+  const seen=new Set();for(const m of M)if(m.on)for(const k of[0,1]){const x=m.sides[k],i=2*m.at+k;if(q.X.has(x)){if(q.X.get(x)>i)return afresh();continue;}if(seen.has(x))continue;seen.add(x);
+    // The leg at x would mostly run across the devices that the moving one is among.
+    const column=m.cross[k]||(m.cross[k]=run.still.list.filter(F=>F.rack&&F.x1<x+.3&&F.x2>x-.3)),inside=x>R.x1+1&&x<R.x2-1;
+    q.S.forEach((s,a)=>q.T.forEach((t,b)=>{if(wayLength(s,t,x,0)>low)return;if(inside&&s.v&&t.v){const y1=Math.min(s.h,t.h)-.3,y2=Math.max(s.h,t.h)+.3;for(const F of column)if(F.y1<y2&&F.y2>y1)return;}
+      const w=newWay(s,t,x,0,rankOf(a,b)+2+i),c=w.cost=wayCost(q,w);if(c===Infinity||c>low||c===low&&w.rank>way.rank||!free(w))return;way=w;low=c;}));}
+  return way;}
+// The devices of a run where they are now, with their places among all (at), and those whose seams they can touch (stirred).
+function moversOf(P){const M=P.movers=[];P.list.forEach((F,at)=>{if(P.run.ids.has(F.n.id))M.push({box:F.rack?F:F.whole,whole:F.whole,sides:F.sides,at,on:false,cross:[]});});P.stirred=new Set(P.list.filter(F=>M.some(m=>!boxesApart(m.whole,F.whole,21))));return M;}
+// What stands still in a run, with the places (at) that it has among all.
+function stillPart(P,run){const list=[],at=[];P.list.forEach((F,i)=>{if(!run.ids.has(F.n.id)){list.push(F);at.push(i);}});return{p:P.p,list,at,faces:P.faces,others:P.others,racks:P.racks,seams:new Map()};}
 // Cables that run along the same seam or beside the same device lie side by side, in the order in which they cross each
 // other least. A leg has the free room up to the next ports on either side.
-function spreadLegs(P,D){for(const k of['y','x']){const j=k==='y'?'x':'y',legs=[];
-    for(const W of D)for(const[i,o]of W.path.move){if(o!==k)continue;const Q=W.path.pts,a=Q[i],b=Q[i+1];if(Math.abs(a[j]-b[j])<.5)continue;const[lo,hi]=a[j]<b[j]?[a,b]:[b,a],[pl,ph]=a[j]<b[j]?[Q[i-1],Q[i+2]]:[Q[i+2],Q[i-1]],at=a[k];legs.push({W,i,at,lo:lo[j],hi:hi[j],dl:pl?Math.sign(Math.round((pl[k]-at)*4)):0,dh:ph?Math.sign(Math.round((ph[k]-at)*4)):0,wide:cordScale(W.a,W.b)*(W.e.style.sw||1.75)});}
-    legs.sort((a,b)=>Math.round(a.at)-Math.round(b.at)||a.lo-b.lo);
+function spreadLegs(P,D){const solid=[...P.list.map(F=>F.rack?F:F.whole),...P.others.filter(o=>!o.rack)];for(const k of['y','x']){const j=k==='y'?'x':'y',legs=[];
+    for(const W of D)for(const[i,o]of W.path.move){if(o!==k)continue;const Q=W.path.pts,a=Q[i],b=Q[i+1];if(Math.abs(a[j]-b[j])<.5)continue;const up=a[j]<b[j],lo=up?a:b,hi=up?b:a,pl=Q[up?i-1:i+2],ph=Q[up?i+2:i-1],at=a[k];legs.push({W,i,at,near:Math.round(at),v:0,lo:lo[j],hi:hi[j],dl:pl?Math.sign(Math.round((pl[k]-at)*4)):0,dh:ph?Math.sign(Math.round((ph[k]-at)*4)):0});}
+    legs.sort((a,b)=>a.near-b.near||a.lo-b.lo);
     for(let i=0;i<legs.length;){const G=[legs[i]];let hi=legs[i].hi;while(++i<legs.length&&Math.abs(legs[i].at-G[0].at)<1.5&&legs[i].lo<hi-1){G.push(legs[i]);hi=Math.max(hi,legs[i].hi);}const n=G.length;if(n<2)continue;
       // Two legs side by side: the one that ends within the other lies on the side it turns to.
-      const side=(a,b)=>{let v=0;for(const[s,d]of[['lo','dl'],['hi','dh']]){const x=s==='lo'?a.lo-b.lo:b.hi-a.hi;if(Math.abs(x)>.5)v+=x>0?a[d]:-b[d];else if(a[d]!==b[d])v+=Math.sign(a[d]-b[d]);}return v;};
-      if(n<=300)for(const a of G){a.v=0;for(const b of G)if(a!==b)a.v+=Math.sign(side(a,b));}else for(const a of G)a.v=a.dl*a.lo-a.dh*a.hi;G.sort((a,b)=>a.v-b.v||a.lo-b.lo||a.hi-b.hi);
-      let up=9,down=9;const c=G[0].at,lo=Math.min(...G.map(l=>l.lo)),wide=Math.max(...G.map(l=>l.wide));for(const o of[...[...P.faces.values()].map(F=>F.rack?F:{x1:F.box.x,y1:F.box.y,x2:F.box.x+F.box.w,y2:F.box.y+F.box.h}),...P.others.filter(o=>!o.rack)]){const[a1,a2,b1,b2]=k==='y'?[o.x1,o.x2,o.y1,o.y2]:[o.y1,o.y2,o.x1,o.x2];if(a1>=hi||a2<=lo)continue;if(b2<=c+.5)up=Math.min(up,c-b2);else if(b1>=c-.5)down=Math.min(down,b1-c);}
+      const end=(x,p,q)=>Math.abs(x)>.5?x>0?p:-q:Math.sign(p-q);
+      if(n<=300)for(let u=0;u<n;u++)for(let w=u+1;w<n;w++){const a=G[u],b=G[w],v=Math.sign(end(a.lo-b.lo,a.dl,b.dl)+end(b.hi-a.hi,a.dh,b.dh));a.v+=v;b.v-=v;}else for(const a of G)a.v=a.dl*a.lo-a.dh*a.hi;G.sort((a,b)=>a.v-b.v||a.lo-b.lo||a.hi-b.hi);
+      let up=9,down=9;const c=G[0].at,lo=Math.min(...G.map(l=>l.lo)),wide=Math.max(...G.map(({W})=>cordScale(W.a,W.b)*(W.e.style.sw||1.75)));for(const o of solid){const[a1,a2,b1,b2]=k==='y'?[o.x1,o.x2,o.y1,o.y2]:[o.y1,o.y2,o.x1,o.x2];if(a1>=hi||a2<=lo)continue;if(b2<=c+.5)up=Math.min(up,c-b2);else if(b1>=c-.5)down=Math.min(down,b1-c);}
       up=Math.max(0,up-wide*.6);down=Math.max(0,down-wide*.6);const step=Math.min(4,wide*3.2,(up+down)/(n-1)),half=step*(n-1)/2,mid=c+Math.max(-up+half,Math.min(down-half,0));
-      G.forEach((l,m)=>{const v=mid-half+m*step,Q=l.W.path.pts;Q[l.i]=Object.assign({},Q[l.i],{[k]:v});Q[l.i+1]=Object.assign({},Q[l.i+1],{[k]:v});});}}
-  }
+      G.forEach(({W,i},m)=>{const v=mid-half+m*step,Q=W.path.pts;for(const j of[i,i+1])Q[j]=k==='y'?{x:Q[j].x,y:v}:{x:v,y:Q[j].y};});}}}
 
 /* ---- the plan of a page ---- */
 const isShown=(o,p)=>visible(o,p)&&!tagHidden(o,p);
-// Everything the ways depend on, as a list that is quick to compare.
-function wayState(p){const S=[];for(const n of p.nodes){const L=n.kind==='container'?isRack(n):portLayout(n);S.push(n.id,n.x,n.y,n.w,n.h,n.rot||0,n.type,L,isShown(n,p));if(!L){const b=nameBox(n);S.push(b?b.w:0,b?b.h:0);}}
-  for(const e of p.edges){if(!isPlugged(e))continue;S.push(e.id,e.s.id,e.s.port,e.s.x,e.s.y,e.t.id,e.t.port,e.t.x,e.t.y,e.route,e.style.sw,e.auto,e.pts.length,isShown(e,p));for(const q of e.pts)S.push(q.x,q.y);}return S;}
+// Everything the ways depend on, as a list that is quick to compare. With it come the shapes and the plugged cables that are shown.
+function wayState(p){const S=[];S.nodes=[];S.cables=[];for(const n of p.nodes){const L=n.kind==='container'?isRack(n):portLayout(n),on=isShown(n,p);if(on)S.nodes.push(n);S.push(n.id,n.x,n.y,n.w,n.h,n.rot||0,n.type,L,on);if(!L){const b=nameBox(n);S.push(b?b.w:0,b?b.h:0);}}
+  for(const e of p.edges){if(!isPlugged(e))continue;const on=isShown(e,p);if(on&&!e[WAY])S.cables.push(e);S.push(e.id,e.s.id,e.s.port,e.s.x,e.s.y,e.t.id,e.t.port,e.t.x,e.t.y,e.route,e.style.sw,e.auto,e.pts.length,on);for(const q of e.pts)S.push(q.x,q.y);}return S;}
 const sameList=(a,b)=>{if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;},isPlugged=e=>/^(p\d|if:)/.test(e.s.port||'')||/^(p\d|if:)/.test(e.t.port||'');
 let _plan=null;
 function planOf(p){const o=_plan&&_plan.p===p?_plan:null;if(o&&(_held?o.held===_held:o.rev===docRev&&o.n===p.nodes.length&&o.m===p.edges.length&&o.stands.every(([n,x,y,w,h,r])=>n.x===x&&n.y===y&&n.w===w&&n.h===h&&n.rot===r)))return o;
-  const S=wayState(p);if(o&&sameList(o.S,S)&&o.first===p.nodes[0]){Object.assign(o,{held:_held,rev:docRev});return o;}return _plan=makePlan(p,S,_plan&&_plan.p.id===p.id?_plan:null);}
-function makePlan(p,S,old){const P={p,S,held:_held,rev:docRev,n:p.nodes.length,m:p.edges.length,first:p.nodes[0],faces:new Map(),others:[],racks:[],ways:new Map(),stands:[]},was=_sockets;
-  for(const n of p.nodes){if(!isShown(n,p))continue;const b=nodeBox(n),q={n,x1:b.x,y1:b.y,x2:b.x+b.w,y2:b.y+b.h};if(n.kind==='container'){if(isRack(n))P.racks.push(Object.assign(q,{rail:20*rackK(n)}));continue;}const L=portLayout(n);if(L&&!L.cfg.edge){P.faces.set(n.id,faceAt(n,L));P.stands.push([n,n.x,n.y,n.w,n.h,n.rot]);}else{P.others.push(Object.assign(q,{rack:n.kind==='rackdev'}));const m=nameBox(n);if(m)P.others.push({n,name:true,x1:m.x,y1:m.y,x2:m.x+m.w,y2:m.y+m.h});}}
-  if(old)P.moved=movedSince(P,old);_sockets=_sockets||new Map();try{for(const e of p.edges){if(!isPlugged(e)||e[WAY]||!isShown(e,p))continue;const W=keptWay(e,old,P)||wayFor(e,p);if(W)P.ways.set(e.id,W);}if(old)cablesSince(P,old);layWays(P,[...P.ways.values()],old&&old.ways);}finally{_sockets=was;}return P;}
-// Where something changed since the last plan: the boxes of all devices and shapes that came, went or moved, before and after, and of all cables that did.
-// What was found out about a cable stays true while none of them is near it (calmNear).
-function movedSince(P,old){P.changed=new Set();const now=new Map(),was=new Map(),out=[],all=(Q,m)=>{for(const F of Q.faces.values())m.set(F.n.id,F);for(const o of Q.others)m.set(o.n.id+(o.name?' name':''),o);for(const r of Q.racks)m.set(r.n.id,r);};all(P,now);all(old,was);const same=(a,b)=>a.x1===b.x1&&a.y1===b.y1&&a.x2===b.x2&&a.y2===b.y2&&a.map===b.map&&!a.rack===!b.rack,put=o=>P.changed.add(o.n.id)&&out.push(o.box?{x1:o.box.x,y1:o.box.y,x2:o.box.x+o.box.w,y2:o.box.y+o.box.h}:o);
-  for(const[k,o]of now){const b=was.get(k);if(!b||!same(o,b)){put(o);if(b)put(b);}}for(const[k,b]of was)if(!now.has(k))put(b);return out;}
-function cablesSince(P,old){const out=P.moved,ends=W=>wayBox(['s','t'].flatMap(k=>{const n=W.e[k].id&&(k==='s'?W.a:W.b)?(k==='s'?W.a:W.b).n:null,b=n&&nodeBox(n);return b?[{x:b.x,y:b.y},{x:b.x+b.w,y:b.y+b.h}]:[];}));for(const[id,W]of P.ways){const o=old.ways.get(id);if(!o||o.ends!==W.ends||o.sw!==W.sw){out.push(ends(W));if(o)out.push(wayBox(o.g.pts));}}for(const[id,o]of old.ways)if(!P.ways.has(id))out.push(wayBox(o.g.pts));}
-// Most cables have not changed since the last frame of a drag: neither they nor their two faceplates.
-function keptWay(e,old,P){const o=old&&old.ways.get(e.id),at=(q,b,f)=>f&&q.id===b.id&&q.port===b.port&&!P.changed.has(q.id)&&(P.faces.get(q.id)||{}).n===f.n;return o&&o.e===e&&!e.pts.length&&o.like&&o.like.route===e.route&&at(e.s,o.like.s,o.a)&&at(e.t,o.like.t,o.b)?{e,a:o.a,b:o.b,bends:o.bends,byHand:o.byHand,cord:o.cord,ends:o.ends,like:o.like,sw:e.style.sw}:null;}
-const calmNear=(P,b)=>!!P.moved&&!P.moved.some(m=>!boxesApart(m,b,4));
-function wayFor(e,p){const a=faceSocket(e.s,p),b=faceSocket(e.t,p);if(!a&&!b)return null;const bends=bendsOf(e,p);return{e,a,b,bends,byHand:bends.length>0&&e.auto==null,cord:!bends.length&&stacked(a,b),ends:endsKey(e,p),sw:e.style.sw,like:e.pts.length?null:{route:e.route,s:Object.assign({},e.s),t:Object.assign({},e.t)}};}
+  const S=wayState(p);if(o&&sameList(o.S,S)&&o.first===p.nodes[0]){Object.assign(o,{held:_held,rev:docRev});return o;}
+  // The cables of the last plan live on in the new one: should that fail, there is none.
+  const was=_plan;_plan=null;return _plan=makePlan(p,S,was&&was.p.id===p.id?was:null);}
+// What costs time is done only where something has changed since the last plan (old): where the cables run is worked out for all of them,
+// because lanes depend on the others, but the line itself and what it crosses only for those that somebody asks for (drawnWay). In
+// the frames of a drag these are the cables of what moves.
+function makePlan(p,S,old){const land=landOf(S.nodes,old&&old.land),P={p,S,held:_held,rev:docRev,n:p.nodes.length,m:p.edges.length,first:p.nodes[0],land,faces:land.faces,list:[...land.faces.values()],others:land.others,racks:land.racks,ways:new Map(),stands:[],seams:new Map(),since:new Map(),run:null},was=_sockets;if(land.sorted)old=null;
+  for(const F of P.list)P.stands.push([F.n,F.n.x,F.n.y,F.n.w,F.n.h,F.n.rot]);
+  // The height of a seam depends on what is up to 20 px away. run: in the frames of a drag, as long as the same devices and nothing else have changed.
+  if(old){const M=P.moved=movedSince(P,old.land);P.news=P.list.filter(F=>old.faces.get(F.n.id)!==F);for(const[F,h]of old.seams)if(calmNear(M,F.whole,21))P.seams.set(F,h);P.run=!M.length||old.run&&old.run.key===M.key?old.run:_moving&&M.key?{key:M.key,ids:new Set(M.ids),still:null}:null;}
+  _sockets=_sockets||new Map();try{for(const e of S.cables){const o=old&&old.ways.get(e.id),W=o&&sameCable(o,e,P)?o:wayFor(e,p);if(!W)continue;P.ways.set(e.id,W);
+      if(W.kept=W===o){if(W.sw!==e.style.sw){W.sw=e.style.sw;W.hit=undefined;}}else{W.fa=W.a&&P.faces.get(W.a.n.id);W.fb=W.b&&P.faces.get(W.b.n.id);if(o)W.got=o.got;}}
+    layWays(P,[...P.ways.values()],old&&old.ways);}finally{_sockets=was;}return P;}
+// The devices, other shapes and racks among these nodes as they stand. What stands as it did in the last one (was) is the same object there and here,
+// so that one look at it tells. sorted: the order has changed, and with it which of two equal ways counts.
+function landOf(nodes,was){const Q={faces:new Map(),others:[],racks:[],all:new Map(),sorted:false},before=was&&was.all.keys(),
+    add=(id,like,make)=>{const b=was&&was.all.get(id),o=b&&like(b)?b:make();if(b&&!Q.sorted){let k;do k=before.next();while(!k.done&&k.value!==id);Q.sorted=!!k.done;}Q.all.set(id,o);return o;},
+    box=(id,b,more)=>{const x2=b.x+b.w,y2=b.y+b.h;return add(id,o=>!o.n&&o.x1===b.x&&o.y1===b.y&&o.x2===x2&&o.y2===y2&&Object.keys(more).every(k=>o[k]===more[k]),()=>Object.assign({x1:b.x,y1:b.y,x2,y2},more));};
+  for(const n of nodes){if(n.kind==='container'){if(isRack(n))Q.racks.push(box(n.id,nodeBox(n),{rail:20*rackK(n)}));continue;}const L=portLayout(n);
+    if(L&&!L.cfg.edge){const M=faceMap(n,L),b=nodeBox(n);Q.faces.set(n.id,add(n.id,o=>o.n===n&&o.map===M&&o.rot===(n.rot||0)&&o.box.x===b.x&&o.box.y===b.y&&o.box.w===b.w&&o.box.h===b.h&&o.rack===(n.kind==='rackdev'),()=>faceAt(n,L)));continue;}
+    Q.others.push(box(n.id,nodeBox(n),{rack:n.kind==='rackdev',name:false}));const m=nameBox(n);if(m)Q.others.push(box(n.id+' name',m,{rack:false,name:true}));}
+  return Q;}
+// The boxes of all that came, went or changed since the page looked like that, before and after. What was found out about a cable then is still
+// true while none of them is near it (calmNear). key: which these are, where all of them are devices that were there and still are.
+function movedSince(P,was){let out=P.since.get(was);if(!out){out=[];out.ids=[];let faces=true;const now=P.land.all,put=(o,k,one)=>{out.push(o.whole||o);if(!o.n)faces=false;if(one)out.ids.push(k);};for(const[k,o]of now){const b=was.all.get(k);if(b!==o){put(o,k,true);if(b)put(b,k);else faces=false;}}for(const[k,b]of was.all)if(!now.has(k)){put(b,k,true);faces=false;}out.key=faces?JSON.stringify(out.ids):'';P.since.set(was,out);}return out;}
+const calmNear=(moved,b,m=4)=>!!moved&&!moved.some(o=>!boxesApart(o,b,m));
+// Is a cable of the last plan still what it was: plugged into the same two sockets, and these where they were?
+function sameCable(W,e,P){const at=(k,F)=>!!F&&e[k].id===W.like[k].id&&e[k].port===W.like[k].port&&P.faces.get(e[k].id)===F;return W.e===e&&!e.pts.length&&!!W.like&&W.like.route===e.route&&at('s',W.fa)&&at('t',W.fb);}
+function wayFor(e,p){const a=faceSocket(e.s,p),b=faceSocket(e.t,p);if(!a&&!b)return null;const bends=bendsOf(e,p),pair=e.s.id&&e.t.id?pairOf(e):'';return{e,a,b,bends,byHand:bends.length>0&&e.auto==null,cord:!bends.length&&stacked(a,b),ends:endsKey(e,p),pair,pack:e.route+(pair||e.id),sw:e.style.sw,like:e.pts.length?null:{route:e.route,s:Object.assign({},e.s),t:Object.assign({},e.t)}};}
 const endsKey=(e,p)=>{const at=k=>{const n=e[k].id&&nodeById(e[k].id,p);return n?[n.id,e[k].port,n.x,n.y,n.w,n.h,n.rot||0]:[e[k].x,e[k].y];};return[e.route,...at('s'),...at('t'),e.auto,...e.pts.flatMap(q=>[q.x,q.y])].join();};
-function layWays(P,L,old){const C=L.filter(W=>W.cord),R=L.filter(W=>!W.cord);for(const S of cordStacks(C))if(old&&calmNear(P,S))for(const W of S.L){const{g,cuts,key}=old.get(W.e.id);Object.assign(W,{g,cuts,key,kept:true});}else layCords(P,S.L);if(R.length)layRest(P,R,old);
-  for(const W of L){if(W.kept)continue;const o=old&&old.get(W.e.id);if(W.cord)W.g=o&&o.key===W.key&&o.g||cordGeom(W);else if(W.path)W.g=cableGeom(W,o,P);if(o&&o.g===W.g&&o.sw===W.sw&&calmNear(P,wayBox(W.g.pts))){W.cuts=o.cuts;continue;}W.g.r=cornerRoom(W,P);W.cuts=cutsOf(W,P);}}
+// Where all these cables run. The cords of a stack that is made up as before, with nothing new in it, keep their lanes.
+function layWays(P,L,old){const C=[],R=[];for(const W of L)(W.cord?C:R).push(W);
+  for(const S of cordStacks(C)){const O=S.L[0].stack;if(old&&O&&O.length===S.L.length&&S.L.every((W,i)=>O[i]===W)&&calmNear(P.moved,S))continue;layCords(P,S.L);for(const W of S.L)W.stack=S.L;}
+  if(R.length)layRest(P,R,old);}
+// The line of a cable (g) and what is not drawn as usual (cuts), as last worked out (got) while nothing about them has changed since.
+function drawnWay(W,P){if(W.g&&W.land===P.land)return W;const o=W.got;if(!W.g)if(W.cord){const key=W.led=cordKey(W);W.g=o&&sameList(o.key,key)?o.g:cordGeom(W);}else W.g=cableGeom(W,o,P);
+  if(o&&o.g===W.g&&o.sw===W.sw&&calmNear(movedSince(P,o.land),boxOfWay(W.g),8))W.cuts=o.cuts;else{W.g.r=cornerRoom(W,P);W.cuts=cutsOf(W,P);}
+  W.land=P.land;W.got={g:W.g,key:W.path||W.cord?W.led:NO_KEY,cuts:W.cuts,land:P.land,sw:W.sw};return W;}
+const NO_KEY=[];
 // Rounded corners must not cut into the ports beside them: the radius that is free at every corner outside of a face.
-function cornerRoom(W,P,most=7){const Q=W.g.segs?[]:W.g.pts;let r=most;for(let i=1;i<Q.length-1;i++)for(const F of P.faces.values()){const d=Math.max(F.x1-Q[i].x,Q[i].x-F.x2,F.y1-Q[i].y,Q[i].y-F.y2);if(d>=0&&d<r)r=d;}return Math.max(1,r);}
+function cornerRoom(W,P,most=7){const Q=W.g.segs?[]:W.g.pts;let r=most;for(let i=1;i<Q.length-1;i++){const{x,y}=Q[i];for(const F of P.list){if(F.x1-x>=r||x-F.x2>=r||F.y1-y>=r||y-F.y2>=r)continue;const d=Math.max(F.x1-x,x-F.x2,F.y1-y,y-F.y2);if(d>=0&&d<r)r=d;}}return Math.max(1,r);}
 // The way of a cable, or null when it is plugged into no faceplate. A cable that is not as it was when the page was looked at
 // (an end under the pointer, bends that are being tried) gets one of its own.
-function wayOf(e,p){if(!isPlugged(e)||!inFront(e,p))return null;const P=planOf(p),W=P.ways.get(e.id);if(W&&(_held&&W.e.s===e.s&&W.e.t===e.t&&W.e.pts===e.pts&&W.e.route===e.route||W.ends===endsKey(e,p)))return W;const w=wayFor(e,p);if(w)layWays(P,[w]);return w;}
+function wayOf(e,p){if(!isPlugged(e)||!inFront(e,p))return null;const P=planOf(p),W=P.ways.get(e.id);if(W&&(_held&&W.e.s===e.s&&W.e.t===e.t&&W.e.pts===e.pts&&W.e.route===e.route||W.ends===endsKey(e,p)))return drawnWay(W,P);const w=wayFor(e,p);if(w){layWays(P,[w]);drawnWay(w,P);}return w;}
 // Callers get a list of their own, because some turn it round.
 edgeGeom=function(e,p=pg()){if(e[WAY])return e[WAY];const W=wayOf(e,p);return W?Object.assign({},W.g,{pts:W.g.pts.slice()}):_egC0(e,p);};
 // What is not drawn as usual: thin, the boxes in which the cable crosses ports that are not its own, and under, those of
 // shapes that cover it. A foreign faceplate counts as a whole, or the line would change at every socket.
-function cutsOf(W,P){const pts=W.g.pts,b=wayBox(pts),thin=portsUnder(pts,W,P).flatMap(({F,cells})=>W.a&&W.a.n===F.n||W.b&&W.b.n===F.n?cells.map(c=>widerBox(c,1)):[widerBox(F,2)]);for(const F of P.faces.values())if(!boxesApart(b,F)&&!inLane(W,F)&&!(W.a&&W.a.n===F.n||W.b&&W.b.n===F.n)&&levelRun(pts,F)>2*columnWide(F))thin.push(widerBox(F,2));
-  const under=P.others.filter(o=>!o.rack&&!o.name&&!boxesApart(b,o)&&lineHits(pts,widerBox(o,-1))).map(o=>widerBox(o,-.5));
+function cutsOf(W,P){const pts=W.g.pts,b=boxOfWay(W.g),m=halfWide(W),thin=[],along=[];
+  for(const F of P.list){if(boxesApart(b,F,m)||inLane(W,F))continue;const own=plugged(W,F),C=socketsUnder(pts,b,W,F,m,!own);if(C)thin.push(...(own?C.map(c=>widerBox(c,1)):[widerBox(F,2)]));if(!own&&!boxesApart(b,F)&&levelRun(pts,F)>2*columnWide(F))along.push(widerBox(F,2));}
+  thin.push(...along);const under=P.others.filter(o=>!o.rack&&!o.name&&!boxesApart(b,o)&&lineHits(pts,widerBox(o,-1))).map(o=>widerBox(o,-.5));
   return thin.length||under.length?{thin,under}:null;}
 // A line in two: the pieces outside of all boxes and those inside.
 function splitLine(P,boxes){const out=[],within=[];let last=null;const add=(on,a,b)=>{const L=on?within:out,l=L[L.length-1];if(last===on&&l)l.push(b);else L.push([a,b]);last=on;};
@@ -9737,54 +9927,87 @@ function cordLabels(p){if(_spots.p===p&&_spots.rev===docRev)return _spots.by;con
 let _moving=null;
 // Boxes sorted into squares, so that a new one is compared only with those around it.
 function boxBag(size=64){const M=new Map(),c=v=>Math.floor(v/size);return{add(b){for(let i=c(b.x),I=c(b.x+b.w);i<=I;i++)for(let j=c(b.y),J=c(b.y+b.h);j<=J;j++){const k=i*65536+j,l=M.get(k);if(l)l.push(b);else M.set(k,[b]);}},
-    some(b,m,f){for(let i=c(b.x-m),I=c(b.x+b.w+m);i<=I;i++)for(let j=c(b.y-m),J=c(b.y+b.h+m);j<=J;j++){const l=M.get(i*65536+j);if(l)for(const o of l)if(f(o))return true;}return false;}};}
+    some(b,m,f){for(let i=c(b.x-m),I=c(b.x+b.w+m);i<=I;i++)for(let j=c(b.y-m),J=c(b.y+b.h+m);j<=J;j++){const l=M.get(i*65536+j);if(l)for(const o of l)if(f(o))return true;}return false;},
+    // Does one of them touch b, or come closer than g? With blanks, blanking panels do not count.
+    hit(b,g,blanks){for(let i=c(b.x-g),I=c(b.x+b.w+g);i<=I;i++)for(let j=c(b.y-g),J=c(b.y+b.h+g);j<=J;j++){const l=M.get(i*65536+j);if(l)for(let k=0;k<l.length;k++)if(boxesHit(b,l[k],g)&&!(blanks&&l[k].blank))return true;}return false;},
+    // How many of them touch b?
+    count(b){const S=new Set();for(let i=c(b.x),I=c(b.x+b.w);i<=I;i++)for(let j=c(b.y),J=c(b.y+b.h);j<=J;j++){const l=M.get(i*65536+j);if(l)for(const o of l)if(boxesHit(b,o,0))S.add(o);}return S.size;}};}
 // Do two boxes touch, or come closer than g?
 const boxesHit=(a,b,g=1.5)=>a.x<b.x+b.w+g&&a.x+a.w+g>b.x&&a.y<b.y+b.h+g&&a.y+a.h+g>b.y;
 // Numbers and texts as one short key. Two sums, so that different lists do not get the same key by chance.
-function sumOf(){let a=17,b=5381;const i=v=>{a=Math.imul(a^v,16777619);a^=a>>>15;b=Math.imul(b+v|0,48271)^(b>>>13);},n=v=>i(Math.round(v*50)|0),o={n,add:f=>{i(f.a);i(f.b);},box:(q,x,y)=>{n(q.x-x);n(q.y-y);n(q.w);n(q.h);return o;},t:s=>{s=String(s);n(s.length);for(let k=0;k<s.length;k++)i(s.charCodeAt(k));return o;},get sum(){return{a,b};},get key(){return a+' '+b;}};return o;}
-// The form of a way, wherever it lies.
-const formOf=g=>{if(!g.form){const s=sumOf(),q=g.pts[0];for(const o of g.pts){s.n(o.x-q.x);s.n(o.y-q.y);}g.form=s.sum;}return g.form;};
+function sumOf(){const S=new Int32Array([17,5381]),i=v=>{const a=Math.imul(S[0]^v,16777619),b=S[1];S[0]=a^a>>>15;S[1]=Math.imul(b+v|0,48271)^(b>>>13);},n=v=>{i(Math.round(v*50)|0);return o;},o={n,add:f=>{i(f.a);i(f.b);return o;},box:(q,x,y)=>{n(q.x-x);n(q.y-y);n(q.w);n(q.h);return o;},t:s=>{s=String(s);n(s.length);for(let k=0;k<s.length;k++)i(s.charCodeAt(k));return o;},get sum(){return{a:S[0],b:S[1]};},get key(){return S[0]+' '+S[1];}};return o;}
+// Boxes as columns, each with a point (x, y) and two numbers (f, g) that say what it is: every bundle goes through all of them.
+// p and q say the same by the exact place (partOf); in the frames of a drag nobody asks for them.
+const pile=()=>({x1:[],y1:[],x2:[],y2:[],x:[],y:[],f:[],g:[],of:[],p:[],q:[]}),onPile=(L,x1,y1,x2,y2,x,y,f,g)=>{L.x1.push(x1);L.y1.push(y1);L.x2.push(x2);L.y2.push(y2);L.x.push(x);L.y.push(y);L.f.push(f);L.g.push(g);L.of.push(null);},
+  boxOnPile=(L,b)=>{if(!_moving){const e=exactly(b.x,b.y,b.w,b.h,b.blank?1:0);L.p.push(e[0]);L.q.push(e[1]);}onPile(L,b.x,b.y,b.x+b.w,b.y+b.h,b.x,b.y,(Math.round(b.w*50)|0)*2+(b.blank?1:0),Math.round(b.h*50)|0);};
+// Numbers as two sums, to the last digit.
+const _bits=new Float64Array(1),_words=new Int32Array(_bits.buffer);
+function exactly(...N){let a=17,b=5381;for(const v of N){_bits[0]=v;for(const w of[_words[0],_words[1]]){a=Math.imul(a^w,16777619);a^=a>>>15;b=Math.imul(b+w|0,48271)^(b>>>13);}}return[a,b];}
+// What of a pile reaches into R, without what belongs to G, in its order and as seen from (x, y): added to the sum s.
+function sumNear(s,L,R,G,x,y){let a=17,b=5381,n=0;const{x1,y1,x2,y2,of}=L;for(let i=0;i<x1.length;i++){if(x1[i]>R.x2||x2[i]<R.x1||y1[i]>R.y2||y2[i]<R.y1||of[i]===G)continue;const p=Math.imul(Math.round((L.x[i]-x)*50),-1640531535)^L.f[i],q=Math.imul(Math.round((L.y[i]-y)*50),-2048144789)^L.g[i];
+    a=Math.imul(a^p,16777619);a^=a>>>15;a=Math.imul(a^q,16777619);a^=a>>>15;b=Math.imul(b+q|0,48271)^(b>>>13);b=Math.imul(b+p|0,48271)^(b>>>13);n++;}s.add({a,b}).n(n);}
+// The form of a way, wherever it lies. no: every way has a number of its own.
+let _forms=0;
+const formOf=g=>{if(!g.form){const s=sumOf(),q=g.pts[0];for(const o of g.pts){s.n(o.x-q.x);s.n(o.y-q.y);}g.form=s.sum;g.form.no=++_forms;}return g.form;};
 // Places that were found before: a bundle whose surroundings are the same as then gets the same places again, wherever on
 // the page it is now. That is what makes typing a label, or dragging a rack, on a page with hundreds of cables quick.
 const _found=new Map();
+// A bundle has many others around it, and with every letter that is typed into one label the surroundings of all of them change. Most of
+// them would find the same places again. So the last search of each bundle is kept with all that it depended on: the cables themselves (own), and what
+// lies in the area in which it has looked (asked): shapes, labels and cables (all). While that is the same, so is what it found.
+const _searched=new Map();
+const noBox=()=>({x1:1e9,y1:1e9,x2:-1e9,y2:-1e9}),widen=(B,b)=>{if(b.x<B.x1)B.x1=b.x;if(b.y<B.y1)B.y1=b.y;if(b.x+b.w>B.x2)B.x2=b.x+b.w;if(b.y+b.h>B.y2)B.y2=b.y+b.h;};
+// What of a pile lies in this area, or up to 4 px beside it, in its order and by its exact place, as one sum.
+function partOf(L,B){let a=17,b=5381,n=0;for(let i=0;i<L.x1.length;i++)if(L.x1[i]<B.x2+4&&L.x2[i]>B.x1-4&&L.y1[i]<B.y2+4&&L.y2[i]>B.y1-4){a=Math.imul(a^L.p[i],16777619);a^=a>>>15;b=Math.imul(b+L.q[i]|0,48271)^(b>>>13);n++;}return[a,b,n];}
 const flagLine=(e,p)=>{const d=shownData(e,p);return flagText([...String(e.label||'').split('\n'),d.proto,d.attack].filter(Boolean).join(' · '));};
-const findSpots=holding(function(p,by){const P=planOf(p),L=[],ways=[],moves=e=>!_moving||_moving.ids.has(e.id)||_moving.ids.has(e.s.id)||_moving.ids.has(e.t.id),box=(x,y,w,h)=>({x:x-w/2,y:y-h/2,w,h});
+const findSpots=holding(function(p,by){if(!p.edges.some(isPlugged))return by;const P=planOf(p),L=[],ways=[],lines=pile(),around=pile(),taken=pile(),moves=e=>!_moving||_moving.ids.has(e.id)||_moving.ids.has(e.s.id)||_moving.ids.has(e.t.id),box=(x,y,w,h)=>({x:x-w/2,y:y-h/2,w,h});
   const lies=(o,k)=>{const q=pointAt(o.g,o.e.labelPos??.5);return{x:q.x,y:q.y,k:k===1?undefined:k,at:box(q.x,q.y,o.z.w*k,o.z.h*k)};},settle=(o,s)=>{let v=s;if(o.hand){v=lies(o,s.flag?s.flag.fs/(o.e.style.fs||11):s.k||1);v.as=s;}v.for=o.W.g;v.z=o.z;by.set(o.e.id,v);};
   for(const e of p.edges){if(!isPlugged(e)||e[WAY]||!moves(e))continue;const was=by.get(e.id);by.delete(e.id);if(!P.ways.has(e.id)||tagHidden(e,p))continue;const W=wayOf(e,p),z=cableLabel(e,p),o={e,z,g:W.g.pts,W,a:W.a,b:W.b,hand:e.labelPos!=null&&e.labelPos!==e.labelAuto};
     // While only its text is pulled along, or something else about the cable changes, its place stays reserved.
-    if(z&&was&&was.for===W.g&&was.z.w===z.w&&was.z.h===z.h){settle(o,was.as||was);continue;}ways.push(Object.assign(wayBox(o.g),{W,id:e.id}));if(z)L.push(o);}
+    if(z&&was&&was.for===W.g&&was.z.w===z.w&&was.z.h===z.h){settle(o,was.as||was);continue;}const b=boxOfWay(W.g),f=formOf(W.g),q=o.g[0];o.at=ways.length;ways.push(o);lines.p.push(f.no);lines.q.push(f.no);onPile(lines,b.x1,b.y1,b.x2,b.y2,q.x,q.y,f.a,f.b);if(z)L.push(o);}
   if(!L.length)return by;const tiny=o=>Math.max(.25,Math.min(1,(o.a||o.b).q.h*1.1/o.z.h));
   if(L.length>SPOTS_MAX){for(const o of L)by.set(o.e.id,lies(o,tiny(o)));return by;}
   const groups=new Map();for(const o of L){const k=o.e.s.id&&o.e.t.id?pairOf(o.e):o.e.id;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o);}
   // What a label must not lie on: devices, names, title bars, the rails of a rack.
-  const solid=[],near=boxBag(),put=boxBag(),taken=[];for(const n of p.nodes){if(!isShown(n,p))continue;if(n.kind==='container'){solid.push(...titleBoxes(n));if(isRack(n)){const k=20*rackK(n);solid.push({x:n.x,y:n.y,w:k,h:n.h},{x:n.x+n.w-k,y:n.y,w:k,h:n.h});}continue;}
+  const solid=[],near=boxBag(),put=boxBag();for(const n of p.nodes){if(!isShown(n,p))continue;if(n.kind==='container'){solid.push(...titleBoxes(n));if(isRack(n)){const k=20*rackK(n);solid.push({x:n.x,y:n.y,w:k,h:n.h},{x:n.x+n.w-k,y:n.y,w:k,h:n.h});}continue;}
     const b=nodeBox(n),l=labelBox(n);b.blank=n.kind==='rackdev'&&/^(blank|cable)/.test(n.type);solid.push(b);if(n.kind==='rackdev'&&l.w>b.w+1)solid.push({x:b.x+b.w,y:b.y,w:l.x+l.w-b.x-b.w,h:b.h});else if(n.type==='portpanel'&&l.h>b.h+1)solid.push({x:l.x,y:b.y+b.h,w:l.w,h:l.h-b.h});const m=nameBox(n);if(m)solid.push(m);}
-  solid.forEach(near.add);const take=b=>{put.add(b);taken.push(b);};for(const s of by.values())take(s.at);
+  for(const b of solid){near.add(b);boxOnPile(around,b);}const take=b=>{put.add(b);boxOnPile(taken,b);};for(const s of by.values())take(s.at);
   // Every piece of a cable in front: a label beside the devices must not look as if it belonged to another cable.
-  let bits=null;const alone=(b,ids)=>{if(!bits){bits=boxBag(120);for(const{W,id}of ways){const Q=W.g.pts;for(let i=1;i<Q.length;i++)bits.add({x:Math.min(Q[i-1].x,Q[i].x),y:Math.min(Q[i-1].y,Q[i].y),w:Math.abs(Q[i].x-Q[i-1].x),h:Math.abs(Q[i].y-Q[i-1].y),a:Q[i-1],b:Q[i],id});}}const c=[{x:b.x-2,y:b.y-2,w:b.w+4,h:b.h+4}];return!bits.some(b,2,q=>!ids.has(q.id)&&shapesHit([q.a,q.b],c));};
-  const open=(b,own=[],blanks)=>!near.some(b,1,o=>!(blanks&&o.blank)&&boxesHit(b,o,1))&&!put.some(b,1.5,o=>boxesHit(b,o))&&!own.some(o=>boxesHit(b,o)),place=spotFinder({open,alone,put,box,p,tiny});
-  for(const G of groups.values()){const{key,x,y}=surroundings(G,{ways,solid,taken,P,p});let R=_found.get(key);if(!R){R=place(G);_found.set(key,{S:R.S.map(s=>shifted(s,-x,-y)),own:R.own.map(b=>({x:b.x-x,y:b.y-y,w:b.w,h:b.h}))});if(_found.size>3000)for(const k of _found.keys()){_found.delete(k);if(_found.size<2000)break;}}
+  let bits=null;const pieces=()=>{const B=boxBag(120);for(const o of ways){const Q=o.g;for(let i=1;i<Q.length;i++){const a=Q[i-1],b=Q[i],x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);B.add({x,y,w:Math.abs(b.x-a.x),h:Math.abs(b.y-a.y),x2:Math.max(a.x,b.x),y2:Math.max(a.y,b.y),o});}}return B;},
+    alone=(b,me)=>{if(!bits)bits=pieces();widen(asked.lines,b);const x1=b.x-2,y1=b.y-2,x2=x1+(b.w+4)-1,y2=y1+(b.h+4)-1;return!bits.some(b,2,q=>q.o!==me&&q.x2>x1+1&&q.x<x2&&q.y2>y1+1&&q.y<y2);};
+  const open=(b,own,blanks)=>{widen(asked.boxes,b);return!near.hit(b,1,blanks)&&!put.hit(b,1.5)&&!(own&&own.some(o=>boxesHit(b,o)));},count=b=>{widen(asked.boxes,b);return put.count(b);},place=spotFinder({open,alone,count,box,p,tiny});
+  let asked={boxes:noBox(),lines:noBox()};const racks=p.nodes.filter(isRack).flatMap(r=>[r.id,r.x,r.y,r.w,r.h,r.rot,r.style.rk]),search=(k,G)=>{if(_moving)return place(G);const own=[...racks];for(const o of G){own.push(o.W.g,o.z.w,o.z.h,o.text=flagLine(o.e,p));for(const f of[o.a,o.b])if(f)own.push(f.L,f.q,f.n.id,f.n.x,f.n.y,f.n.w,f.n.h,f.n.rot);}
+    const all=A=>[...partOf(around,A.boxes),...partOf(taken,A.boxes),...partOf(lines,A.lines)],m=_searched.get(k);if(m&&sameList(m.own,own)&&sameList(m.all,all(m.asked)))return m.R;
+    asked={boxes:noBox(),lines:noBox()};const R=place(G);_searched.set(k,{own,asked,all:all(asked),R});return R;};
+  for(const[k,G]of groups){const{key,x,y}=surroundings(G,{lines,around,taken,P});let R=_found.get(key);if(!R){R=search(k,G);_found.set(key,{S:R.S.map(s=>shifted(s,-x,-y)),own:R.own.map(b=>({x:b.x-x,y:b.y-y,w:b.w,h:b.h}))});if(_found.size>3000)for(const k of _found.keys()){_found.delete(k);if(_found.size<2000)break;}}
     else R={S:R.S.map(s=>shifted(s,x,y)),own:R.own.map(b=>({x:b.x+x,y:b.y+y,w:b.w,h:b.h}))};
     R.own.forEach(take);G.forEach((o,i)=>settle(o,R.S[i]));}
-  return by;});
+  if(!_moving)for(const k of _searched.keys())if(!groups.has(k))_searched.delete(k);return by;});
 const shifted=(s,x,y)=>{const o=Object.assign({},s,{x:s.x+x,y:s.y+y,at:{x:s.at.x+x,y:s.at.y+y,w:s.at.w,h:s.at.h}});if(s.lead)o.lead=s.lead.map(q=>({x:q.x+x,y:q.y+y}));if(s.flag)o.flag=Object.assign({},s.flag,{x:s.flag.x+x,y:s.flag.y+y});return o;};
 // Everything the places of a bundle depend on, as a key: its cables, sockets and texts, and what lies as near as its labels
 // could go. All of it as seen from the bundle (x, y).
-function surroundings(G,{ways,solid,taken,P,p}){const f0=G[0].a||G[0].b,x=f0.n.x,y=f0.n.y,s=sumOf(),me=new Set(G.map(o=>o.e.id)),R=wayBox(G.flatMap(o=>[o.a,o.b].filter(Boolean).flatMap(f=>{const b=nodeBox(f.n);return[{x:b.x,y:b.y},{x:b.x+b.w,y:b.y+b.h}];})));
-  for(const w of ways)if(me.has(w.id)){R.x1=Math.min(R.x1,w.x1);R.y1=Math.min(R.y1,w.y1);R.x2=Math.max(R.x2,w.x2);R.y2=Math.max(R.y2,w.y2);}
-  for(const r of P.racks)if(G.some(o=>[o.a,o.b].some(f=>f&&f.n.x>=r.x1&&f.n.x<=r.x2&&f.n.y>=r.y1&&f.n.y<=r.y2))){R.x1=Math.min(R.x1,r.x1);R.x2=Math.max(R.x2,r.x2);s.box({x:r.x1,y:r.y1,w:r.x2-r.x1,h:r.y2-r.y1},x,y);}
-  const mx=Math.max(...G.map(o=>o.z.w))+16,h=Math.max(...G.map(o=>o.z.h)),my=Math.max(135+h,(h+3)*(Math.min(G.length,9)/2+3))+10,far=b=>b.x>R.x2+mx||b.x+b.w<R.x1-mx||b.y>R.y2+my||b.y+b.h<R.y1-my;
+function surroundings(G,{lines,around,taken,P}){const f0=G[0].a||G[0].b,x=f0.n.x,y=f0.n.y,s=sumOf(),R={x1:1e9,y1:1e9,x2:-1e9,y2:-1e9},grow=(x1,y1,x2,y2)=>{R.x1=Math.min(R.x1,x1);R.y1=Math.min(R.y1,y1);R.x2=Math.max(R.x2,x2);R.y2=Math.max(R.y2,y2);};
+  for(const o of G){lines.of[o.at]=G;grow(lines.x1[o.at],lines.y1[o.at],lines.x2[o.at],lines.y2[o.at]);for(const f of[o.a,o.b])if(f){const b=nodeBox(f.n);grow(b.x,b.y,b.x+b.w,b.y+b.h);}}
+  for(const r of P.racks)if(G.some(o=>[o.a,o.b].some(f=>f&&f.n.x>=r.x1&&f.n.x<=r.x2&&f.n.y>=r.y1&&f.n.y<=r.y2))){grow(r.x1,R.y1,r.x2,R.y2);s.box({x:r.x1,y:r.y1,w:r.x2-r.x1,h:r.y2-r.y1},x,y);}
+  const mx=Math.max(...G.map(o=>o.z.w))+16,h=Math.max(...G.map(o=>o.z.h)),my=Math.max(135+h,(h+3)*(Math.min(G.length,9)/2+3))+10;
   for(const o of G){s.n(o.z.w);s.n(o.z.h);s.t(o.e.label||'');s.add(formOf(o.W.g));s.n(o.g[0].x-x);s.n(o.g[0].y-y);for(const f of[o.a,o.b])if(f){const n=f.n;s.box(n,x,y);s.n(n.rot||0);s.n(n.kind==='rackdev'?1:0);s.box(f.q,0,0);s.n(f.q.dir);s.n(f.L.pitch);s.n(f.L.cfg.top||0);s.n(o.a&&o.b&&o.a.n.id>o.b.n.id?1:0);}else s.n(-1);}
-  s.t('ways');for(const w of ways)if(!me.has(w.id)&&!(w.x1>R.x2+mx||w.x2<R.x1-mx||w.y1>R.y2+my||w.y2<R.y1-my)){const q=w.W.g.pts[0];s.add(formOf(w.W.g));s.n(q.x-x);s.n(q.y-y);}
-  s.t('solid');for(const b of solid)if(!far(b)){s.box(b,x,y);s.n(b.blank?1:0);}s.t('taken');for(const b of taken)if(!far(b))s.box(b,x,y);return{key:s.key,x,y};}
+  grow(R.x1-mx,R.y1-my,R.x2+mx,R.y2+my);for(const L of[lines,around,taken])sumNear(s,L,R,G,x,y);return{key:s.key,x,y};}
+const stepsOf=[];   // where to look on a cable, by the number of steps
 // The search itself: for the cables of one bundle, { S: their places in the same order, own: all boxes that are taken now }.
-function spotFinder({open,alone,put,box,p,tiny}){
+function spotFinder({open,alone,count,box,p,tiny}){
   // On the cable.
   const lengths=o=>{if(!o.sum){o.sum=[0];for(let i=1;i<o.g.length;i++)o.sum.push(o.sum[i-1]+Math.hypot(o.g[i].x-o.g[i-1].x,o.g[i].y-o.g[i-1].y));}return o.sum;},pointOn=(o,t)=>{const S=lengths(o),want=S[S.length-1]*t;let i=1;while(i<S.length-1&&S[i]<want)i++;const l=S[i]-S[i-1];return l?onLine(o.g[i-1],o.g[i],(want-S[i-1])/l):o.g[i];};
-  const steps=o=>{if(o.steps)return o.steps;const S=lengths(o),m=clamp(Math.round(S[S.length-1]/12),10,60);return o.steps=[.5,...Array.from({length:m-1},(_,i)=>(i+1)/m).sort((a,b)=>Math.abs(a-.5)-Math.abs(b-.5))].map(t=>Object.assign({t},pointOn(o,t)));};
-  const onCable=(o,own,k=1,any)=>{let best=null,low=Infinity;for(const q of steps(o)){const b=box(q.x,q.y,o.z.w*k,o.z.h*k);if(!any&&open(b,own))return{x:q.x,y:q.y,k:k===1?undefined:k,own:[b]};if(any){let v=Math.abs(q.t-.5)*.1;const S=new Set();put.some(b,0,c=>{if(boxesHit(b,c,0))S.add(c);return false;});v+=S.size+own.filter(c=>boxesHit(b,c,0)).length;if(v<low){low=v;best={x:q.x,y:q.y,k,own:[b]};}}}return best;};
+  // From the middle outwards. Most labels find room there, so the other places are looked up only when it comes to them.
+  const steps=o=>{if(!o.steps){const S=lengths(o),m=clamp(Math.round(S[S.length-1]/12),10,60);o.steps=stepsOf[m]||(stepsOf[m]=[.5,...Array.from({length:m-1},(_,i)=>(i+1)/m).sort((a,b)=>Math.abs(a-.5)-Math.abs(b-.5))]);o.on=[];}return o.steps;};
+  const placeOn=(o,i,k)=>{const q=o.on[i]||(o.on[i]=Object.assign({t:o.steps[i]},pointOn(o,o.steps[i])));return{q,b:box(q.x,q.y,o.z.w*k,o.z.h*k)};};
+  // Several ways of placing a bundle ask for the same places again. Which of them are free of everything but the bundle itself (own) stays the same,
+  // so they are kept, as far as anybody has asked.
+  const onCable=(o,own,k=1)=>{const T=steps(o),F=o.free||(o.free=new Map());let f=F.get(k);if(!f)F.set(k,f={L:[],next:0});for(let j=0;;j++){while(j===f.L.length){if(f.next===T.length)return null;const s=placeOn(o,f.next++,k);if(open(s.b))f.L.push(s);}
+      const{q,b}=f.L[j];if(!own.some(c=>boxesHit(b,c)))return{x:q.x,y:q.y,k:k===1?undefined:k,own:[b]};}};
+  // Where the fewest others are.
+  const leastBad=(o,own,k)=>{let best=null,low=Infinity;steps(o).forEach((t,i)=>{const{q,b}=placeOn(o,i,k),v=Math.abs(t-.5)*.1+(count(b)+own.filter(c=>boxesHit(b,c,0)).length);if(v<low){low=v;best={x:q.x,y:q.y,k,own:[b]};}});return best;};
   // Above or below the device, over or under its own socket: { x, y, lead }.
-  const beside=(o,own)=>{let best=null,low=Infinity;const{w,h}=o.z,me=new Set([o.e.id]);
+  const beside=(o,own)=>{let best=null,low=Infinity;const{w,h}=o.z,me=o;
     for(const f of[o.a,o.b])if(f&&!f.n.rot)for(const s of[1,-1]){const way=wayOut(f,s),g=way[way.length-1],edge=s<0?f.n.y:f.n.y+f.n.h,toward=o.g.some(q=>(q.y-edge)*s>3);
         for(let d=4;d<110;d+=5){const y=edge+s*(d+h/2),line={x:g.x-.4,y:Math.min(edge+s,y),w:.8,h:Math.abs(y-edge)-1};if(!open(line,own)||!alone(line,me))break;let done=false;
           for(const dx of[0,.3,-.3,.45,-.45]){const b=box(g.x+dx*w,y,w,h);if(!open(b,own)||!alone(b,me))continue;const v=d+(way.length>2?5:0)+(toward?12:0)+Math.abs(dx)*4;if(v<low){low=v;best={x:g.x+dx*w,y,lead:[...way,{x:g.x,y:y-s*h/2}],own:[b,line]};}done=true;break;}if(done)break;}}
@@ -9792,35 +10015,40 @@ function spotFinder({open,alone,put,box,p,tiny}){
   // Beside the rack that both devices are in: the lines leave through the seam between the two, each at a height of its own.
   // More than eight would be too close together.
   const side=G=>{const n=G.length,r=n<9&&G[0].a&&G[0].b&&rackOf(G[0].a.n,p);if(!r||G.some(o=>!o.a||!o.b||rackOf(o.a.n,p)!==r||rackOf(o.b.n,p)!==r))return null;const[U,V]=[G[0].a.n,G[0].b.n].sort((a,b)=>a.y-b.y),mid=(U.y+U.h+V.y)/2,gap=Math.min(2,7/n)*rackK(r),h=Math.max(...G.map(o=>o.z.h))+3;
-    const at=(P,y)=>{for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];if((a.y-y)*(b.y-y)<=0&&Math.abs(a.y-b.y)>.01)return onLine(a,b,(y-a.y)/(b.y-a.y));}return pointAt(P,.5);},order=G.slice().sort((a,b)=>pointAt(a.g,.5).x-pointAt(b.g,.5).x);
-    for(const d of[-1,1])for(const k of[0,1,-1,2,-2,3,-3]){const edge=d<0?r.x-5:r.x+r.w+5,own=[],out=[];order.forEach((o,i)=>{const w=o.z.w,x=edge+d*(5+w/2),y=mid+(i-(n-1)/2+k)*h,l=mid+(i-(n-1)/2)*gap,q=at(o.g,l);own.push(box(x,y,w,o.z.h));out.push({x,y,lead:[q,{x:edge,y:l},{x:x-d*w/2,y}]});});
-      if(own.every(b=>open(b)&&alone(b,new Set())))return{out:G.map(o=>out[order.indexOf(o)]),own:G.map(o=>own[order.indexOf(o)])};}return null;};
+    const at=(P,y)=>{for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];if((a.y-y)*(b.y-y)<=0&&Math.abs(a.y-b.y)>.01)return onLine(a,b,(y-a.y)/(b.y-a.y));}return pointAt(P,.5);},mids=new Map(G.map(o=>[o,pointAt(o.g,.5).x])),order=G.slice().sort((a,b)=>mids.get(a)-mids.get(b)),level=i=>mid+(i-(n-1)/2)*gap,from=order.map((o,i)=>at(o.g,level(i)));
+    for(const d of[-1,1])for(const k of[0,1,-1,2,-2,3,-3]){const edge=d<0?r.x-5:r.x+r.w+5,own=[],out=[];order.forEach((o,i)=>{const w=o.z.w,x=edge+d*(5+w/2),y=mid+(i-(n-1)/2+k)*h,l=level(i),q=from[i];own.push(box(x,y,w,o.z.h));out.push({x,y,lead:[q,{x:edge,y:l},{x:x-d*w/2,y}]});});
+      if(own.every(b=>open(b)&&alone(b)))return{out:G.map(o=>out[order.indexOf(o)]),own:G.map(o=>own[order.indexOf(o)])};}return null;};
   // A row of flags at the sockets of one device: all of them or none.
-  const flags=(G,blanks)=>{const none=new Set();for(const k of['a','b'])for(const s of[1,-1]){const at=G.map(o=>{const f=o[k]&&o.a&&o.b&&o.a.n.id>o.b.n.id?o[k==='a'?'b':'a']:o[k];return f&&!f.n.rot?{o,f,way:wayOut(f,s)}:null;});if(at.some(x=>!x))continue;
+  const flags=(G,blanks)=>{for(const k of['a','b'])for(const s of[1,-1]){const at=G.map(o=>{const f=o[k]&&o.a&&o.b&&o.a.n.id>o.b.n.id?o[k==='a'?'b':'a']:o[k];return f&&!f.n.rot?{o,f,way:wayOut(f,s)}:null;});if(at.some(x=>!x))continue;
       const xs=at.map(x=>x.way[x.way.length-1].x).sort((a,b)=>a-b),gap=xs.reduce((m,x,i)=>i?Math.min(m,x-xs[i-1]):m,99),fs=Math.min(7,Math.floor(gap/1.12*10)/10);if(fs<2.6)continue;
-      const own=[],out=at.map(({o,f,way})=>{const g=way[way.length-1],edge=s<0?f.n.y:f.n.y+f.n.h,len=measure(flagLine(o.e,p),fs,true)+1,y=edge+s*3;own.push({x:g.x-fs*.5,y:s<0?y-len:y,w:fs,h:len});return{x:g.x,y:y+s*len/2,lead:[...way,{x:g.x,y:edge+s*2.2}],lw:.5,flag:{x:g.x,y,s,fs}};});
-      if(own.every(b=>open({x:b.x+1,y:b.y,w:Math.max(1,b.w-2),h:b.h},[],blanks)&&alone({x:b.x+2,y:b.y,w:Math.max(.5,b.w-4),h:b.h},none)))return{out,own};}return null;};
+      const own=[],out=at.map(({o,f,way})=>{const g=way[way.length-1],edge=s<0?f.n.y:f.n.y+f.n.h,len=measure(o.text||(o.text=flagLine(o.e,p)),fs,true)+1,y=edge+s*3;own.push({x:g.x-fs*.5,y:s<0?y-len:y,w:fs,h:len});return{x:g.x,y:y+s*len/2,lead:[...way,{x:g.x,y:edge+s*2.2}],lw:.5,flag:{x:g.x,y,s,fs}};});
+      if(own.every(b=>open({x:b.x+1,y:b.y,w:Math.max(1,b.w-2),h:b.h},null,blanks)&&alone({x:b.x+2,y:b.y,w:Math.max(.5,b.w-4),h:b.h})))return{out,own};}return null;};
   const done=(S,own)=>({S:S.map(s=>{const o=Object.assign({at:s.own[0]},s);delete o.own;return o;}),own:own||S.flatMap(s=>s.own)});
-  // The same way for all labels of a bundle, or none.
-  const whole=(G,one)=>{const own=[],all=[];for(const o of G){const s=one(o,own);if(!s)return null;all.push(s);own.push(...s.own);}return done(all,own);};
+  // The same way for all labels of a bundle, or none. so: here is left how far it went.
+  const whole=(G,one,so={})=>{const own=so.own=[],all=so.all=[];for(const o of G){const s=one(o,own);if(!s)return null;all.push(s);own.push(...s.own);}return done(all,own);};
   const small=(G,K)=>{if(G.length>1)for(const k of K){const r=whole(G,(o,own)=>onCable(o,own,k));if(r)return r;}return null;};
-  return G=>{const r=whole(G,(o,own)=>onCable(o,own))||small(G,[.8,.65])||whole(G,(o,own)=>onCable(o,own)||beside(o,own));if(r)return r;
+  return G=>{const so={},r=whole(G,(o,own)=>onCable(o,own))||small(G,[.8,.65])||whole(G,(o,own)=>onCable(o,own)||beside(o,own),so);if(r)return r;
     const F=G.length>1&&flags(G)||side(G)||flags(G,true);if(F)return done(F.out.map((s,i)=>Object.assign(s,{own:[F.own[i]]})));const q=small(G,[.5]);if(q)return q;
-    const all=[],own=[];for(const o of G){const s=onCable(o,own)||beside(o,own)||onCable(o,own,tiny(o),true);all.push(s);own.push(...s.own);}return done(all,own);};}
+    const{all,own}=so,from=all.length;G.slice(from).forEach((o,i)=>{const s=i&&(onCable(o,own)||beside(o,own))||leastBad(o,own,tiny(o));all.push(s);own.push(...s.own);});return done(all,own);};}
+// Everything that is remembered between two redraws, thrown away: the next one starts from nothing. For the tests, which compare the two.
+{const _faC0=window.forgetAll;window.forgetAll=function(){if(_faC0)_faC0();_plan=null;_spots={};_found.clear();_searched.clear();};}
 // The automatic place of a label when that is not on its cable, or null.
 function labelHome(e,p=pg()){const s=inFront(e,p)&&cordLabels(p).get(e.id),h=s&&(s.as||s);return h&&h.lead?{x:h.at.x+h.at.w/2,y:h.at.y+h.at.h/2}:null;}
 labelSpot=function(e,p,g){return e[WAY]?e[WAY].spot:inFront(e,p)&&cordLabels(p).get(e.id)||pointAt(g.pts,e.labelPos??.5);};
+cordSpot=(e,p)=>{const s=!e[WAY]&&isPlugged(e)&&cordLabels(p).get(e.id);return s?s.at:null;};
 // The places are worked out once per drawing.
 const whileDrawing=f=>holding(function(){const was=_sockets;_spots={};_sockets=new Map();try{return f.apply(this,arguments);}finally{_sockets=was;}});
 const _sciC0=whileDrawing(sceneItems),_rnsC0=whileDrawing(renderSome);sceneItems=function(){_moving=null;return _sciC0.apply(this,arguments);};
 renderSome=function(ids){_moving={ids:new Set(ids),by:_spots.p===pg()?_spots.by:[]};try{return _rnsC0.apply(this,arguments);}finally{_moving=null;}};
+// What a page takes up, and the size of a picture, ask for the sockets of every cable: they are looked up once, too.
+const withSockets=f=>holding(function(){const was=_sockets;_sockets=was||new Map();try{return f.apply(this,arguments);}finally{_sockets=was;}}),_pxC0=pictureBox;pictureBox=withSockets(_pxC0);
 // Labels beside the devices belong to the picture.
-const _pbC0=pageBounds;pageBounds=holding(function(p){const b=_pbC0(p),o=[];if(b)for(const s of cordLabels(p).values())if(s.lead)o.push(s.at);return o.length?unionBox([b,...o]):b;});
+const _pbC0=pageBounds;pageBounds=withSockets(function(p){const b=_pbC0.apply(this,arguments),o=[];if(b)for(const s of cordLabels(p).values())if(s.lead)o.push(s.at);return o.length?unionBox([b,...o]):b;});
 
 // A control without effect would be a riddle: the choice of arrow tips rests while only cords are selected.
 const _ciC1=ctxItems;ctxItems=function(){const it=_ciC1.apply(this,arguments),es=selEdges();return es.length&&!selNodes().length&&es.every(e=>isCord(e))?it.filter(x=>x.id!=='astart'&&x.id!=='aend'):it;};
 const _rpC1=renderProps;renderProps=function(){_rpC1.apply(this,arguments);const es=selEdges(),p=pg(),end=$('#propBody [data-k="style.end"]');if(!end||!es.length||selNodes().length||!es.every(e=>isCord(e,p)))return;
-  $$('#propBody [data-k="style.start"],#propBody [data-k="style.end"]').forEach(x=>{x.disabled=true;});const row=end.closest('.row2');if(row)row.insertAdjacentHTML('afterend','<p class="muted" style="margin:0">A cable between two ports has no arrow tips.</p>');};
+  $('#propBody').querySelectorAll('[data-k="style.start"],[data-k="style.end"]').forEach(x=>{x.disabled=true;});const row=end.closest('.row2');if(row)row.insertAdjacentHTML('afterend','<p class="muted" style="margin:0">A cable between two ports has no arrow tips.</p>');};
 
 /* ============================== PORTS UNDER THE POINTER ============================== */
 // A new cable between two sockets is a cord: it hangs in a curve and has no arrow tips. Its interfaces are those of its
@@ -11672,10 +11900,10 @@ function hlRole(n){const d=n.data||{};if(d.role&&HL_ROLE_SET.has(d.role))return 
 const HL_HOSTISH=new Set(['hypervisor','server','nas']);
 const hlIsGuestRole=r=>r==='vm'||r==='container';
 /* ---------- canvas: optional line width = link speed, and VLANs from switch-port settings ---------- */
-// Optional: draw each link with a width from its speed (page setting speedWidth). The style is
-// swapped for the call and restored in finally, so the document is not modified.
+// Optional: draw each link with a width from its speed (page setting speedWidth). A copy is drawn: the ways of the cables may be worked out
+// in the middle of it, and they go by the width in the document.
 const _emH0=edgeMarkup;edgeMarkup=function(e,p){const P=p||pg();const sp=e&&e.data&&e.data.speed;
-  if(sp&&P&&P.settings&&P.settings.speedWidth&&HL_SPEED_CANVAS[sp]){const o=e.style.sw;e.style.sw=HL_SPEED_CANVAS[sp];try{return _emH0.apply(this,arguments);}finally{e.style.sw=o;}}return _emH0.apply(this,arguments);};
+  if(sp&&P&&P.settings&&P.settings.speedWidth&&HL_SPEED_CANVAS[sp])return _emH0.call(this,Object.assign({},e,{style:Object.assign({},e.style,{sw:HL_SPEED_CANVAS[sp]})}),...[].slice.call(arguments,1));return _emH0.apply(this,arguments);};
 // VLANs set on a port (portInfo), a numbered one or that of an interface: untagged plus tagged.
 function hlPortVlans(n,port){if(!n||!port||!/^(p\d+|if:.+)$/.test(port))return null;const pi=n.portInfo&&n.portInfo[port];if(!pi)return null;const s=new Set();
   parseVlans(pi.untagged).forEach(v=>s.add(v));const tg=parseVlans(pi.tagged||'');tg.forEach(v=>s.add(v));if(!s.size)return null;return{set:s,trunk:tg.size>0,native:pi.untagged||''};}
@@ -13884,8 +14112,9 @@ function openNote(){const s=showSection('Details'),t=s&&s.querySelector('[data-k
 function propsLater(){if(propsDirty)return;propsDirty=true;queueMicrotask(()=>{if(propsDirty){propsDirty=false;renderProps();}});}
 const _cmZp0=commit;commit=function(){if(document.getElementById('tagSec'))try{syncVlans();}catch(_){}const r=_cmZp0.apply(this,arguments);propsLater();return r;};
 // Position, size, angle and the tick box for the details change before anything is recorded: they follow with every frame.
-const LIVE_FIELDS=['x','y','w','h','rot','data.show'].map(k=>`#propBody [data-s="n"][data-k="${k}"]`).join();
-function followFields(){const L=sel.size?$$(LIVE_FIELDS):[];if(!L.length)return;const ns=selNodes();for(const el of L){if(el.type==='checkbox'){el.checked=detailsShown(ns);continue;}const v=common(ns,el.dataset.k);if(v!==undefined)putValue(el,String(v));}}
+// They are looked for in the panel alone, because the canvas has thousands of parts.
+const LIVE_FIELDS=['x','y','w','h','rot','data.show'].map(k=>`[data-s="n"][data-k="${k}"]`).join();
+function followFields(){const box=sel.size&&$('#propBody'),L=box?[...box.querySelectorAll(LIVE_FIELDS)]:[];if(!L.length)return;const ns=selNodes();for(const el of L){if(el.type==='checkbox'){el.checked=detailsShown(ns);continue;}const v=common(ns,el.dataset.k);if(v!==undefined)putValue(el,String(v));}}
 const _rndZp0=render;render=function(){const r=_rndZp0.apply(this,arguments);followFields();return r;};
 const _rndsZp0=renderSome;renderSome=function(){const r=_rndsZp0.apply(this,arguments);followFields();return r;};
 // A field that is left without a change of the diagram ("abc" as a width) goes back to the real value.

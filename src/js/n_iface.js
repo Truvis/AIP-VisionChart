@@ -61,7 +61,6 @@ function edgeNet(e,p=pg()){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById
       else{const va=[...A.set][0],vb=[...B.set][0];r.vlans=new Set([va]);if(va!==vb)r.mismatch=`VLAN ${va} ≠ ${vb}`;}}
     else if(A&&A.set.size){r.vlans=A.set;r.trunk=A.trunk;}else if(B&&B.set.size){r.vlans=B.set;r.trunk=B.trunk;}}
   if(r.vlans&&r.vlans.size)r.text=vlansText(r.vlans,r.trunk);if(r.mismatch)r.text=r.mismatch;return r;}
-const edgeCarries=(e,p,v)=>{const k=edgeNet(e,p);return!!(k.vlans&&k.vlans.has(String(v)));};
 // True when a shape is in VLAN v: a zone with that VLAN, an interface carrying it, or the shape's
 // own (or inherited) VLAN.
 function nodeCarries(n,p,v){v=String(v);if(n.kind==='container')return zoneVlan(n)===v;if(n.ifaces&&n.ifaces.some(i=>ifCarries(i).has(v)))return true;return isAsset(n)&&parseVlans(netOf(n,p).vlan||'').has(v);}
@@ -109,7 +108,8 @@ const _nm0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const m=_nm0
 const _rl0=renderLegend;renderLegend=function(){_rl0();const p=pg();if(!p.settings.vlanLines&&!hlVlan)return;const vl=allVlans();
   // Lines of the type WAN have a colour of their own, which is no VLAN.
   const wan=p.edges.filter(e=>e.data?.medium==='wan'&&/^#/.test(e.style.stroke||''));
-  const cnt=v=>p.edges.filter(e=>edgeCarries(e,p,v)).length;const rows=vl.filter(v=>cnt(v)||hlVlan===v);
+  // What each line carries is asked once, and not for every VLAN again.
+  const nets=p.edges.map(e=>edgeNet(e,p).vlans).filter(Boolean),cnt=v=>nets.filter(s=>s.has(String(v))).length;const rows=vl.filter(v=>cnt(v)||hlVlan===v);
   const h=`<div class="lh" style="${legendEl.hidden?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>Lines by VLAN</b></div>
     ${rows.map(v=>`<button class="lrow" data-vl="${esc(v)}" aria-pressed="${hlVlan===v}" style="${hlVlan===v?'background:var(--accent-2)':''}"><span class="dot" style="background:${vlanColor(v)};border-color:${vlanColor(v)}"></span><span>${esc(typeof tagText==='function'&&tagOf(vlanGroup(),v)?tagText(vlanGroup(),tagOf(vlanGroup(),v)):'VLAN '+v)}</span><span class="n">${cnt(v)}</span></button>`).join('')||'<p class="muted" style="margin:4px 0 0">No lines carry a VLAN yet.</p>'}
     ${[...new Set(wan.map(e=>e.style.stroke))].slice(0,3).map(c=>`<div class="lrow lgwan"><span class="dot" style="background:${esc(c)};border-color:${esc(c)}"></span><span>Internet connection (WAN)</span><span class="n">${wan.filter(e=>e.style.stroke===c).length}</span></div>`).join('')}

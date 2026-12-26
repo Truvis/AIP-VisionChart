@@ -284,13 +284,19 @@ const TRIM={arrow:.8,triangle:1,diamond:1.2,odiamond:1.2,circle:.8,ocircle:.8};
 const mctx=document.createElement('canvas').getContext('2d');
 const FONTS={sans:'var(--f-ui)',mono:'var(--f-mono)',cond:'var(--f-cond)',serif:'Georgia,Cambria,serif'};
 const MFONT={sans:'"IBM Plex Sans",system-ui,sans-serif',mono:'"IBM Plex Mono",ui-monospace,monospace',cond:'"IBM Plex Sans Condensed","Arial Narrow",sans-serif',serif:'Georgia,Cambria,serif'};
-let mfont='';function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;if(f!==mfont)mctx.font=mfont=f;return mctx.measureText(t).width;}
+// Widths are remembered, because every redraw asks for those of all labels again. They depend on the text and the font only; while a font is
+// loading none is kept, and when one has been loaded all are forgotten.
+let mfont='';const _widths=new Map();function measure(t,fs,bold,fam){const f=`${bold?600:400} ${fs}px ${MFONT[fam]||MFONT.sans}`;let M=_widths.get(f);if(!M){if(_widths.size>200)_widths.clear();_widths.set(f,M=new Map());}let w=M.get(t);if(w!==undefined)return w;
+  if(f!==mfont)mctx.font=mfont=f;w=mctx.measureText(t).width;if(!document.fonts||document.fonts.status==='loaded'){if(M.size>5000)M.clear();M.set(t,w);}return w;}
 // Wrapped lines are remembered: measuring text is the slowest part of building a shape's markup, and
 // labels rarely change between redraws. The memo is dropped when it grows large and when a font
 // finishes loading, because every width changes then.
 const _wrapMemo=new Map();
-try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();_names=new WeakMap();if(typeof requestRender==='function')requestRender();});}catch(_){}
+try{document.fonts.addEventListener('loadingdone',()=>{_wrapMemo.clear();_widths.clear();_names=new WeakMap();if(typeof requestRender==='function')requestRender();});}catch(_){}
 function wrap(text,maxW,fs,bold,fam){const k=`${maxW}|${fs}|${bold?1:0}|${fam||''}|${text??''}`;let r=_wrapMemo.get(k);if(!r){r=wrapText(text,maxW,fs,bold,fam);if(_wrapMemo.size>20000)_wrapMemo.clear();_wrapMemo.set(k,r);}return r.slice();}
+// For the tests: forget what is remembered between redraws, so that a picture can be compared with one from nothing. A file that remembers
+// something of its own adds to it in the same way.
+window.forgetAll=(was=>()=>{if(was)was();_widths.clear();_wrapMemo.clear();_names=new WeakMap();})(window.forgetAll);
 // Word-wrap text into lines that fit maxW (explicit newlines are kept; overlong words are split).
 // A word may stick out a little: "dc01.example.org" is easier to read whole.
 function wrapText(text,maxW,fs,bold,fam){return wrapWith(text,maxW,fs,s=>measure(s,fs,bold,fam),1.15);}
@@ -584,7 +590,7 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
   let dash=dashOf(s.dash);
   // Animated "flow" dashes are an editor effect; exports keep a static dash.
   const flow=(s.flow)&&!forExport;if(flow&&!dash)dash='10 8';
-  let m='';
+  let m='',first='',place=null,named=false;const whole=m=>`<g${forExport?'':` class="ed" data-eid="${e.id}"${editable(e,p)?'':' pointer-events="none"'}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`,drawnAs=m=>{if(!forExport)_look=named?null:lookOf(g,cuts,place);return m;};
   if(edgePart!=='text'&&(d||faint)){
   // Invisible hit path, 16 screen pixels wide at any zoom (non-scaling stroke), so thin lines are easy
   // to click and zooming does not change the markup.
@@ -594,44 +600,56 @@ function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
   if(s.halo)m+=`<path d="${d+faint}" style="fill:none;stroke:${color};stroke-opacity:.18;stroke-width:${r1(sw+7*k)};stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
   if(faint)m+=`<path d="${faint}" style="fill:none;stroke:${color};stroke-width:${r1(sw*.6*10)/10};stroke-opacity:.38;stroke-linejoin:round" pointer-events="none"/>`;
   if(d)m+=`<path d="${d}"${flow?' class="flow"':''} style="fill:none;stroke:${color};stroke-width:${sw};${dash?`stroke-dasharray:${dash};`:''}stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
-  if(edgePart==='under')return`<g${forExport?'':` class="ed" data-eid="${e.id}"${editable(e,p)?'':' pointer-events="none"'}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`;
+  if(edgePart==='under')return drawnAs(whole(m));
   m+=arrowHead(s.end,tipE,dEnd,szE,color,edge(szE))+arrowHead(s.start,tipS,dStart,szS,color,edge(szS));
   if(cord)for(const q of cord.plugs)m+=`<circle cx="${r1(q.x)}" cy="${r1(q.y)}" r="${r1(q.r)}" style="fill:${color};stroke:none" pointer-events="none"/>`;
-  }if(edgePart==='under')return'';if(edgePart!=='line'){
+  }if(edgePart==='under')return'';if(edgePart==='both'){first=whole(m);m='';}if(edgePart!=='line'){
   if(cord)for(const q of cord.nums)m+=`<text x="${r1(q.x)}" y="${r1(q.y)}" text-anchor="middle" style="font:500 ${r1(q.fs)}px var(--f-mono);fill:var(--d-muted);paint-order:stroke;stroke:var(--d-label-bg);stroke-width:${r1(q.fs*.4)}px;stroke-linejoin:round" pointer-events="none">${esc(q.t)}</text>`;
   const lines=[];if(e.label)lines.push(...String(e.label).split('\n'));const proto=e.data?.proto;const att=e.data?.attack;
   // Interface label placed a short way along the edge from one end (for example Gi1/0/1).
-  const ifl=(txt,fromEnd)=>{const q=nameSpot(txt,e,p,g.pts,fromEnd,sw);return q?textBlock([txt],q.x,q.y+3.5,10,'var(--d-muted)',{mono:true,halo:true}):'';};
+  const ifl=(txt,fromEnd)=>{if(txt)named=true;const q=nameSpot(txt,e,p,g.pts,fromEnd,sw);return q?textBlock([txt],q.x,q.y+3.5,10,'var(--d-muted)',{mono:true,halo:true}):'';};
   m+=ifl(e.data?.sport,false)+ifl(e.data?.tport,true);
   let noteAt=null;
   // Edge label: text lines, protocol and ATT&CK ids in a pill at labelPos (fraction of the length), or where labelSpot
   // puts it.
-  if(lines.length||proto||att){const spot=labelSpot(e,p,g);if(spot.flag){m+=flagMarkup([...lines,proto,att].filter(Boolean).join(' · '),spot,color,col(s.text,'text'));}else{const at=spot.k?{x:0,y:0}:spot;const fs=s.fs||11;const tc=col(s.text,'text');if(spot.lead)m+=leadMarkup(spot,color);if(spot.k)m+=`<g transform="translate(${r1(spot.x)} ${r1(spot.y)}) scale(${spot.k})">`;
+  if(lines.length||proto||att){const spot=place=labelSpot(e,p,g);if(spot.flag){m+=flagMarkup([...lines,proto,att].filter(Boolean).join(' · '),spot,color,col(s.text,'text'));}else{const at=spot.k?{x:0,y:0}:spot;const fs=s.fs||11;const tc=col(s.text,'text');if(spot.lead)m+=leadMarkup(spot,color);if(spot.k)m+=`<g transform="translate(${r1(spot.x)} ${r1(spot.y)}) scale(${spot.k})">`;
     const all=[...lines.map(t=>({t,mono:false})),...(proto?[{t:proto,mono:true}]:[]),...(att?[{t:att,mono:true,red:true}]:[])];
     const tw=Math.max(...all.map(l=>l.mono?l.t.length*(fs-1)*.6:measure(l.t,fs,true)))+12,th=all.length*fs*1.25+6;
     const own=forExport?'':' class="elb"';m+=`<rect${own} x="${r1(at.x-tw/2)}" y="${r1(at.y-th/2)}" width="${r1(tw)}" height="${r1(th)}" rx="4" style="fill:var(--d-label-bg);fill-opacity:.94;stroke:${color};stroke-opacity:.25"/>`;
     noteAt=spot.k?[spot.x+(tw/2-5)*spot.k,spot.y-th/2*spot.k-7]:[at.x+tw/2-5,at.y-th/2-7];let y=at.y-th/2+3+fs*.95;for(const l of all){if(String(l.t).trim())m+=`<text${own} x="${r1(at.x)}" y="${r1(y)}" text-anchor="middle" style="font:${l.mono?'400':'600'} ${l.mono?fs-1:fs}px ${l.mono?'var(--f-mono)':'var(--f-ui)'};fill:${l.red?'#dc4a4a':l.mono?'var(--d-muted)':tc}">${esc(l.t)}</text>`;y+=fs*1.25;}if(spot.k)m+='</g>';}}
   if(noteOf(e)){if(!noteAt){const at=pointAt(g.pts,e.labelPos??.5);noteAt=[at.x-6,at.y-6];}m+=noteMark(e,p,...noteAt,forExport);if(!forExport)m+=`<title>${esc('Note: '+noteOf(e).slice(0,600))}</title>`;}
-  if(!m)return'';}
-  const lock=!forExport&&!editable(e,p);
-  return`<g${forExport?'':` class="ed" data-eid="${e.id}"${lock?' pointer-events="none"':''}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`;
+  if(first){_both={line:first,text:m&&whole(m)};return drawnAs(_both.all=first+_both.text);}if(!m)return'';}
+  return drawnAs(whole(m));
 }
 
 /* cables plugged into a faceplate */
 // What they need, filled in by yc_cords.js: which cables lie in front of the devices, whether such a cable has a way of its
-// own that must not be led around the devices, how it looks, where its label goes, and the names of devices under these
-// cables, as [id, markup].
+// own that must not be led around the devices, how it looks, where its label goes (cordSpot: the box of it, when that has been worked out),
+// and the names of devices under these cables, as [id, markup].
 function inFront(e,p){return false;}
 function ownWay(e,p){return false;}
 function cordLook(e,p,g){return null;}
 // Does a part of it lie under a shape that is neither a faceplate nor a rack device?
 function sunkWay(e,p){return false;}
 function labelSpot(e,p,g){return pointAt(g.pts,e.labelPos??.5);}
+function cordSpot(e,p){return null;}
 function frontNames(p,cables,forExport){return[];}
 // They are drawn in two goes, all lines and then everything written on them, so that no cable crosses out the label of
-// another. edgePart tells edgeMarkup which part is wanted ('' = the whole cable, 'under' = what a shape covers).
-let edgePart='';
-function frontItem(e,part,p,forExport,z,hops){edgePart=part;try{return[part==='line'?e.id:e.id+' '+part,itemMarkup(e,p,forExport,z,hops)];}finally{edgePart='';}}
+// another. edgePart tells edgeMarkup which part is wanted ('' = the whole cable, 'under' = what a shape covers, 'both' = the line and
+// what is written on it, each on its own in _both: they need the same preparation).
+let edgePart='',_both=null;
+// _look: what the last connector was drawn from, for keptItems() in e_app.js, or null when it has to be drawn again in any case, because the names
+// at its ends make room for other cables. at: all places on the page (x, y, x, y, …), rest: whatever else its way, the pieces that are drawn
+// in another way and the place of its label say. Numbers of its own, so that nothing can change them later.
+let _look=null;
+function lookOf(g,cuts,spot){const at=[],rest=[g.r==null?'':Math.round(g.r*1e4),g.pts.length,g.segs?g.segs.length:''],put=q=>{at.push(q.x,q.y);},box=b=>{at.push(b.x1,b.y1,b.x2,b.y2);};g.pts.forEach(put);if(g.segs)for(const s of g.segs)s.forEach(put);
+  if(cuts){rest.push('cut',cuts.thin.length,cuts.under.length);cuts.thin.forEach(box);cuts.under.forEach(box);}
+  if(spot){put(spot);rest.push('label',spot.k,spot.lw);if(spot.lead){rest.push(spot.lead.length);spot.lead.forEach(put);}if(spot.flag){rest.push(spot.flag.s,spot.flag.fs);put(spot.flag);}}return{at,rest:rest.join(),label:!!spot};}
+function frontItem(e,part,p,forExport,z,hops){edgePart=part;_look=null;try{return[part==='line'?e.id:e.id+' '+part,itemMarkup(e,p,forExport,z,hops),_look];}finally{edgePart='';}}
+// The line and the text of a cable in front. Should a wrapper of edgeMarkup have changed what they make together, or one of them have
+// failed, each is made on its own.
+function frontPair(e,p,forExport,z,hops){edgePart='both';_both=_look=null;let m,b,l;try{m=itemMarkup(e,p,forExport,z,hops);b=_both;l=_look;}finally{edgePart='';_both=null;}
+  return b&&m===b.all?[[e.id,b.line,l],[e.id+' text',b.text,l]]:[frontItem(e,'line',p,forExport,z,hops),frontItem(e,'text',p,forExport,z,null)];}
 
 /* full scene markup for a page (used for canvas, export, thumbnails) */
 // Render a page as three markup layers the canvas stacks: containers, edges, other nodes (hidden
@@ -642,7 +660,7 @@ function sceneParts(p,forExport,z=1){const s=sceneItems(p,forExport,z),j=a=>a.ma
 // odd value must never leave the whole canvas empty, least of all after a reload.
 const _undrawn=new Set();
 function itemMarkup(o,p,forExport,z,hops){const node=!!o.kind;try{return node?nodeMarkup(o,p,forExport):edgeMarkup(o,p,forExport,z,hops);}
-  catch(err){if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
+  catch(err){_look=null;if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
     return`<g${forExport?'':` class="nd" data-nid="${esc(o.id)}"`} transform="translate(${+o.x||0} ${+o.y||0})"><path d="M0 0H${w}V${h}H0ZM0 0L${w} ${h}M${w} 0L0 ${h}" style="fill:var(--d-label-bg);stroke:var(--danger);stroke-dasharray:4 3"/></g>`;}}
 // The same layers as lists of [id, markup], which lets the editor replace only what changed.
 // Where the interface name of one end goes: a little way along the cable. When several named cables leave the same
@@ -666,41 +684,72 @@ function namePos(e,p,P,L,node,txt,w){const near=Math.min(.45*L,22);if(!node)retu
   return Math.min(far,near+(Math.abs(pointAt(P,near/L).dx)>.5?w+7:13)*Math.max(0,[...new Set(all.map(m=>m.txt))].indexOf(txt)));}
 // The middle of an interface name: beside its cable, however long the name and wide the line.
 function nameSpot(txt,e,p,pts,fromEnd,sw=1.75){if(!txt)return null;const P=fromEnd?[...pts].reverse():pts,L=polyLen(P);if(L<40)return null;const w=measure(txt,10,false,'mono'),at=namePos(e,p,P,L,(fromEnd?e.t:e.s).id,txt,w);if(at==null)return null;const q=pointAt(P,at/L),nx=-q.dy,ny=q.dx,s=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1,off=(5+Math.abs(ny)*5+Math.abs(nx)*w/2+Math.max(0,sw-2)/2)*s;return{x:q.x+nx*off,y:q.y+ny*off,w,h:12};}
-function sceneItems(p,forExport,z=1){_cbCache.k='';_ends.p=null;
+// kept: what is on the canvas already and has at most moved (keptItems in e_app.js), instead of its markup.
+function sceneItems(p,forExport,z=1,kept=null){_cbCache.k='';_ends.p=null;
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
-  const prev=p.settings.jumps?[]:null;const back=[],top=[];for(const e of p.edges)if(visible(e,p))(inFront(e,p)?top:back).push(e);const draw=(L,front)=>L.map(e=>{const it=front?frontItem(e,'line',p,forExport,z,prev):[e.id,itemMarkup(e,p,forExport,z,prev)],m=it[1];if(m&&prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return it;});
-  endsAt('',p);const edges=[...draw(back),...top.filter(e=>sunkWay(e,p)).map(e=>frontItem(e,'under',p,forExport,z,null))],front=[...draw(top,true),...frontNames(p,top,forExport),...top.map(e=>frontItem(e,'text',p,forExport,z,null))],shapes=L=>L.map(n=>[n.id,itemMarkup(n,p,forExport)]),out={cont:shapes(cont),edges,front,nodes:shapes(other)};_ends.p=null;return out;
+  const prev=p.settings.jumps?[]:null,back=[],top=[],text=[],crossed=e=>{if(prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}};for(const e of p.edges)if(visible(e,p))(inFront(e,p)?top:back).push(e);
+  endsAt('',p);const edges=back.map(e=>{const k=kept&&kept.line(e);if(k)return k;_look=null;const it=[e.id,itemMarkup(e,p,forExport,z,prev),_look];if(it[1])crossed(e);return it;}),front=top.map(e=>{const[a,b]=kept&&kept.cord(e)||frontPair(e,p,forExport,z,prev);text.push(b);if(a[1])crossed(e);return a;});
+  for(const e of top)if(sunkWay(e,p))edges.push(kept&&kept.under(e)||frontItem(e,'under',p,forExport,z,null));front.push(...frontNames(p,top,forExport),...text);
+  const shapes=L=>L.map(n=>kept&&kept.shape(n)||[n.id,itemMarkup(n,p,forExport)]),out={cont:shapes(cont),edges,front,nodes:shapes(other)};_ends.p=null;return out;
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
 // layout.
 function labelBox(n){const b=bareBox(n),d=detailsBox(n);return d?unionBox([b,d]):b;}
 function bareBox(n){const b=nodeBox(n);let extra=0;if(['icon','iso','image'].includes(n.kind)||n.type==='actor'){extra=(n.label?((wrap(n.label,Math.max(110,n.w*1.9),n.style.fs||12,true).length)*(n.style.fs||12)*1.25+8):0)+metaLines(n).length*13;}
   const tw=n.kind==='icon'?Math.max(110,n.w*1.9):n.w;return{x:Math.min(b.x,b.x+b.w/2-tw/2),y:b.y-((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0),w:Math.max(b.w,tw),h:b.h+extra+((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0)};}
-const boxOf=P=>{const X=P.map(q=>q.x),Y=P.map(q=>q.y),x=Math.min(...X),y=Math.min(...Y);return{x,y,w:Math.max(...X)-x,h:Math.max(...Y)-y};};
+const boxOf=P=>{let x=Infinity,y=Infinity,X=-Infinity,Y=-Infinity;for(const q of P){x=Math.min(x,q.x);y=Math.min(y,q.y);X=Math.max(X,q.x);Y=Math.max(Y,q.y);}return{x,y,w:X-x,h:Y-y};};
 // What stands outside the outline of a shape, as boxes on the page: its name with the details below it, the row of STRIDE letters
 // and techniques, and its tags.
 function outerBoxes(n,p){const out=[],add=(x,y,w,h)=>out.push(boxOf([[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([a,b])=>local2world(n,a,b)))),name=nameBox(n.rot?Object.assign({},n,{rot:0}):n),row=badgeRow(n,p),tags=chipRow(n,p).w;
   if(name)add(name.x-n.x,name.y-n.y,name.w,name.h);if(row)add(row.x,-17,row.w,14);if(tags){const y=n.kind==='container'?zoneChipsY(n):0;add(n.w-tags-(y?8:0),y-21,tags,15);}return out;}
 // The label of a connector as a box on the page, or null.
-function labelPlace(e,p){const z=cableLabel(e,p);if(!z)return null;const s=labelSpot(e,p,edgeGeom(e,p));if(s.at)return s.at;const k=s.k||1;return{x:s.x-z.w*k/2,y:s.y-z.h*k/2,w:z.w*k,h:z.h*k};}
+function labelPlace(e,p){const at=e.label&&cordSpot(e,p);if(at)return at;const z=cableLabel(e,p);if(!z)return null;const s=labelSpot(e,p,drawnGeom(e,p));if(s.at)return s.at;const k=s.k||1;return{x:s.x-z.w*k/2,y:s.y-z.h*k/2,w:z.w*k,h:z.h*k};}
 // How far the name, the marks and the label of an item can stand outside of its outline at most. Mostly far less.
 function reachOf(o,p){const d=o.data||{},s=o.style||{},len=(...L)=>L.reduce((a,x)=>a+String(x||'').length,0);if(!o.kind)return 200+9*Math.max(1,(s.fs||11)/13)*len(o.label,d.proto,d.attack,d.sport,d.tport)+(d.vlan||d.sif||d.tif||p.settings.vlanLines||(o.tags||[]).length?500:0);
   return 80+Math.max(13,s.fs||0)*.7*(len(o.label,d.attack,s.tag)+(d.stride?18:0)+(detailsOn(o)?len(d.host,d.ip,d.os,d.vlan)+12:0)+(TG().some(g=>g.chips)?60:0));}
-// { box: the outlines and lines of a page, near: the items whose names, marks and labels can reach beyond it }, or null when nothing is
-// drawn. All others stand too far inside. This is asked for often, and what is written on an item takes time to work out.
-function pageEdge(p){const L=[];for(const o of[...p.nodes,...p.edges])if(visible(o,p)&&!tagHidden(o,p))L.push([o,o.kind?labelBox(o):boxOf(edgeGeom(o,p).pts)]);const B=unionBox(L.map(x=>x[1]));if(!B)return null;
-  return{box:B,near:L.filter(([o,b])=>{const r=reachOf(o,p);return b.x-r<B.x||b.y-r<B.y||b.x+b.w+r>B.x+B.w||b.y+b.h+r>B.y+B.h;}).map(x=>x[0])};}
-// What a page takes up on the canvas, for the view and the overview map. Pictures are measured as well (inkBoxes).
-function pageBounds(p){const own=_ends.p!==p,E=pageEdge(p);if(!E)return null;const out=[E.box];
-  // An item that cannot be drawn (itemMarkup) has no marks either.
-  for(const o of E.near)try{if(o.kind)out.push(...outerBoxes(o,p));else out.push(labelPlace(o,p)||E.box);}catch(_){}
-  if(own)_ends.p=null;return unionBox(out);}
+// { box: the outlines and lines of a page, near: the items whose names, marks and labels can reach beyond it, as [item, its own box] }, or
+// null when nothing is drawn. All others stand too far inside. This is asked for often, and what is written on an item takes time to work out.
+function pageEdge(p){const L=[];for(const o of[...p.nodes,...p.edges])if(visible(o,p)&&!tagHidden(o,p))L.push([o,o.kind?labelBox(o):boxOf(drawnGeom(o,p).pts)]);const B=unionBox(L.map(x=>x[1]));if(!B)return null;
+  return{box:B,near:L.filter(([o,b])=>{const r=reachOf(o,p);return b.x-r<B.x||b.y-r<B.y||b.x+b.w+r>B.x+B.w||b.y+b.h+r>B.y+B.h;})};}
+// What a page takes up on the canvas, for the view and the overview map. Pictures are measured as well (pictureBox).
+function pageBounds(p,E){const own=_ends.p!==p;endsAt('',p);try{E=E||pageEdge(p);if(!E)return null;const out=[E.box];
+    // An item that cannot be drawn (itemMarkup) has no marks either.
+    for(const x of E.near)try{const o=x[0];if(o.kind)out.push(...(x[2]=outerBoxes(o,p)));else{x[2]=labelPlace(o,p);out.push(x[2]||E.box);}}catch(_){}
+    return unionBox(out);}finally{if(own)_ends.p=null;}}
 // Where there is ink: one box on the page for each piece of markup, measured by the browser, or null for a piece that draws nothing.
 // Whatever stands outside of its shape is in it (names, badges, tags, notes, labels), so that no picture cuts anything off.
 function inkBoxes(parts){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('aria-hidden','true');s.style.cssText='position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;visibility:hidden';
   // A photo counts with its frame. Without its data it is not decoded once more.
   s.innerHTML=parts.map(m=>`<g>${m.replace(/ href="data:[^"]*"/g,'')}</g>`).join('');document.body.appendChild(s);
   try{return[...s.children].map(g=>{const b=g.getBBox();return b.width||b.height?{x:b.x,y:b.y,w:b.width,h:b.height}:null;});}finally{s.remove();}}
+
+// How far the ink of an item can reach, as a box on the page, or null when that is not known closely. b: its outline or its way, written:
+// what pageBounds() found out about it. Known for what a page with many cables is full of: devices in a rack, and connectors. The marks of
+// a device (criticality, link, colour) stand out less than 9 px, and the browser may need a little more room for a text than measure().
+// Some widths are only counted by the number of letters (protocol, techniques, tags): too little for Chinese, Japanese and other wide
+// letters, so an item with such a text is always measured.
+const WIDE_TEXT=/[^\x20-\u024f\u2010-\u2026]/;
+function inkReach(o,b,written,p){const L=[],add=(b,m,n=m)=>L.push({x:b.x-m,y:b.y-n,w:b.w+2*m,h:b.h+2*n});
+  if(o.kind){if(o.kind!=='rackdev'||o.rot||o.w<160||o.h<14||WIDE_TEXT.test([o.data&&o.data.attack,...chipRow(o,p).show.map(c=>c.txt)].join('')))return null;const N=rackName(o);add(nodeBox(o),9);if(N)add({x:o.x+N.box.x,y:o.y+N.box.y,w:N.box.w,h:N.box.h},N.box.h/2+N.box.w*.05);for(const q of written)add(q,6);return unionBox(L);}
+  // A line: its tips, plugs and the numbers beside its sockets, a name at each end, and how far a curve bulges out between two of its points.
+  const g=drawnGeom(o,p),s=o.style||{},sw=Math.max(+s.sw||1.75,p.settings.speedWidth?7:0)+1.5,d=shownData(o,p);if(WIDE_TEXT.test([d.proto,d.attack].join('')))return null;let m=11+sw*2.7;
+  for(const k of['s','t']){const f=socketAt(o,k,p);if(f&&f.n&&f.n.kind!=='rackdev')m=Math.max(m,f.q.h+20);}
+  if(d.sport||d.tport)m=Math.max(m,18+sw+1.05*Math.max(...[d.sport,d.tport].map(t=>t?measure(t,10,false,'mono'):0)));
+  if(g.segs)m+=Math.max(...g.segs.map(([a,b,c,e])=>{const D=Math.max(Math.hypot(a.x-2*b.x+c.x,a.y-2*b.y+c.y),Math.hypot(b.x-2*c.x+e.x,b.y-2*c.y+e.y));return Math.min(D*.05,3+D*.003);}));
+  // Its text stands 6 px inside of the label, but a flag is nothing but text. The mark of a note hangs over the corner.
+  add(b,m);if(written){const q=labelSpot(o,p,g),n=noteOf(o)?13:q.flag?5:1;add(written,n+Math.max(0,written.w*.05-5),n+(s.fs||11)*.3);if(q.lead)add(boxOf(q.lead),1);}
+  return unionBox(L);}
+// The box of a picture: what the page takes up, and all ink outside of that. all: [id, markup] of everything on the page. Only the browser
+// knows where ink is, but to ask it for every socket and number in a rack takes longer than to draw them. So it is asked for what can
+// decide about the size: whatever may reach the edge. pad: the margin that comes to it.
+function pictureBox(p,all,pad){const E=pageEdge(p);if(!E)return null;const B=pageBounds(p,E),X=B.x+B.w,Y=B.y+B.h,near=new Set(),most=new Set(),of=(x,S)=>S.has(x[0].split(' ')[0]);
+  const own=_ends.p!==p;for(const[o,b,written]of E.near){near.add(o.id);let r=null;if(written!==undefined)try{r=inkReach(o,b,written,p);}catch(_){}if(!r||!(r.x>B.x+.01&&r.y>B.y+.01&&r.x+r.w<X-.01&&r.y+r.h<Y-.01))most.add(o.id);}if(own)_ends.p=null;
+  // The numbers of the units in a rack are one column inside its frame: the first and the last of them say as much as all.
+  const units=/(<text [^>]*;opacity:\.7">\d+<\/text>)(?:<text [^>]*;opacity:\.7">\d+<\/text>)+(?=<text [^>]*;opacity:\.7">1<\/text>)/g,ink=L=>L.length?inkBoxes([L.map(x=>x[1]).join('').replace(units,'$1')])[0]:null,L=all.filter(x=>of(x,near)),l=L.filter(x=>of(x,most));let C=ink(l),b=unionBox([B,C].filter(Boolean));
+  // The browser gives a box as its corner and its size, both rounded, and the size of a picture is a whole number. Where a hair decides about
+  // that number, the corner has to be that of everything, not only of what was measured.
+  const hair=(x,w)=>{const v=b[w]+pad*2;return Math.abs(v-Math.round(v))<1e-3&&C&&C[x]>B[x]+.01&&C[x]+C[w]>B[x]+B[w]-.01;};
+  if(l.length<L.length&&(hair('x','w')||hair('y','h'))){C=ink(L);b=unionBox([B,C].filter(Boolean));}return b;}
 
 /* line jumps, tables, colour-by */
 // Intersection of segments ab and cd, or null: used to find where edges cross for line hops.

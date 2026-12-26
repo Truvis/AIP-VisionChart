@@ -57,6 +57,8 @@ points, with the number of times each is reassigned (counting `name = function` 
 
 Conventions that keep this manageable:
 
+- A wrapper that draws something differently draws a copy and never changes the item of the document, not even for the length of the
+  call: the ways of the cables may be worked out in the middle of it.
 - A wrapper always calls the previous version. Use `_x0.apply(this, arguments)` when the
   arguments pass through unchanged.
 - A wrapper that changes how something is drawn copies the object first
@@ -105,8 +107,8 @@ fields are listed at the top of `hl_model.js`.
 
 Rendering is string-based. `render()` (in `e_app.js`) asks `sceneItems()` (in `d_core.js`) for the
 markup of every item in four layers: containers, edges, the other nodes, and in front of them the cables
-that are plugged into a faceplate. `patchLayer()` keeps the element of each item whose markup is unchanged
-and replaces the others in the SVG layer groups `gContainers`, `gEdges`, `gNodes` and `gFront`, inside the viewport group `#vp`, whose transform is the page view
+that are plugged into a faceplate. `patchLayer()` keeps the element of each item whose markup is unchanged,
+changes only the place of a shape that was moved and replaces the others in the SVG layer groups `gContainers`, `gEdges`, `gNodes` and `gFront`, inside the viewport group `#vp`, whose transform is the page view
 (pan x / y, zoom z). Do not change those elements from elsewhere: the next redraw would not notice.
 
 Callers never render directly. They ask for the least that is enough, and one `requestAnimationFrame`
@@ -116,6 +118,7 @@ does the most that was asked for:
 |---|---|---|
 | `requestRender()` | everything whose markup changed | any change to the model |
 | `requestRender(ids)` | these items and the connectors attached to them | the frames of a drag |
+| `requestRender(ids, true)` | the same, but what only moved keeps its elements | the frames of a drag in which nothing but places changes |
 | `requestView()` | transform, grid, overlay, overview map frame, rulers | pan and zoom |
 | `requestOverlay()` | selection chrome only | hover, selection, marquee |
 
@@ -123,23 +126,36 @@ Markup must not depend on the zoom, or panning and zooming would need a redraw. 
 connectors use `vector-effect="non-scaling-stroke"` for that reason, and the numbers on ports are always there but
 shown by classes on the SVG (`pz0`, `pz1`… in `wp_ports.js`) once the zoom makes them readable.
 
+While shapes are dragged, what moves as a whole is not drawn again (`keptItems()` in `e_app.js`). A shape gets another place. The markup of
+a connector holds places on the page, so its element is shifted with a `transform` until the full redraw at the end of the drag, provided
+that everything it was drawn from (`_look`: its way, what covers it, the place of its label) lies as it did, only elsewhere. Connectors
+with names at their ends and shapes with badges are always drawn again, because these make room for other cables, and so is
+everything when a shape comes into a zone or leaves one. Whatever makes the drawing depend on the place of an item in a new way
+has to be looked at there. The markup in `drawn` is that of the place where the element was made.
+
 A cable that is plugged into a faceplate has an `edgeGeom()` of its own (`yc_ways.js`), because it lies in front of the devices and must
 not look as if it were plugged into anything else. Between two devices above each other it runs between the columns of sockets, also
 across the devices in between, each cable in a lane of its own (`layCords`). Any other cable whose plain way would cross ports is led
-around them through the seams between the devices (`detour`, `spreadLegs`). Where there is no way around, and where bends were set by hand,
+around them through the seams between the devices (`waysAround`, `spreadLegs`). Where there is no way around, and where bends were set by hand,
 the pieces over ports are drawn thin and translucent (`cutsOf`); a shape that is no device covers the cable as it covers any line. Nothing
 of this is stored. The ways of a page are worked out together and kept in a plan (`planOf`), which finds out by itself what has moved.
+The next plan goes on from the last one: devices and cables that have not changed are the same objects in both, and what was found out
+about a cable is looked up again only where something near it has changed. The line itself is worked out when that cable is drawn
+(`drawnWay`), so a frame of a drag costs what moves. Whatever you add there must give the same plan as one made from nothing.
 
 The labels of these cables have no room on them in a rack. `cordLabels()` in `yc_cords.js` finds a place for each bundle, in the nearest
 free unit, beside the rack or as small flags at the sockets, unless `labelPos` was set by hand. Such a search is slow, so the places are
-remembered by what they depend on (`surroundings`): typing one label places one bundle again, dragging a rack none.
+remembered by what they depend on (`surroundings`): dragging a rack places no bundle again. Typing changes the surroundings of every
+bundle near that label; those that did not look where it stands keep their places as well (`_searched`).
 
 What a line is drawn with may differ from its style: a cord between two sockets has no arrow tips. The canvas and every export ask
 `tipsOf()`.
 
 Three lookups are remembered because they are asked for every item: items by id (`byId_`), the
 containers of a page (`containersOf`) and wrapped text (`wrap`). The first two check that they are still
-right on every use and are dropped when `docRev` changes, which every commit and full redraw raises.
+right on every use and are dropped when `docRev` changes, which every commit and full redraw raises. Widths of texts (`measure`) and the
+sockets of a faceplate (`portsSVG`) are kept by everything they depend on. `forgetAll()` empties what is remembered, so that the tests can compare
+a picture with one from nothing; a new memory has to join in.
 
 The same `nodeMarkup` / `edgeMarkup` functions produce exports. With `forExport = true` they
 leave out editor-only parts (data-nid hooks, hit areas, tooltips). `exportSVG` then replaces CSS
@@ -147,9 +163,11 @@ variables with their computed values (`resolveVars`), so the file looks the same
 browsers know: the outline of a text (`paint-order`) becomes a text of its own, and invisible areas have no colour.
 PNG is that SVG drawn onto a canvas with the embedded fonts inlined.
 
-The size of a picture is measured, not calculated: `inkBoxes()` lets the browser lay out the markup of all items that stand near the
-edge (`pageEdge()`), so names, badges, tags, notes and labels outside of their shapes are always in it. `pageBounds()` is the quick
-answer for the view and the overview map, which is asked for with every redraw: it counts the names, the badges, the tags and the
+The size of a picture is measured, not calculated: `pictureBox()` lets the browser lay out the markup of the items that stand near the
+edge (`pageEdge()`, `inkBoxes()`), so names, badges, tags, notes and labels outside of their shapes are always in it. That takes long for a
+rack full of sockets and numbers, so what cannot reach the edge is left out: `inkReach()` says how far the ink of a rack device or a
+connector can reach at most. Whoever draws something new outside of them has to look there; `quick-export.test.js` compares it with the
+real ink. `pageBounds()` is the quick answer for the view and the overview map, which is asked for with every redraw: it counts the names, the badges, the tags and the
 labels. What several items ask for while a page is drawn is kept in `_ends`: the way of each cable (`drawnGeom()`) and the cable
 ends at each shape (`endsAt()`). Do not look through all connectors for every shape.
 

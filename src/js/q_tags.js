@@ -43,10 +43,10 @@ function explicitVlans(item){return item.s&&item.t?parseVlans(item.data?.vlan):i
 let _hidMemo=null;
 // An item is hidden when every tag it has in some group is hidden; a connector is also hidden when
 // either end is. Memoised per render pass (cleared in render below).
-function tagHidden(item,p){if(!_hidMemo)_hidMemo=new Map();const key=p.id+'|'+item.id;if(_hidMemo.has(key))return _hidMemo.get(key);let h=false;
+function tagHidden(item,p){if(!_hidMemo)_hidMemo=new Map();let memo=_hidMemo.get(p);if(!memo)_hidMemo.set(p,memo=new Map());let h=memo.get(item.id);if(h!==undefined)return h;h=false;
   for(const g of TG()){if(!g.tags.some(t=>t.hidden))continue;const ids=itemTagIds(item,g,p);if(ids.length&&ids.every(id=>tagOf(g,id)?.hidden)){h=true;break;}}
   if(!h&&item.s&&item.t){const a=item.s.id&&nodeById(item.s.id,p),b=item.t.id&&nodeById(item.t.id,p);if((a&&tagHidden(a,p))||(b&&tagHidden(b,p)))h=true;}
-  _hidMemo.set(key,h);return h;}
+  memo.set(item.id,h);return h;}
 // Highlighted tag { g: group id, id }; VLAN highlights reuse setHlVlan from n_iface.js.
 let hlTag=null;   // {g,id}
 function setHlTag(g,id){if(g==='vlan'){setHlVlan(id||'');hlTag=id?{g,id:String(id)}:null;}else{hlTag=id?{g,id}:null;if(hlVlan)hlVlan='';requestRender();renderLegend();updateStatus();if(hlTag)toast(`Highlighting “${tagText(groupById(g),tagOf(groupById(g),id))}”. Esc clears it.`);}}
@@ -107,8 +107,9 @@ function newGroup(name){name=String(name||'').trim()||'New group';const g={id:ui
 function deleteTag(gid,id){const g=groupById(gid);if(!g)return;for(const p of doc.pages){for(const n of p.nodes)if(hasTag(n,g,id)&&!(g.kind==='vlan'&&n.kind==='container'))setTag(n,g,id,false);for(const e of p.edges)if(hasTag(e,g,id))setTag(e,g,id,false);}
   g.tags=g.tags.filter(t=>String(t.id)!==String(id));if(hlTag&&hlTag.g===gid&&hlTag.id===String(id))setHlTag(null,null);
   if(g.kind==='vlan'&&_discoverVlans().includes(String(id)))toast(`VLAN ${id} is still set on a zone or interface, so it will stay listed`);}
-// Items on a page that carry a tag.
-function tagCount(g,id,p=pg()){let k=0;for(const n of p.nodes)if(itemTagIds(n,g,p).includes(String(id)))k++;for(const e of p.edges)if(itemTagIds(e,g,p).includes(String(id)))k++;return k;}
+// Items on a page that carry a tag: for all tags of a group, as tag id -> number, and for one of them.
+function tagCounts(g,p=pg()){const N=new Map();for(const L of[p.nodes,p.edges])for(const o of L)for(const id of new Set(itemTagIds(o,g,p)))N.set(id,(N.get(id)||0)+1);return N;}
+function tagCount(g,id,p=pg()){return tagCounts(g,p).get(String(id))||0;}
 
 /* picker used by the toolbar popover, the right-click dialog */
 // Tag picker for the selection: each group's tags as toggle chips (partly applied tags marked) and
@@ -169,13 +170,13 @@ const _rpT1=renderProps;renderProps=function(){_rpT1.apply(this,arguments);const
 // one row per tag (colour, name, count on this page, show / hide, highlight, delete), and group
 // buttons to add a tag, show every hidden tag and select every tagged item. User groups can be
 // renamed or deleted; a button adds a new group.
-function tagsTabHTML(){syncVlans();const p=pg();
+function tagsTabHTML(){syncVlans();const p=pg(),N=new Map(TG().map(g=>[g,tagCounts(g,p)]));
   return TG().map(g=>`<div class="sec" data-tggroup-sec="${esc(g.id)}"><div class="tggh">${g.kind==='vlan'?`<h4 style="margin:0;flex:1">VLANs</h4>`:`<input type="text" data-tgname="${esc(g.id)}" value="${esc(g.name)}" aria-label="Group name"><button class="ibtn" data-tgdelgroup="${esc(g.id)}" title="Delete group" aria-label="Delete group">${I_DEL}</button>`}</div>
     <label class="chk"><input type="checkbox" data-tgopt="${esc(g.id)}|chips" ${g.chips?'checked':''}> Show as labels on shapes</label><label class="chk"><input type="checkbox" data-tgopt="${esc(g.id)}|legend" ${g.legend?'checked':''}> Show in legend</label>
     ${g.kind==='vlan'?`<label class="chk"><input type="checkbox" data-tgopt="vlan|lines" ${p.settings.vlanLines?'checked':''}> Colour lines by VLAN</label>`:''}
     <div>${g.tags.map(t=>`<div class="tgrow${t.hidden?' hid':''}" data-tgrow="${esc(g.id)}|${esc(t.id)}"><input type="color" value="${/^#[0-9a-f]{6}$/i.test(tagColor(g,t))?tagColor(g,t):'#3b74e0'}" data-tgcolor aria-label="Colour of ${esc(g.kind==='vlan'?'VLAN '+t.id+(t.name?' '+t.name:''):(t.name||t.id))}">
       <div style="display:flex;gap:4px;align-items:center;min-width:0">${g.kind==='vlan'?`<span class="vid">${esc(t.id)}</span>`:''}<input type="text" data-tgrename value="${esc(t.name)}" placeholder="Name" aria-label="Name" style="flex:1;min-width:0"></div>
-      <span class="n" title="Items on this page">${tagCount(g,t.id,p)}</span><button class="ibtn" data-tgeye aria-pressed="${!t.hidden}" title="${t.hidden?'Show':'Hide'}" aria-label="${t.hidden?'Show':'Hide'}">${t.hidden?I_EYEX:I_EYE}</button>
+      <span class="n" title="Items on this page">${N.get(g).get(String(t.id))||0}</span><button class="ibtn" data-tgeye aria-pressed="${!t.hidden}" title="${t.hidden?'Show':'Hide'}" aria-label="${t.hidden?'Show':'Hide'}">${t.hidden?I_EYEX:I_EYE}</button>
       <button class="ibtn" data-tghl aria-pressed="${!!(hlTag&&hlTag.g===g.id&&hlTag.id===String(t.id))}" title="Highlight" aria-label="Highlight">${I_TGT}</button><button class="ibtn" data-tgdel title="Delete" aria-label="Delete">${I_DEL}</button></div>`).join('')||'<p class="muted" style="margin:4px 0">No tags in this group yet.</p>'}</div>
     <div class="tgnew" style="margin-top:6px"><input type="text" data-draft data-tgnew="${esc(g.id)}" placeholder="${g.kind==='vlan'?'Add VLAN: 30 Guests':'Add a tag'}" aria-label="New tag"><button class="btn" data-tgadd="${esc(g.id)}">Add</button></div>
     ${g.tags.length?`<div class="row2" style="margin-top:6px"><button class="btn" data-tgall="${esc(g.id)}|show">Show all</button><button class="btn" data-tgsel="${esc(g.id)}">Select tagged</button></div>`:''}</div>`).join('')+
@@ -201,8 +202,8 @@ $('#propBody').addEventListener('keydown',e=>{const el=e.target;if(el.dataset&&e
 /* ---- legend for groups that ask for it ---- */
 // Legend entries for groups that ask for one (only tags used on this page); clicking an entry
 // highlights it.
-const _rlT0=renderLegend;renderLegend=function(){_rlT0();const p=pg();const gs=TG().filter(g=>g.legend&&g.tags.length&&g.tags.some(t=>tagCount(g,t.id,p)>0));if(!gs.length&&!(hlTag&&hlTag.g!=='vlan'))return;
-  let h='';for(const g of gs){if(g.kind==='vlan'&&p.settings.vlanLines)continue;h+=`<div class="lh" style="${legendEl.hidden&&!h?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>${esc(g.name)}</b></div>`+g.tags.map(t=>`<button class="lrow" data-lgt="${esc(g.id)}|${esc(t.id)}" style="${t.hidden?'opacity:.45;':''}${hlTag&&hlTag.g===g.id&&hlTag.id===String(t.id)?'background:var(--accent-2)':''}"><span class="dot" style="background:${tagColor(g,t)};border-color:${tagColor(g,t)}"></span><span>${esc(tagText(g,t))}</span><span class="n">${tagCount(g,t.id,p)}</span></button>`).join('');}
+const _rlT0=renderLegend;renderLegend=function(){_rlT0();const p=pg();const N=new Map(),gs=TG().filter(g=>g.legend&&g.tags.length&&N.set(g,tagCounts(g,p))&&g.tags.some(t=>N.get(g).get(String(t.id))>0));if(!gs.length&&!(hlTag&&hlTag.g!=='vlan'))return;
+  let h='';for(const g of gs){if(g.kind==='vlan'&&p.settings.vlanLines)continue;h+=`<div class="lh" style="${legendEl.hidden&&!h?'':'margin-top:6px;border-top:1px solid var(--line);padding-top:6px'}"><b>${esc(g.name)}</b></div>`+g.tags.map(t=>`<button class="lrow" data-lgt="${esc(g.id)}|${esc(t.id)}" style="${t.hidden?'opacity:.45;':''}${hlTag&&hlTag.g===g.id&&hlTag.id===String(t.id)?'background:var(--accent-2)':''}"><span class="dot" style="background:${tagColor(g,t)};border-color:${tagColor(g,t)}"></span><span>${esc(tagText(g,t))}</span><span class="n">${N.get(g).get(String(t.id))||0}</span></button>`).join('');}
   if(!h)return;if(legendEl.hidden){legendEl.innerHTML='';legendEl.hidden=false;}legendEl.insertAdjacentHTML('beforeend',h);};
 legendEl.addEventListener('click',e=>{const b=e.target.closest('[data-lgt]');if(!b)return;e.stopPropagation();const[g,id]=b.dataset.lgt.split('|');const on=hlTag&&hlTag.g===g&&hlTag.id===id;setHlTag(g,on?null:id);},true);
 
@@ -270,7 +271,7 @@ for(const fn of['openDoc','undo','redo']){const f0=window[fn];if(typeof f0!=='fu
   if(fn==='openDoc')openDoc=w;else if(fn==='undo')undo=w;else redo=w;}
 setTimeout(()=>{try{syncZoneTags();}catch(_){}},0);
 /* disable inspector buttons that can't do anything in the current context, so nothing looks dead */
-const _rpT2=renderProps;renderProps=function(){_rpT2.apply(this,arguments);const ns=selNodes(),es=selEdges();const dis=(sel_,cond,why)=>$$('#propBody '+sel_).forEach(b=>{if(cond){b.disabled=true;b.title=why;}});
+const _rpT2=renderProps;renderProps=function(){_rpT2.apply(this,arguments);const ns=selNodes(),es=selEdges();const dis=(sel_,cond,why)=>{if(cond)$('#propBody').querySelectorAll(sel_).forEach(b=>{b.disabled=true;b.title=why;});};
   dis('[data-act="dist-h"],[data-act="dist-v"]',ns.length<3,'Select three or more shapes to space them evenly');
   dis('[data-act="clearpts"]',es.length&&es.every(e=>!e.pts||!e.pts.length),'This connector has no manual bends');
   dis('[data-tgall]',!TG().some(g=>g.tags.some(t=>t.hidden)),'Nothing is hidden');};
