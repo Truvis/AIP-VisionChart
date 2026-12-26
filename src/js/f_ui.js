@@ -380,15 +380,16 @@ function forPanel(f){const at=propAt.doc===doc?doc.pages.findIndex(p=>p.id===pro
 for(const t of['input','change'])document.addEventListener(t,e=>{const el=e.target;if(!el.closest||!el.closest('#propBody,#ctxPop')||panelFits())return;e.stopImmediatePropagation();forPanel(()=>el.dispatchEvent(new Event(t,{bubbles:true})));},true);
 // Outside the panel only the value is stored: the browser moves the focus itself, with a finger not before the end of the tap, because
 // then the keyboard on the screen goes away and everything moves.
-window.addEventListener('pointerdown',e=>{if(!e.button)pressed=e.target;const a=openField();if(a&&!a.closest(FIELDS).contains(e.target))storeField(a);},true);
+window.addEventListener('pointerdown',e=>{pressNo++;if(!e.button)pressed=e.target;const a=openField();if(a&&!a.closest(FIELDS).contains(e.target))storeField(a);},true);
 window.addEventListener('drop',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'))finishText();},true);
 // A click only counts when the button that was pressed is still there when it is let go. Text that is finished by the press can redraw
 // that button (the tab of a page that was just renamed, a legend entry), so such parts are drawn when the press is over.
-let pressed=null;const waiting=new Map();
+let pressed=null,pressNo=0;const waiting=new Map();
 function afterPress(where,f){if(pressed&&pressed.isConnected&&pressed.closest&&pressed.closest(where))waiting.set(where,f);else f();}
 function pressOver(){pressed=null;const L=[...waiting.values()];waiting.clear();L.forEach(f=>f());}
 window.addEventListener('mousedown',e=>{if(!e.button)pressed=e.target;},true);for(const t of['click','contextmenu','keydown'])window.addEventListener(t,pressOver,true);
-for(const t of['pointerup','pointercancel'])window.addEventListener(t,()=>setTimeout(pressOver,0),true);
+// On a busy machine the timer of one press may come in the middle of the next one: that one goes on.
+for(const t of['pointerup','pointercancel'])window.addEventListener(t,()=>{const n=pressNo;setTimeout(()=>{if(n===pressNo)pressOver();},0);},true);
 function renderProps(){
   const other=!propSel||propSel.size!==sel.size||[...sel].some(id=>!propSel.has(id));if(!panelFits())leaveField();propSel=new Set(sel);propAt={doc,page:pg().id};
   const body=$('#propBody'),tabs=$('#propTabs');const ns=selNodes(),es=selEdges();let mode=ns.length?'node':es.length?'edge':'page';
