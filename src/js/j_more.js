@@ -45,7 +45,7 @@ function gotoLinked(n){const i=doc.pages.findIndex(q=>q.id===n.data.link);if(i<0
 /* ---------- tables ---------- */
 // Resize a table to R rows and Cn columns, keeping existing cell text and the current row height
 // and column width.
-function resizeTable(n,R,Cn){const r0=n.cells.length,c0=n.cells[0].length;R=R??r0;Cn=Cn??c0;const rh=n.h/r0,cw=n.w/c0;n.cells=Array.from({length:R},(_,r)=>Array.from({length:Cn},(_,c)=>(n.cells[r]&&n.cells[r][c])||''));n.h=Math.round(rh*R);n.w=Math.round(cw*Cn);}
+function resizeTable(n,R,Cn){const corners=holdCorners([n.id]),r0=n.cells.length,c0=n.cells[0].length;R=R??r0;Cn=Cn??c0;const rh=n.h/r0,cw=n.w/c0;n.cells=Array.from({length:R},(_,r)=>Array.from({length:Cn},(_,c)=>(n.cells[r]&&n.cells[r][c])||''));n.h=Math.round(rh*R);n.w=Math.round(cw*Cn);corners();}
 // Table size fields (tbl.rows, tbl.cols, 1–60) resize every selected table; any other field goes
 // to the previous applyProp.
 const _ap0=applyProp;applyProp=function(scope,key,val){if(key==='tbl.rows'||key==='tbl.cols'){if(val==null)return;const v=clamp(Math.round(val),1,60);selNodes().filter(n=>n.kind==='table'&&editable(n)).forEach(n=>resizeTable(n,key==='tbl.rows'?v:null,key==='tbl.cols'?v:null));requestRender();return;}return _ap0(scope,key,val);};
@@ -59,11 +59,11 @@ const _ir0=invRows;invRows=()=>_ir0().filter(r=>{const n=r._p.nodes.find(x=>x.id
 // Draw a new zone around the selected shapes (with room for the zone's header) and start editing
 // its name.
 function wrapInZone(){const ns=selNodes().filter(n=>n.kind!=='container');if(!ns.length)return toast('Select shapes to wrap');const b=unionBox(ns.map(labelBox));const z=makeNode(LIB.find(i=>i.id==='z_zone'),0,0);
-  Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:'Zone'});addNodes([z]);commit();selectOnly([z.id]);setTimeout(()=>editLabel(z),30);}
+  Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:'Zone'});addNodes([z]);commit();selectOnly([z.id]);nameNew(z);}
 // Resize each selected zone to fit the shapes whose centres lie inside it. Containers at least as
 // large as the zone are ignored, so a zone never grows to wrap its own parent.
-function fitZone(){const zs=selNodes().filter(n=>n.kind==='container'&&n.type!=='rack');if(!zs.length)return toast('Select a zone');for(const z of zs){const zb=nodeBox(z);const kids=pg().nodes.filter(n=>n!==z&&!(n.kind==='container'&&nodeBox(n).w*nodeBox(n).h>=zb.w*zb.h)&&inside({...center(n),w:0,h:0},zb));
-  if(!kids.length)continue;const b=unionBox(kids.map(labelBox));z.x=Math.round(b.x-30);z.y=Math.round(b.y-46);z.w=Math.round(b.w+60);z.h=Math.round(b.h+76);}commit();requestRender();toast('Zone fitted to its contents');}
+function fitZone(){const zs=selNodes().filter(n=>n.kind==='container'&&n.type!=='rack');if(!zs.length)return toast('Select a zone');const corners=holdCorners(zs.map(z=>z.id));for(const z of zs){const zb=nodeBox(z);const kids=pg().nodes.filter(n=>n!==z&&!(n.kind==='container'&&nodeBox(n).w*nodeBox(n).h>=zb.w*zb.h)&&inside({...center(n),w:0,h:0},zb));
+  if(!kids.length)continue;const b=unionBox(kids.map(labelBox));z.x=Math.round(b.x-30);z.y=Math.round(b.y-46);z.w=Math.round(b.w+60);z.h=Math.round(b.h+76);}corners();commit();requestRender();toast('Zone fitted to its contents');}
 
 /* ---------- toolbar extensions ---------- */
 // Toolbar additions. A selection of tables gets a table toolbar (header colour, cell fill, grid
@@ -71,7 +71,7 @@ function fitZone(){const zs=selNodes().filter(n=>n.kind==='container'&&n.type!==
 // generic tail (order, duplicate, delete…). Zones get "fit to contents", a multi-selection gets
 // "wrap in a zone" and a linked shape gets "go to linked page".
 const _ci0=ctxItems;ctxItems=function(){const ns=S1(),es=E1();let it=_ci0();const tail=it.findIndex(x=>x.id==='front');
-  if(ns.length&&!es.length&&ns.every(n=>n.kind==='table')){const T=[];const Cc=(id,ic,title,key,auto,opts)=>{const v=common(ns,key);T.push({t:'pop',id,ic,title,pop:'color',arg:{scope:'n',key,auto,opts,title},bar:v===undefined?'#999':resolveColor(v,auto)});};
+  if(ns.length&&!es.length&&ns.every(n=>n.kind==='table')){const T=[];const Cc=(id,ic,title,key,auto,opts)=>{const v=common(ns,key);T.push({t:'pop',id,ic,title,pop:'color',arg:{scope:'n',key,auto,opts,title},bar:differ(ns,key)?'#999':resolveColor(v,auto)});};
     Cc('thc','tile','Header colour','style.header','stroke',{auto:false,pal:CATPAL});Cc('fill','fill','Cell fill','style.fill','fill',{none:true});Cc('stroke','line','Grid lines','style.stroke','stroke',{none:true});Cc('tc','textc','Text colour','style.text','text',{});
     T.push({t:'pop',id:'font',ic:'font',title:'Font',pop:'font',arg:{scope:'n'}});T.push({t:'sep'});
     T.push({t:'btn',id:'addr',ic:'rowadd',title:'Add row',act:()=>tableOp('+r')},{t:'btn',id:'addc',ic:'coladd',title:'Add column',act:()=>tableOp('+c')},{t:'btn',id:'delr',ic:'rowdel',title:'Remove last row',act:()=>tableOp('-r')},{t:'btn',id:'delc',ic:'coldel',title:'Remove last column',act:()=>tableOp('-c')});
@@ -90,22 +90,22 @@ Object.assign(CI,{rowadd:'<rect x="3" y="4" width="18" height="12" rx="1.5"/><pa
   golink:'<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'});
 
 /* ---------- inspector extensions ---------- */
-// Inspector additions: a Table section for tables, a Drill-down link field on the shape Data tab,
-// interface (port) names on the connector Data tab, and Display options (line jumps, colour by)
-// on the page tab.
+// Inspector additions: a Table section for tables, a Drill-down link field on the shape Data tab, and Display options (line
+// jumps, colour by) on the page tab.
 const _rp0=renderProps;renderProps=function(){_rp0();const ns=selNodes(),es=selEdges(),body=$('#propBody');const mode=ns.length?'node':es.length?'edge':'page';const t=propTab[mode];
   if(mode==='node'&&t==='style'&&ns.every(n=>n.kind==='table')){const R=common(ns.map(n=>({r:n.cells.length})),'r'),C=common(ns.map(n=>({c:n.cells[0].length})),'c');
-    const h=`<div class="sec"><h4>Table</h4><div class="row2"><div class="fld"><span>Rows</span><input type="number" data-s="n" data-k="tbl.rows" data-t="num" min="1" max="60" value="${R??''}"></div><div class="fld"><span>Columns</span><input type="number" data-s="n" data-k="tbl.cols" data-t="num" min="1" max="60" value="${C??''}"></div></div>
+    const h=`<div class="sec"><h4>Table</h4><div class="row2"><div class="fld"><span>Rows</span><input type="number" data-s="n" data-k="tbl.rows" data-t="num" min="1" max="60" value="${R??''}"${R?'':' placeholder="Mixed"'}></div><div class="fld"><span>Columns</span><input type="number" data-s="n" data-k="tbl.cols" data-t="num" min="1" max="60" value="${C??''}"${C?'':' placeholder="Mixed"'}></div></div>
       ${chk('n','style.headerRow',ns,'Header row')}${chk('n','style.zebra',ns,'Banded rows')}<div class="row"><span class="lbl">Header</span>${sw('n','style.header',ns,CATPAL,{auto:false})}</div><div class="row"><span class="lbl">Cell fill</span>${sw('n','style.fill',ns,PAL,{none:true})}</div>
       <div class="row"><span class="lbl">Grid lines</span>${sw('n','style.stroke',ns,PAL,{none:true})}</div><div class="row"><span class="lbl">Align</span>${seg('n','style.align',ns,[['left','Left'],['center','Centre'],['right','Right']])}</div>
       <p class="muted" style="margin:0">Double-click a cell to edit it. Tab and Shift+Tab move between cells.</p></div>`;
     const first=body.querySelector('.sec');first?first.insertAdjacentHTML('afterend',h):body.insertAdjacentHTML('afterbegin',h);}
   if(mode==='node'&&t==='data'){const others=doc.pages.filter(p=>p!==pg());body.insertAdjacentHTML('beforeend',`<div class="sec"><h4>Drill-down</h4><div class="row"><span class="lbl">Link to page</span>${sel_('n','data.link',ns,[['','None'],...others.map(p=>[p.id,p.name])])}</div><p class="muted" style="margin:0">Linked shapes show a small arrow badge. Ctrl/⌘-click one, or click it while presenting, to jump to that page.</p></div>`);}
-  if(mode==='edge'&&t==='data')body.insertAdjacentHTML('afterbegin',`<div class="sec"><h4>Interfaces</h4><div class="row2"><div class="fld"><span>Source port</span>${inp('e','data.sport',es,'text','class="mono" placeholder="Gi1/0/1"')}</div><div class="fld"><span>Target port</span>${inp('e','data.tport',es,'text','class="mono" placeholder="eth0"')}</div></div></div>`);
   if(mode==='page'&&t==='page'){const P=[pg()];const cv=body.querySelectorAll('.sec')[1];const h=`<div class="sec"><h4>Display</h4>${chk('p','settings.jumps',P,'Line jumps where connectors cross')}<div class="row"><span class="lbl">Colour by</span>${sel_('p','settings.colorBy',P,COLORBY)}</div></div>`;cv?cv.insertAdjacentHTML('afterend',h):body.insertAdjacentHTML('beforeend',h);}
 };
 // Fields a page can colour its shapes by (see colorByKey in d_core.js).
-const COLORBY=[['','Nothing'],['crit','Criticality'],['vlan','VLAN'],['owner','Owner'],['os','OS / model'],['layer','Layer']];
+const COLORBY=[['','Nothing'],['crit','Criticality'],['expose','Exposure'],['vlan','VLAN'],['owner','Owner'],['os','OS / model'],['layer','Layer']];
+// How a value is written in the legend: exposure is stored as a key and has a wording of its own.
+const colorByText=(by,k)=>by==='expose'?(HL_EXPOSE.find(x=>x[0]===k)||[0,k])[1]:k;
 
 /* ---------- data legend & rulers ---------- */
 // Floating legend for colour-by; clicking a value selects the shapes that have it.
@@ -117,7 +117,7 @@ let showRulers=LS.get('patchbay.rulers')!=null?LS.get('patchbay.rulers')==='1':!
 // Called after each render: rulers and the colour-by legend.
 function renderExtras(){drawRulers();renderLegend();}
 function renderLegend(){const p=pg(),by=p.settings.colorBy;if(!by||presenting&&false){legendEl.hidden=true;return;}const m=colorByMap(p);const counts=Object.create(null);p.nodes.forEach(n=>{const k=colorByKey(n,p);if(k)counts[k]=(counts[k]||0)+1;});
-  const keys=Object.keys(m).filter(k=>counts[k]);legendEl.hidden=false;legendEl.innerHTML=`<div class="lh"><b>Colour by ${esc(String((COLORBY.find(c=>c[0]===by)||[0,by])[1]).toLowerCase())}</b><button class="ibtn" data-lg-x title="Turn off" aria-label="Turn off colour by"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>${keys.length?keys.map(k=>`<button class="lrow" data-lg="${esc(k)}"><span class="dot" style="background:${m[k]};border-color:${m[k]}"></span><span>${esc(k)}</span><span class="n">${counts[k]}</span></button>`).join(''):'<p class="muted" style="margin:4px 0 0">No shapes have this field yet. Fill it in on the Data tab.</p>'}`;}
+  const keys=Object.keys(m).filter(k=>counts[k]);legendEl.hidden=false;legendEl.innerHTML=`<div class="lh"><b>Colour by ${esc(String((COLORBY.find(c=>c[0]===by)||[0,by])[1]).toLowerCase())}</b></div>${keys.length?keys.map(k=>`<button class="lrow" data-lg="${esc(k)}"><span class="dot" style="background:${m[k]};border-color:${m[k]}"></span><span>${esc(colorByText(by,k))}</span><span class="n">${counts[k]}</span></button>`).join(''):'<p class="muted" style="margin:4px 0 0">No shapes have this field yet. Fill it in on the Data tab.</p>'}<button class="btn lgoff" data-lg-x>Stop colouring the shapes</button>`;}
 legendEl.addEventListener('click',e=>{if(e.target.closest('[data-lg-x]')){pg().settings.colorBy='';commit();requestRender();renderProps();return;}const b=e.target.closest('[data-lg]');if(!b)return;const p=pg();selectOnly(p.nodes.filter(n=>colorByKey(n,p)===b.dataset.lg).map(n=>n.id));});
 legendEl.addEventListener('pointerdown',e=>e.stopPropagation());
 // Ruler tick spacing: the smallest 1, 2 or 5 × 10^n step that keeps labelled ticks about 70 screen
@@ -181,7 +181,7 @@ function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,m
     for(const n of p.nodes){const d=n.data||{};
       if(d.host){const k=d.host.trim().toLowerCase();(hostSeen[k]=hostSeen[k]||[]).push({pi,id:n.id,name:nm(n)});}
       if((d.crit==='high'||d.crit==='critical')&&!d.owner)add('info',`${nm(n)} is ${d.crit} but has no owner`,pi,[n.id]);
-      if(d.link&&!doc.pages.some(q=>q.id===d.link))add('warn',`${nm(n)} links to a page that no longer exists`,pi,[n.id]);
+      if(d.link&&!(doc.every||doc.pages).some(q=>q.id===d.link))add('warn',`${nm(n)} links to a page that no longer exists`,pi,[n.id]);
       if(['icon','iso'].includes(n.kind)&&!wired.has(n.id))add('info',`${nm(n)} isn’t connected to anything`,pi,[n.id]);}
     for(const e of p.edges){const a=e.s.id&&nodeById(e.s.id,p),b=e.t.id&&nodeById(e.t.id,p);
       if((e.s.id&&!a)||(e.t.id&&!b))add('error','A connector points at a shape that no longer exists',pi,[e.id]);
@@ -190,27 +190,39 @@ function checkDiagram(){const out=[];const add=(sev,msg,pi,ids)=>out.push({sev,m
         if(ia!==ib&&!e.data?.proto)add('warn',`Flow ${nm(a)} → ${nm(b)} crosses “${z.label}” with no protocol/port recorded (check authentication and encryption)`,pi,[e.id]);}}});
   for(const[h,l]of Object.entries(hostSeen))if(clash(l))add('warn',`Hostname “${h}” is used ${l.length} times`,l[0].pi,l.filter(x=>x.pi===l[0].pi).map(x=>x.id));
   const seen=new Set();return out.filter(i=>{const k=i.sev+i.msg+i.pi;if(seen.has(k))return false;seen.add(k);return true;});}
-// Check dialog: counts per severity, then the findings (errors first); clicking a row switches
-// to its page, selects the objects involved and zooms to them.
-function openCheck(){const is=checkDiagram();const c={error:0,warn:0,info:0};is.forEach(i=>c[i.sev]++);const order={error:0,warn:1,info:2};is.sort((a,b)=>order[a.sev]-order[b.sev]||a.pi-b.pi);
-  const d=openDialog('Check diagram',`<div class="exgrid"><div class="excard"><b class="c-critical">${c.error} error${c.error===1?'':'s'}</b><p>Duplicate or invalid IPs, broken links</p></div><div class="excard"><b class="c-medium">${c.warn} warning${c.warn===1?'':'s'}</b><p>Loose ends, IPs outside their zone, unlabelled trust-boundary crossings</p></div><div class="excard"><b class="c-low">${c.info} note${c.info===1?'':'s'}</b><p>Unconnected assets, critical assets without owners</p></div></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Severity</th><th>Finding</th><th>Page</th></tr></thead><tbody>${is.map((x,k)=>`<tr class="click" data-is="${k}"><td><span class="pill ${x.sev==='error'?'c-critical':x.sev==='warn'?'c-medium':'c-low'}">${x.sev==='warn'?'warning':x.sev==='info'?'note':'error'}</span></td><td style="white-space:normal">${esc(x.msg)}</td><td>${esc(doc.pages[x.pi]?.name||'')}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">No problems found.</td></tr>'}</tbody></table></div>`,`<button class="btn" data-x>Close</button>`);
-  d.addEventListener('click',e=>{const r=e.target.closest('[data-is]');if(!r)return;const x=is[+r.dataset.is];closeDialog();if(x.pi!==doc.active)switchPage(x.pi);const ids=x.ids.filter(id=>nodeById(id)||edgeById(id));selectOnly(ids);const b=unionBox(ids.map(id=>{const n=nodeById(id);if(n)return nodeBox(n);const g=edgeGeom(edgeById(id));const xs=g.pts.map(q=>q.x),ys=g.pts.map(q=>q.y);return{x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};}));if(b)fit({x:b.x-120,y:b.y-120,w:b.w+240,h:b.h+240});});}
+// The findings on the pages of a scope, errors first.
+const SEV={error:['error','c-critical'],warn:['warning','c-medium'],info:['note','c-low']},SEV_AT={error:0,warn:1,info:2};
+const checkRows=S=>findingsOn(S,checkDiagram).sort((a,b)=>SEV_AT[a.sev]-SEV_AT[b.sev]||a.pi-b.pi).map(i=>Object.assign(i,{sevt:SEV[i.sev][0],page:pgName(i.pi)}));
+// Go to what a finding is about: switch to its page, select the objects involved and zoom to them.
+function goToFinding(x){closeDialog();if(x.pi!==doc.active)switchPage(x.pi);const ids=x.ids.filter(id=>nodeById(id)||edgeById(id));selectAbout(ids);const b=unionBox(ids.map(id=>{const n=nodeById(id);if(n)return nodeBox(n);const g=edgeGeom(edgeById(id));const xs=g.pts.map(q=>q.x),ys=g.pts.map(q=>q.y);return{x:Math.min(...xs),y:Math.min(...ys),w:Math.max(...xs)-Math.min(...xs),h:Math.max(...ys)-Math.min(...ys)};}));if(b)fit({x:b.x-120,y:b.y-120,w:b.w+240,h:b.h+240});}
+// Check dialog: counts per severity, then the findings.
+function openCheck(){const S=pagesOf(repPages()),is=checkRows(S),c={error:0,warn:0,info:0},many=S.pages.length>1;is.forEach(i=>c[i.sev]++);
+  const card=(k,cls,t)=>`<div class="excard"><b class="${cls}">${c[k]} ${SEV[k][0]}${c[k]===1?'':'s'}</b><p>${t}</p></div>`;
+  const d=openDialog('Check diagram',`${scopeBar()}<div class="exgrid exstats">${card('error','c-critical','Duplicate or invalid IPs, broken links')}${card('warn','c-medium','Loose ends, IPs outside their zone, unlabelled trust-boundary crossings')}${card('info','c-low','Unconnected assets, zones without a gateway, critical assets without owners')}</div>
+    <div class="tbl-wrap"><table><thead><tr><th>Severity</th><th>Finding</th>${many?'<th>Page</th>':''}</tr></thead><tbody>${is.map((x,k)=>`<tr class="click" data-row="${k}"><td><span class="pill ${SEV[x.sev][1]}">${x.sevt}</span></td><td class="wrapc">${esc(x.msg)}</td>${many?`<td>${esc(x.page)}</td>`:''}</tr>`).join('')||`<tr><td colspan="${many?3:2}" class="muted">No problems found.</td></tr>`}</tbody></table></div>${repScope==='page'&&S.pages.length<doc.pages.length?'<p class="muted" style="margin:0">Problems between two pages, such as an address used on both, appear with “All pages”.</p>':''}`,`${listButtons}<button class="btn" data-x>Close</button>`,'wide');
+  onScope(d,openCheck);onList(d,'check',[['sevt','Severity'],['msg','Finding'],...(many?[['page','Page']]:[])],is);onRows(d,k=>goToFinding(is[k]));}
 
 /* ---------- local document library ---------- */
 // Saved copies: whole diagrams stored in this browser (localStorage patchbay.library, at most thirty). They are separate from the autosave and never leave the browser.
 const libDocs=()=>storedList('patchbay.library',x=>x&&typeof x==='object'&&SAFE_ID.test(String(x.id)));
 function saveCopy(){openDialog('Save a copy in this browser',`<div class="fld"><span>Name</span><input id="scName" type="text" value="${esc(doc.title||'Untitled diagram')}"></div><p class="muted" style="margin:0">Copies stay in this browser only. Use Export → VisionChart file to keep one elsewhere.</p>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="scGo">Save copy</button>`,'sm');
   const i=$('#scName');i.focus();i.select();i.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();if(e.key==='Enter')$('#scGo').click();});
-  $('#scGo').onclick=()=>{const l=libDocs();if(l.length>=30){toast('There are 30 saved copies, which is the most this browser keeps. Delete one first, or export the file.',7000);openSaved();return;}l.unshift({id:uid(),name:i.value.trim()||'Untitled diagram',ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});if(!LS.set('patchbay.library',JSON.stringify(l))){toast('Browser storage is full or unavailable. Export the file instead.');return;}closeDialog();toast('Copy saved in this browser');};}
-// List, open (replaces the diagram on screen; undo brings it back) or delete saved copies.
-function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Saved</th><th>Pages</th><th></th></tr></thead><tbody>${l.map(x=>`<tr><td>${esc(x.name)}</td><td class="mono">${new Date(x.ts).toLocaleString()}</td><td class="mono">${x.pages}</td><td style="text-align:right"><button class="btn primary" data-open="${x.id}">Open</button> <button class="btn danger" data-del="${x.id}">Delete</button></td></tr>`).join('')||'<tr><td colspan="4" class="muted">No saved copies yet. Use File → Save a copy in this browser.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Opening a copy replaces the diagram on screen. Undo brings it back.</p>`,`<button class="btn" data-x>Close</button>`);
+  $('#scGo').onclick=()=>{const l=libDocs();if(l.length>=30){toast('There are 30 saved copies, which is the most this browser keeps. Delete one first, or export the file.',7000);openSaved();return;}const name=i.value.trim()||'Untitled diagram';if(plainTitle(doc.title)&&!plainTitle(name)){doc.title=name;$('#docTitle').value=name;commit();}   // the first name somebody gives it
+    l.unshift({id:uid(),name,ts:Date.now(),pages:doc.pages.length,doc:JSON.stringify(doc)});if(!LS.set('patchbay.library',JSON.stringify(l))){toast('Browser storage is full or unavailable. Export the file instead.');return;}closeDialog();toast('Copy saved in this browser');};}
+// Lists with buttons (.rows in app.css): on a narrow screen date and buttons stand below the name. A tap on the row does
+// what its button with data-tap does.
+document.addEventListener('click',e=>{const tr=e.target.closest&&e.target.closest('.rows tr.click');if(tr&&!e.target.closest('button,input,a,label'))tr.querySelector('[data-tap]')?.click();});
+const pagesCell=n=>`<td class="mono">${n}<span class="rowl"> page${+n===1?'':'s'}</span></td>`;
+// List, open or delete saved copies. The diagram on screen comes first: people looked here for what they had just saved. Opening
+// a copy keeps the one on screen (zo_start.js).
+function openSaved(){const l=libDocs();const d=openDialog('Saved copies',`<div class="tbl-wrap rows"><table><thead><tr><th>Name</th><th>Saved</th><th>Pages</th><th></th></tr></thead><tbody><tr class="now"><td>${esc(doc.title||'Untitled diagram')} <span class="pill">on screen</span></td><td class="mono">saves itself</td>${pagesCell(doc.pages.length)}<td><button class="btn" data-keep>Save a copy of this state…</button></td></tr>${l.map(x=>`<tr class="click" data-ts="${+x.ts||0}"><td>${esc(x.name)}${x.auto?' <span class="pill">kept automatically</span>':''}</td><td class="mono">${new Date(x.ts).toLocaleString()}</td>${pagesCell(+x.pages||1)}<td><button class="btn primary" data-tap data-open="${x.id}">Open</button> <button class="btn danger" data-del="${x.id}">Delete</button></td></tr>`).join('')||'<tr class="none"><td colspan="4" class="muted">No copies yet.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">The diagram on screen saves itself in this browser. A copy keeps one state of it and does not change any more. When you open a copy, the diagram on screen is kept here first; of copies made that way older states make room for newer ones, but the last copy of a diagram stays until you delete it.</p>`,`<button class="btn" data-x>Close</button>`);
   // Versions that another tab, or a start after a crash, has replaced (e_app.js): kept for 30 days.
-  DOCDB.kept().then(K=>{const rows=K.map(k=>{let q=null;try{q=JSON.parse(k.s);}catch(_){}return q&&Array.isArray(q.pages)?`<tr><td>${esc(q.title||'Untitled diagram')} <span class="pill">${k.by==='crash'?'before a crash':'from another tab'}</span></td><td class="mono">${new Date(k.at).toLocaleString()}</td><td class="mono">${q.pages.length}</td><td style="text-align:right"><button class="btn primary" data-kopen="${+k.at}">Open</button> <button class="btn danger" data-kdel="${+k.at}">Delete</button></td></tr>`:'';}).join('');
-    if(rows&&d.isConnected){const b=d.querySelector('tbody');if(!l.length)b.innerHTML='';b.insertAdjacentHTML('beforeend',rows);}}).catch(()=>{});
-  d.addEventListener('click',e=>{const o=e.target.closest('[data-kopen]'),x=e.target.closest('[data-kdel]');if(o)DOCDB.kept().then(K=>{const k=K.find(k=>k.at===+o.dataset.kopen);closeDialog();if(k&&openDoc(JSON.parse(k.s))!==false)toast('Opened the kept version');}).catch(()=>toast('That copy could not be read'));if(x)DOCDB.drop(+x.dataset.kdel).then(()=>{openSaved();toast('Copy deleted');}).catch(()=>{});});
-  d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){const it=libDocs().find(q=>q.id===o.dataset.open);closeDialog();try{if(openDoc(JSON.parse(it.doc))!==false)toast('Opened '+it.name);}catch(_){toast('That copy could not be read');}}
-    if(x){LS.set('patchbay.library',JSON.stringify(libDocs().filter(q=>q.id!==x.dataset.del)));openSaved();toast('Copy deleted');}});}
+  DOCDB.kept().then(K=>{const rows=K.filter(k=>!/^copy-/.test(k.by)).map(k=>{let q=null;try{q=JSON.parse(k.s);}catch(_){}return q&&Array.isArray(q.pages)?`<tr class="click" data-ts="${+k.at}"><td>${esc(q.title||'Untitled diagram')} <span class="pill">${k.by==='crash'?'before a crash':/^kept-/.test(k.by)?'kept automatically':'from another tab'}</span></td><td class="mono">${new Date(k.at).toLocaleString()}</td>${pagesCell(q.pages.length)}<td><button class="btn primary" data-tap data-kopen="${+k.at}">Open</button> <button class="btn danger" data-kdel="${+k.at}">Delete</button></td></tr>`:'';}).filter(Boolean);
+    if(rows.length&&d.isConnected){const b=d.querySelector('tbody');if(!l.length)b.querySelector('.none')?.remove();b.insertAdjacentHTML('beforeend',rows.join(''));const now=b.querySelector('.now');[...b.rows].filter(r=>r!==now).sort((x,y)=>y.dataset.ts-x.dataset.ts).forEach(r=>b.append(r));}}).catch(()=>{});
+  d.addEventListener('click',e=>{const o=e.target.closest('[data-kopen]'),x=e.target.closest('[data-kdel]');if(o){closeDialog();openKept(+o.dataset.kopen).then(ok=>{if(ok)roomForDrawing();});}if(x)DOCDB.drop(+x.dataset.kdel).then(()=>{readAway();openSaved();toast('Copy deleted');}).catch(()=>{});});
+  d.querySelector('[data-keep]').onclick=()=>{closeDialog();saveCopy();};
+  d.addEventListener('click',e=>{const o=e.target.closest('[data-open]'),x=e.target.closest('[data-del]');if(o){closeDialog();openCopy(o.dataset.open);}
+    if(x){LS.set('patchbay.library',JSON.stringify(libDocs().filter(q=>q.id!==x.dataset.del)));DOCDB.forget('copy-'+x.dataset.del).catch(()=>{});freshStart();openSaved();toast('Copy deleted');}});}
 
 /* ---------- import: files (jb_import.js decides what a file is) ---------- */
 // One hidden file input for File > Open: VisionChart JSON, draw.io / XML, CSV, Mermaid or text.
@@ -282,8 +294,8 @@ async function importDrawio(text,name){let xml=new DOMParser().parseFromString(t
   else{const gm=xml.querySelector('mxGraphModel');if(gm)models.push([name||'Imported',gm]);}
   if(!models.length)throw new Error('no draw.io diagrams found');
   // The file is untrusted, so its pages are cleaned like an opened VisionChart file before they are drawn.
-  const pages=models.map(([nm,gm])=>dioPage(nm,gm)),pageOf=new Map(models.map(([,,id],i)=>[id,pages[i].id]));
-  for(const p of pages){for(const n of p.nodes)if(n.data.link){const to=pageOf.get(n.data.link);if(to)n.data.link=to;else delete n.data.link;}if(p.parent){p.parent=pageOf.get(p.parent);if(!p.parent)delete p.parent;}const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;p.name=uniquePageName(p.name);}pages.forEach(p=>doc.pages.push(p));for(const p of pages)for(const e of p.edges)if(e.auto!=null)e.auto=routeMark(e,p);switchPage(doc.pages.length-pages.length);commit();requestAnimationFrame(()=>fit());
+  leaveDemo();const pages=models.map(([nm,gm])=>dioPage(nm,gm)),pageOf=new Map(models.map(([,,id],i)=>[id,pages[i].id]));
+  for(const p of pages){for(const n of p.nodes)if(n.data.link){const to=pageOf.get(n.data.link);if(to)n.data.link=to;else delete n.data.link;}if(p.parent){p.parent=pageOf.get(p.parent);if(!p.parent)delete p.parent;}const c=cleanItems(p.nodes,p.edges,new Map(),p.layers.map(l=>l.id));p.nodes=c.nodes;p.edges=c.edges;p.name=uniquePageName(p.name);}pages.forEach(p=>doc.pages.push(p));for(const p of pages)for(const e of p.edges)if(e.auto!=null)e.auto=routeMark(e,p);settleIn(pages,fileTitle(name)||pages[0].name);switchPage(doc.pages.indexOf(pages[0]));commit();requestAnimationFrame(()=>fit());
   toast(`Imported ${pages.length} page${pages.length>1?'s':''} from draw.io`);}
 // Convert one mxGraphModel into a page. draw.io layers become layers; vertices become shapes,
 // containers (swimlanes and container cells), images or icons (network, cloud and rack stencils
@@ -390,10 +402,10 @@ function exportDrawio(){const cs=getComputedStyle(document.documentElement);cons
       // without them, for the way back.
       const attrs=dioAttrs(n,p),geo=`<mxGeometry x="${Math.round(n.x)}" y="${Math.round(box.y)}" width="${Math.round(n.w)}" height="${Math.round(box.h)}" as="geometry"/></mxCell>`;
       if(!attrs)x+=`<mxCell id="${xa(n.id)}" value="${xa(val)}" style="${xa(st)}" vertex="1" parent="${lid(n.layer)}">${geo}`;
-      else{const more=n.kind==='icon'||n.kind==='iso'?metaLines(n):[];if(more.length)st+=`vcMore=${more.length};`;x+=`<object id="${xa(n.id)}" label="${xa([val,...more.map(esc)].join(more.length?'<br>':''))}"${more.length?` label_only="${xa(val)}"`:''}${attrs}><mxCell style="${xa(st)}" vertex="1" parent="${lid(n.layer)}">${geo}</object>`;}x+=rest;}
-    for(const e of p.edges){let st=dioEdgeStyle(e,rv);
+      else{const more=showsDetails(n)?metaLines(n):[];if(more.length)st+=`vcMore=${more.length};`;x+=`<object id="${xa(n.id)}" label="${xa([val,...more.map(esc)].join(more.length?'<br>':''))}"${more.length?` label_only="${xa(val)}"`:''}${attrs}><mxCell style="${xa(st)}" vertex="1" parent="${lid(n.layer)}">${geo}</object>`;}x+=rest;}
+    for(const e of p.edges){const look=Object.assign({},e.style,tipsOf(e,p));let st=dioEdgeStyle({route:e.route,style:look},rv);
       const P={n:[.5,0],e:[1,.5],s:[.5,1],w:[0,.5]};for(const[end,ex,own]of[['s','exit','vcFrom'],['t','entry','vcTo']]){const o=e[end];if(!o.id||!o.port||o.port==='auto')continue;const q=P[o.port]||dioPortAt(e,end,p);if(q)st+=`${ex}X=${q[0]};${ex}Y=${q[1]};${ex}Dx=0;${ex}Dy=0;`+(P[o.port]?'':`${ex}Perimeter=0;`);if(!P[o.port])st+=`${own}=${o.id}|${o.port}${q?'|'+q.join('|'):''};`;}
-      st+=`vc=edge;vcs=${dioPack(e.style,(v,k)=>rv(v,k==='stroke'?'edge':k))};`+(e.pts.length&&e.auto!=null?`vcAuto=${dioBends(e.pts)};`:'')+(e.labelAuto!=null&&e.labelAuto===e.labelPos?`vcPos=${e.labelPos};`:'');
+      st+=`vc=edge;vcs=${dioPack(look,(v,k)=>rv(v,k==='stroke'?'edge':k))};`+(e.pts.length&&e.auto!=null?`vcAuto=${dioBends(e.pts)};`:'')+(e.labelAuto!=null&&e.labelAuto===e.labelPos?`vcPos=${e.labelPos};`:'');
       const lbl=dioLabel([e.label,e.data?.proto].filter(Boolean).join('\n')),at=lid(e.layer),attrs=dioAttrs(e,p),ends=(e.s.id?` source="${xa(e.s.id)}"`:'')+(e.t.id?` target="${xa(e.t.id)}"`:''),pos=e.labelPos!=null&&e.labelPos!==.5?` x="${Math.round((e.labelPos*2-1)*1e4)/1e4}"`:'';
       const geo=`<mxGeometry${pos} relative="1" as="geometry">${!e.s.id?`<mxPoint x="${e.s.x}" y="${e.s.y}" as="sourcePoint"/>`:''}${!e.t.id?`<mxPoint x="${e.t.x}" y="${e.t.y}" as="targetPoint"/>`:''}${e.pts.length?`<Array as="points">${e.pts.map(q=>`<mxPoint x="${Math.round(q.x)}" y="${Math.round(q.y)}"/>`).join('')}</Array>`:''}</mxGeometry></mxCell>`;
       x+=attrs?`<object id="${xa(e.id)}" label="${xa(lbl)}"${attrs}><mxCell style="${xa(st)}" edge="1" parent="${at}"${ends}>${geo}</object>`:`<mxCell id="${xa(e.id)}" value="${xa(lbl)}" style="${xa(st)}" edge="1" parent="${at}"${ends}>${geo}`;}
@@ -401,68 +413,96 @@ function exportDrawio(){const cs=getComputedStyle(document.documentElement);cons
   return`<mxfile host="VisionChart" type="device">${pages.join('')}</mxfile>`;}
 
 /* ---------- export extensions ---------- */
+// Connector e of page p for a copy of that page on which some shapes are missing: a copy that looks as it does on p, with a loose end
+// where its shape is gone(id). It carries the VLANs it has on p, too: the end that is left may be a trunk that allows more.
+function asOnPage(e,p,gone){const g=edgeGeom(e,p),socket=(k,i)=>{const f=faceSocket(e[k],p);return f?{q:{w:f.q.w,h:f.q.h}}:e[WAY]&&e[WAY].sockets[i];},c=clone(e);c[WAY]=Object.assign({},g,{sockets:[socket('s',0),socket('t',1)],spot:labelSpot(e,p,g),cuts:cutsAt(e,p),net:edgeNet(e,p)});
+  for(const[k,end,own]of[['s','A','sif'],['t','B','tif']])if(e[k].id&&gone(e[k].id)){c[k]={x:r1(g[end].x),y:r1(g[end].y)};if(c.data)delete c.data[own];
+    // In a file that can be edited the corners become bends, so the connector runs there as well where it is now.
+    c.pts=(e.route==='ortho'?g.pts.slice(1,-1):bendsOf(e,p)).map(q=>({x:r1(q.x),y:r1(q.y)}));delete c.auto;}
+  return c;}
 // A copy of page p holding only the selection and the connectors between selected shapes, for
-// "Selection only" exports.
-function selectionPage(p){const ids=new Set(sel);const ns=p.nodes.filter(n=>ids.has(n.id));const nid=new Set(ns.map(n=>n.id));const es=p.edges.filter(e=>ids.has(e.id)||(e.s.id&&e.t.id&&nid.has(e.s.id)&&nid.has(e.t.id)));return Object.assign({},p,{nodes:ns,edges:es.filter(e=>(!e.s.id||nid.has(e.s.id))&&(!e.t.id||nid.has(e.t.id)))});}
+// "Selection only" exports. A selected connector comes along without the shapes at its ends.
+function selectionPage(p){const ids=new Set(sel),ns=p.nodes.filter(n=>ids.has(n.id)),nid=new Set(ns.map(n=>n.id));return Object.assign({},p,{nodes:ns,edges:p.edges.filter(e=>ids.has(e.id)||e.s.id&&e.t.id&&nid.has(e.s.id)&&nid.has(e.t.id)).map(e=>asOnPage(e,p,id=>!nid.has(id)))});}
 // exportSVG options added here: selection (export only the selection) and fonts (embed the
 // app's @font-face rules, about 170 KB, so the SVG renders identically elsewhere).
 const _exs0=exportSVG;exportSVG=function(p=pg(),opt={}){if(opt.selection&&sel.size)p=selectionPage(p);let s=_exs0(p,opt);if(opt.fonts){const fc=document.getElementById('pbFonts')?.textContent||'';s=s.replace(/^(<svg[^>]*>)/,`$1<defs><style>${fc}</style></defs>`);}return s;};
 // PNG export, replacing g_tpl.js's: always embeds the fonts so text in the image uses IBM Plex,
 // and can export the selection only.
-exportPNG=function(scale=2,transparent=false,selection=false){return new Promise((res,rej)=>{const s=exportSVG(pg(),{transparent,selection,fonts:true});const W=+s.match(/width="(\d+)"/)[1],H=+s.match(/height="(\d+)"/)[1];
+exportPNG=function(scale=2,transparent=false,selection=false){return new Promise((res,rej)=>{const s=exportSVG(pg(),{transparent,selection,fonts:true,here:true});const W=+s.match(/width="(\d+)"/)[1],H=+s.match(/height="(\d+)"/)[1];
   const img=new Image();const url=URL.createObjectURL(new Blob([s],{type:'image/svg+xml'}));img.onload=()=>{const c=document.createElement('canvas');const sc=Math.min(scale,8000/Math.max(W,H));c.width=Math.round(W*sc);c.height=Math.round(H*sc);const x=c.getContext('2d');x.scale(sc,sc);x.drawImage(img,0,0);URL.revokeObjectURL(url);c.toBlob(bl=>bl?res(bl):rej(new Error('png')),'image/png');};img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('svg'));};img.src=url;});};
-// Export dialog, replacing g_tpl.js's: adds draw.io, print / save as PDF (standalone only), and
-// the options selection only, embed fonts in SVG and light colours (ignore the dark theme).
+// Export dialog, replacing g_tpl.js's: what people need most on top (the file for someone who edits it further, a picture, print, the
+// homelab YAML), draw.io, CSV, Mermaid and Markdown under More formats, and the options selection only, embed fonts in SVG and light
+// colours (ignore the dark theme). An open preview follows every option.
+let moreFormats=false;   // stays open until the app is closed, for someone who always takes draw.io
 openExport=function(){freshHidden();
   const dl=!!DL||STANDALONE;const B=(id,l)=>`<button class="btn${id.endsWith('dl')?' primary':''}" data-ex="${id}">${l}</button>`;
-  const cards=[['png','PNG image','Raster for slides, tickets and chat. Fonts are embedded.',[dl&&B('png-dl','Download'),B('png-view','Preview')]],['svg','SVG vector','Crisp at any size. Opens in browsers, Figma and Inkscape.',[dl&&B('svg-dl','Download'),B('svg-copy','Copy')]],
-    ['json','VisionChart file (.json)','Every page, layer and data field, hidden ones too. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
+  const cards=[['json','VisionChart file (.json)','<b>Send this one to someone who edits it further.</b> Every page, layer and data field, hidden ones too. Opens with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],
+    ['png','PNG image','For slides, tickets and chat.',[dl&&B('png-dl','Download'),B('png-view','Preview')]],...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages'),B('print-big','Large, on several sheets')]]]:[]),
+    ['svg','SVG vector','Crisp at any size. Opens in browsers, Figma, Inkscape and LibreOffice.',[dl&&B('svg-dl','Download'),B('svg-copy','Copy')]],
+    ['yaml','Homelab YAML (.yaml)','Devices, ports, VLANs and links as text, with the notes on devices. Without sticky notes, drawings and positions.',[B('yaml','Export YAML…')]]];
+  const more=[['dio','draw.io file (.drawio)','Opens in diagrams.net / draw.io. Shapes and connectors stay editable; icons come across as images.',[dl&&B('dio-dl','Download'),B('dio-copy','Copy XML')]],
     ['csv','Asset inventory (.csv)','Hostnames, IPs, VLANs, criticality and tags for every page. Imports back with File → Import CSV.',[dl&&B('csv-dl','Download'),B('csv-copy','Copy')]],
-    ['mmd','Mermaid flowchart','Paste into Markdown, GitHub, Notion or Confluence. Zones become subgraphs.',[dl&&B('mmd-dl','Download .md'),B('mmd-copy','Copy')]],['md','Markdown report','Inventory, STRIDE flags, ATT&CK list and a Mermaid diagram per page.',[dl&&B('md-dl','Download'),B('md-copy','Copy')]],
-    ...(STANDALONE?[['print','Print or save as PDF','Uses your browser’s print dialog. Choose “Save as PDF” there.',[B('print-cur','This page'),B('print-all','All pages'),B('print-big','Large, on several sheets')]]]:[])];
-  openDialog('Export',`<div class="exgrid">${cards.map(([k,t,d,bs])=>`<div class="excard"><b>${t}</b><p>${d}</p><div class="acts">${bs.filter(Boolean).join('')}</div></div>`).join('')}</div>
-    <div class="row3" style="max-width:640px"><label class="chk"><input type="checkbox" id="exTrans"> Transparent background</label><label class="chk"><input type="checkbox" id="exSel"${sel.size?'':' disabled'}> Selection only</label><label class="chk"><input type="checkbox" id="exFonts"> Embed fonts in SVG (+170 KB)</label><label class="chk"><input type="checkbox" id="exLight"> Light colours (ignore theme)</label></div>
+    ['mmd','Mermaid flowchart','Paste into Markdown, GitHub, Notion or Confluence. Zones become subgraphs.',[dl&&B('mmd-dl','Download .md'),B('mmd-copy','Copy')]],['md','Markdown report','Inventory, STRIDE flags, ATT&CK list and a Mermaid diagram per page.',[dl&&B('md-dl','Download'),B('md-copy','Copy')]]];
+  const grid=l=>`<div class="exgrid excards">${l.map(([k,t,d,bs])=>`<div class="excard" data-card="${k}"><b>${t}</b><p>${d}</p><div class="acts">${bs.filter(Boolean).join('')}</div></div>`).join('')}</div>`;
+  openDialog('Export',`${grid(cards)}<div class="exmore"><button id="exMore" aria-expanded="${moreFormats}" aria-controls="exMoreList"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><b>More formats</b> <span class="muted">draw.io, CSV, Mermaid, Markdown</span></button><div id="exMoreList"${moreFormats?'':' hidden'}>${grid(more)}</div></div>
     ${shareField('exRed')}
+    <div class="row3" style="max-width:640px"><label class="chk"><input type="checkbox" id="exTrans"> Transparent background</label><label class="chk"><input type="checkbox" id="exSel"${sel.size?'':' disabled'}> Selection only (PNG and SVG)</label><label class="chk"><input type="checkbox" id="exFonts"> Embed fonts in SVG (+170 KB)</label><label class="chk"><input type="checkbox" id="exLight"> Light colours (ignore theme)</label></div>
+    ${dimmed&&dimmed.page===pg().id?'<label class="chk"><input type="checkbox" id="exFade" checked> Keep the rest faded, as on screen (PNG, SVG and print)</label>':''}
     <label class="chk" style="max-width:200px">PNG scale <select id="exScale" style="width:80px"><option value="1">1×</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option></select></label>
-    <div id="exPrev" hidden><img id="pngPrev" alt="PNG preview of the current page"><p class="muted" style="margin:6px 0 0">${dl?'':'Right-click the image to save it. '}Exports the current page.</p></div>
+    <div id="exPrev" hidden><img id="pngPrev" alt="PNG preview of the current page"><div class="exprevact">${dl?'<button class="btn primary" data-ex="png-here">Download PNG</button>':''}<span class="muted">${dl?'':'Right-click the image to save it. '}Exports the current page.</span></div></div>
     <textarea id="exText" class="mono" rows="6" hidden aria-label="Export text"></textarea>${dl?'':'<p class="muted" style="margin:0">File downloads aren’t available in this view, so use Copy or the preview image.</p>'}`,'');
-  $('.dlg .body').addEventListener('click',async e=>{const b=e.target.closest('[data-ex]');if(!b)return;const a=b.dataset.ex;window._exportLight=$('#exLight').checked;const tr=$('#exTrans').checked,sc=+$('#exScale').value,sl=$('#exSel').checked,fo=$('#exFonts').checked,red=$('#exRed').value;LS.set('patchbay.share',red);
-    // Every export below reads the diagram through X, which swaps in a redacted copy when asked to.
-    const X=f=>withRedaction(red,f),J=f=>red==='none'?f():X(f);
-    try{const[title,name]=X(()=>[slug(doc.title),slug(doc.title)+(doc.pages.length>1?'-'+slug(pg().name):'')]);   // file names tell as much as the file
-      if(a==='png-dl')offer(name+'.png',await X(()=>exportPNG(sc,tr,sl)));
-      else if(a==='png-view'){const bl=await X(()=>exportPNG(sc,tr,sl));$('#pngPrev').src=URL.createObjectURL(bl);$('#exPrev').hidden=false;}
-      else if(a==='svg-dl')offer(name+'.svg',X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})));else if(a==='svg-copy')copyText(X(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})),'SVG');
+  const body=$('.dlg .body'),opts=()=>{window._exportLight=$('#exLight').checked;return{tr:$('#exTrans').checked,sc:+$('#exScale').value,sl:$('#exSel').checked,fo:$('#exFonts').checked,red:$('#exRed').value,fade:!!$('#exFade')&&$('#exFade').checked};};
+  body.querySelector('#exMore').onclick=e=>{moreFormats=!moreFormats;e.currentTarget.setAttribute('aria-expanded',String(moreFormats));body.querySelector('#exMoreList').hidden=!moreFormats;};
+  // A picture of nothing would look like a fault of the file, so this says why there is none. The dialog stays open for another choice.
+  const nothing=(red,sl)=>{const none=withRedaction(red,()=>nothingOn(pg(),sl));if(none)toast(nothingText({sel:sl}),6000);return none;};
+  // The picture takes a moment. When an option changes meanwhile, only the last one counts.
+  let shot=0;const preview=async()=>{const{tr,sc,sl,red,fade}=opts(),n=++shot;if(nothing(red,sl)){body.querySelector('#exPrev').hidden=true;return;}const bl=await withRedaction(red,()=>asFaded(fade,()=>exportPNG(sc,tr,sl))),img=body.querySelector('#pngPrev');if(n!==shot||!body.isConnected)return;if(/^blob:/.test(img.src))URL.revokeObjectURL(img.src);img.src=URL.createObjectURL(bl);
+    // The dialog grows by the picture. It grows downwards only, so that the buttons above stay where they were.
+    const box=body.closest('.dlg'),prev=body.querySelector('#exPrev'),top=box.getBoundingClientRect().top;if(prev.hidden&&top>20){box.style.alignSelf='start';box.style.marginTop=top-16+'px';box.style.maxHeight=`calc(100vh - ${top+16}px)`;}prev.hidden=false;};
+  body.addEventListener('change',()=>{if(!body.querySelector('#exPrev').hidden)setTimeout(()=>preview().catch(err=>toast('Export failed: '+(err.message||err))),0);});
+  body.addEventListener('click',async e=>{const b=e.target.closest('[data-ex]');if(!b)return;const a=b.dataset.ex==='png-here'?'png-dl':b.dataset.ex,{tr,sc,sl,fo,red,fade}=opts();LS.set('patchbay.share',red);
+    // Every export below reads the diagram through X, which swaps in a redacted copy when asked to. P: the same for what is a picture.
+    const X=f=>withRedaction(red,f),P=f=>X(()=>asFaded(fade,f)),J=f=>red==='none'?f():X(f);
+    try{if(/^(png-dl|svg-|print-)/.test(a)&&a!=='print-all'&&nothing(red,sl&&!/^print/.test(a)))return;
+      const[title,name]=X(()=>[slug(doc.title),slug(doc.title)+(doc.pages.length>1?'-'+slug(pg().name):'')]);   // file names tell as much as the file
+      if(a==='png-dl')offer(name+'.png',await P(()=>exportPNG(sc,tr,sl)));
+      else if(a==='png-view'){await preview();const i=body.querySelector('#pngPrev');if(i.decode)await i.decode().catch(()=>{});body.querySelector('#exPrev').scrollIntoView({block:'nearest'});}
+      else if(a==='svg-dl')offer(name+'.svg',P(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})));else if(a==='svg-copy')copyText(P(()=>exportSVG(pg(),{transparent:tr,selection:sl,fonts:fo})),'SVG');
       else if(a==='json-dl')offer(title+'.visionchart.json',J(()=>JSON.stringify(doc,null,1)));else if(a==='json-copy')copyText(J(()=>JSON.stringify(doc)),'Diagram JSON');
+      else if(a==='yaml')openYamlExport();
       else if(a==='dio-dl')offer(title+(STANDALONE?'.drawio':'.drawio.txt'),X(exportDrawio));else if(a==='dio-copy')copyText(X(exportDrawio),'draw.io XML');
       else if(a==='csv-dl')offer(title+'-inventory.csv',X(exportCSV));else if(a==='csv-copy')copyText(X(exportCSV),'Inventory CSV');
       else if(a==='mmd-dl')offer(name+'.mermaid.md','```mermaid\n'+X(()=>exportMermaid())+'\n```\n');else if(a==='mmd-copy')copyText(X(()=>exportMermaid()),'Mermaid');
       else if(a==='md-dl')offer(title+'-report.md',X(exportMarkdown));else if(a==='md-copy')copyText(X(exportMarkdown),'Markdown report');
-      else if(a==='print-cur'){closeDialog();X(()=>printDiagram(false));}else if(a==='print-all'){closeDialog();X(()=>printDiagram(true));}else if(a==='print-big'){closeDialog();X(()=>printDiagram(false,true));}}
+      else if(/^print-/.test(a)&&P(()=>printDiagram(a==='print-all',a==='print-big')))closeDialog();}
     catch(err){toast('Export failed: '+(err.message||err));}});
 };
 // Print the current page or all pages through the browser's print dialog ("Save as PDF" there
 // gives a PDF). Each page is printed from its exported SVG in a temporary #printArea that the
 // print stylesheet shows instead of the app. Paper is white, so the light colours are used whatever the theme; the
 // sheet turns with the drawing. sheets: at reading size over as many sheets as that takes, with an overlap for gluing.
-function fillPrintArea(all,sheets){const old=document.getElementById('printArea');if(old)old.remove();const area=document.createElement('div');area.id='printArea';const light=window._exportLight;let html='',wide=0,n=0;
-  window._exportLight=true;try{(all?doc.pages:[pg()]).forEach((p,k)=>{const s=exportSVG(p,{transparent:true}),[x,y,W,H]=s.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number),land=W>H*1.05,add=(t,svg)=>{n++;if(land)wide++;html+=`<section class="${land?'wide':'tall'}"><h2>${esc(t)}</h2>${svg}</section>`;};
+// n: how many sheets, none: how many pages on which nothing is drawn; those are left out.
+function fillPrintArea(all,sheets){const old=document.getElementById('printArea');if(old)old.remove();const area=document.createElement('div');area.id='printArea';const light=window._exportLight;let html='',wide=0,n=0,none=0;
+  window._exportLight=true;try{(all?doc.pages:[pg()]).forEach((q,k)=>asDrawn(q,p=>{if(nothingOn(p)){none++;return;}const s=exportSVG(p,{transparent:true,here:true}),[x,y,W,H]=s.match(/viewBox="([^"]+)"/)[1].split(' ').map(Number),land=W>H*1.05,add=(t,svg)=>{n++;if(land)wide++;html+=`<section class="${land?'wide':'tall'}"><h2>${esc(t)}</h2>${svg}</section>`;};
       const over=30,size=land?[970,620]:[680,900],at=f=>{const[a,b]=size.map(v=>v*f);return[a,b,Math.max(1,Math.ceil((W-over)/(a-over))),Math.max(1,Math.ceil((H-over)/(b-over)))];};
       // A little smaller often saves a whole row, and 40 sheets are enough.
       let B=at(1);for(let f=1.05;f<=1.3||B[2]*B[3]>40;f*=1.05){const t=at(f);if(t[2]*t[3]<B[2]*B[3])B=t;}const[tw,th,c,r]=B;if(!sheets||c*r===1){add(p.name,s);return;}
       // Sheets on which nothing is drawn are left out.
-      const things=[...p.nodes.filter(o=>visible(o,p)).map(labelBox),...p.edges.filter(e=>visible(e,p)).flatMap(e=>{const g=edgeGeom(e,p).pts;return g.slice(1).map((q,i)=>({x:Math.min(q.x,g[i].x),y:Math.min(q.y,g[i].y),w:Math.abs(q.x-g[i].x),h:Math.abs(q.y-g[i].y)}));})],x0=x-(c*(tw-over)+over-W)/2,y0=y-(r*(th-over)+over-H)/2,id='prn'+k;
+      const at0=q=>({x:q.x-q.w/2,y:q.y-q.h/2,w:q.w,h:q.h}),shapes=sceneItems(p,true),things=[...inkBoxes([...shapes.cont,...shapes.nodes].map(x=>x[1])).filter(Boolean),...p.edges.filter(e=>!isHidden(e,p)).flatMap(e=>{const g=edgeGeom(e,p).pts,d=shownData(e,p);return[...g.slice(1).map((q,i)=>boxOf([g[i],q])),labelPlace(e,p),...[nameSpot(d.sport,e,p,g,false),nameSpot(d.tport,e,p,g,true)].map(q=>q&&at0(q))].filter(Boolean);})],x0=x-(c*(tw-over)+over-W)/2,y0=y-(r*(th-over)+over-H)/2,id='prn'+k;
       html+=`<svg class="prdef" width="0" height="0"><defs><g id="${id}">${s.replace(/^<svg[^>]*>|<\/svg>$/g,'')}</g></defs></svg>`;
-      for(let i=0;i<r;i++)for(let j=0;j<c;j++){const v={x:x0+j*(tw-over),y:y0+i*(th-over),w:tw,h:th};if(things.some(o=>o.x<v.x+v.w&&o.x+o.w>v.x&&o.y<v.y+v.h&&o.y+o.h>v.y))add(`${p.name} · row ${i+1} of ${r}, column ${j+1} of ${c}`,`<svg viewBox="${[v.x,v.y,v.w,v.h].map(r1).join(' ')}" width="${Math.round(tw)}" height="${Math.round(th)}"><use href="#${id}"/></svg>`);}});}finally{window._exportLight=light;}
-  area.innerHTML=(wide?`<style>${wide===n?'@page{size:landscape}':'@page wide{size:landscape}@page tall{size:portrait}#printArea .wide{page:wide}#printArea .tall{page:tall}'}</style>`:'')+html;document.body.appendChild(area);document.body.classList.add('printing');return{area,n};}
-function printDiagram(all,sheets){const{area,n}=fillPrintArea(all,sheets);if(sheets)toast(n===1?'It fits on one sheet':`${n} sheets`);
+      for(let i=0;i<r;i++)for(let j=0;j<c;j++){const v={x:x0+j*(tw-over),y:y0+i*(th-over),w:tw,h:th};if(things.some(o=>o.x<v.x+v.w&&o.x+o.w>v.x&&o.y<v.y+v.h&&o.y+o.h>v.y))add(`${p.name} · row ${i+1} of ${r}, column ${j+1} of ${c}`,`<svg viewBox="${[v.x,v.y,v.w,v.h].map(r1).join(' ')}" width="${Math.round(tw)}" height="${Math.round(th)}"><use href="#${id}"/></svg>`);}}));}finally{window._exportLight=light;}
+  if(!n&&!all)html=`<section class="tall"><h2>${esc(pg().name)}</h2><p>Nothing is drawn on this page.</p></section>`;   // printed from the menu of the browser, which cannot be stopped
+  area.innerHTML=(wide?`<style>${wide===n?'@page{size:landscape}':'@page wide{size:landscape}@page tall{size:portrait}#printArea .wide{page:wide}#printArea .tall{page:tall}'}</style>`:'')+html;document.body.appendChild(area);document.body.classList.add('printing');return{area,n,none};}
+// Returns false when there is nothing to print; then it has said so.
+function printDiagram(all,sheets){const{area,n,none}=fillPrintArea(all,sheets);if(!n){area.remove();document.body.classList.remove('printing');toast(nothingText({all,print:true}),6000);return false;}
+  if(sheets)toast(n===1?'It fits on one sheet':`${n} sheets`);else if(none)toast(`${none} page${none===1?'':'s'} left out: nothing is drawn there`,5000);
   // The print layout stays until afterprint (Chrome 63, Firefox 6, Safari 13), or failing that the next press or key in the app.
   // No timer: print() returns before printing ends in some browsers (iOS Safari), and a timed clean-up would print the app instead.
   let gone=false;const done=()=>{if(gone)return;gone=true;area.remove();if(!document.getElementById('printArea'))document.body.classList.remove('printing');
     window.removeEventListener('afterprint',done);window.removeEventListener('pointerdown',done,true);window.removeEventListener('keydown',done,true);};
   window.addEventListener('afterprint',done);
   setTimeout(()=>{try{window.print();}catch(_){toast('Printing isn’t available here');done();return;}
-    setTimeout(()=>{if(gone)return;window.addEventListener('pointerdown',done,true);window.addEventListener('keydown',done,true);},0);},60);}
+    setTimeout(()=>{if(gone)return;window.addEventListener('pointerdown',done,true);window.addEventListener('keydown',done,true);},0);},60);return true;}
 
 // Printing from the browser's own menu: the page as well, not the app around it.
 window.addEventListener('beforeprint',()=>{if(!STANDALONE||document.getElementById('printArea'))return;const{area}=fillPrintArea(false),done=()=>{area.remove();if(!document.getElementById('printArea'))document.body.classList.remove('printing');window.removeEventListener('afterprint',done);};window.addEventListener('afterprint',done);});
@@ -473,19 +513,19 @@ window.addEventListener('beforeprint',()=>{if(!STANDALONE||document.getElementBy
 // fit zone), Insert (tables) and Reports (check diagram).
 (function(){const fl=MENUS[0][1],vw=MENUS[2][1],ar=MENUS[3][1],ins=MENUS[4][1],rp=MENUS[5][1],ed=MENUS[1][1];
   MENUS[0][1]=()=>{const a=fl().map(x=>x.l==='Open file…'?Object.assign({},x,{l:'Open or import a file…',a:()=>fileAny.click()}):x);const i=a.findIndex(x=>x.l==='Import image…');
-    a.splice(i,0,{l:'Import CSV inventory…',a:openImportCSV});const j=a.findIndex(x=>x.l==='Save in this browser');a.splice(j+1,0,{l:'Save a copy in this browser…',a:saveCopy},{l:'Open a saved copy…',a:openSaved});
+    a.splice(i,0,{l:'Import CSV inventory…',a:openImportCSV});const j=a.findIndex(x=>x.l==='Save in this browser');a.splice(j<0?a.length:j,0,{l:'Rename diagram…',a:()=>renameDiagram()});a.splice(j+2,0,{l:'Save a copy in this browser…',a:saveCopy},{l:'Open a saved copy…',a:openSaved});
     if(STANDALONE)a.push({l:'Print…',k:'Ctrl+P',a:()=>printDiagram(false)});return a;};
   MENUS[1][1]=()=>{const a=ed();const i=a.findIndex(x=>x.l==='Find…');if(i>=0)a[i]=Object.assign({},a[i],{l:'Find & replace…'});return a;};
-  MENUS[2][1]=()=>{const a=vw();const i=a.findIndex(x=>x.l==='Smart guides')+1;a.splice(i,0,{l:'Line jumps',ck:()=>!!pg().settings.jumps,a:()=>{pg().settings.jumps=!pg().settings.jumps;commit();requestRender();renderProps();}},{l:'Rulers',ck:()=>showRulers,a:()=>{showRulers=!showRulers;LS.set('patchbay.rulers',showRulers?'1':'0');requestRender();}},
+  MENUS[2][1]=()=>{const a=vw();const i=a.findIndex(x=>x.l==='Smart guides')+1;a.splice(i,0,{l:'Line jumps',ck:()=>!!pg().settings.jumps,a:()=>{pg().settings.jumps=!pg().settings.jumps;commit();requestRender();renderProps();}},{l:'Note marks',ck:()=>noteMarks(pg()),a:()=>{const s=pg().settings;if(noteMarks(pg()))s.noteMarks=false;else delete s.noteMarks;commit();requestRender();renderProps();}},{l:'Rulers',ck:()=>showRulers,a:()=>{showRulers=!showRulers;LS.set('patchbay.rulers',showRulers?'1':'0');requestRender();}},
       {l:'Scroll wheel zooms (mouse)',ck:()=>wheelZoom,a:()=>{wheelZoom=!wheelZoom;LS.set('patchbay.wheel',wheelZoom?'zoom':'pan');toast(wheelZoom?'Mouse wheel zooms; touchpad two-finger scroll still pans':'Scrolling pans; pinch or Ctrl+scroll zooms');}},'-',{h:'Colour shapes by'},
       ...COLORBY.map(([k,l])=>({l:k?l:'Nothing',ck:()=>(pg().settings.colorBy||'')===k,a:()=>{pg().settings.colorBy=k;commit();requestRender();renderProps();}})));return a;};
   MENUS[3][1]=()=>{const a=ar();const i=a.findIndex(x=>x.l==='Group');a.splice(i,0,{l:'Wrap selection in zone',a:wrapInZone,dis:()=>!selNodes().some(n=>n.kind!=='container')},{l:'Fit zone to contents',a:fitZone,dis:()=>!selNodes().some(n=>n.kind==='container')});return a;};
   MENUS[4][1]=()=>{const a=ins();a.splice(2,0,{l:'Table',a:()=>insertAtCenter('t_table')},{l:'Firewall rule table',a:()=>insertAtCenter('t_fwrules')},{l:'IP plan table',a:()=>insertAtCenter('t_ipplan')});return a;};
   MENUS[5][1]=()=>[{l:'Check diagram',a:openCheck},'-',...rp()];})();
 // Ctrl / Cmd + P prints (standalone only); Ctrl / Cmd + O opens a file.
-window.addEventListener('keydown',e=>{if(isTyping(e.target))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='p'&&STANDALONE){e.preventDefault();printDiagram(false);}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o'){e.preventDefault();fileAny.click();}});
+window.addEventListener('keydown',e=>{if(keepsKey(e))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='p'&&STANDALONE){e.preventDefault();printDiagram(false);}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o'){e.preventDefault();fileAny.click();}});
 /* drag-and-drop files onto the canvas */
-stage.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';}});
+stage.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();e.dataTransfer.dropEffect=presenting?'none':'copy';}});
 // Dropped images become image nodes; any other file goes through importText.
-stage.addEventListener('drop',async e=>{const f=e.dataTransfer.files[0];if(!f)return;e.preventDefault();await importFile(f,true);});
+stage.addEventListener('drop',async e=>{const f=e.dataTransfer.files[0];if(!f)return;e.preventDefault();if(presenting)return;await importFile(f,true);});
 

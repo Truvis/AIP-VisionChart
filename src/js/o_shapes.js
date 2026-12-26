@@ -323,7 +323,18 @@ SHAPE_PORTS.transformer={p1:[0,.15,-1,0],p2:[0,.85,-1,0],s1:[1,.15,1,0],s2:[1,.8
 function portSpec(n,side){if(PORTS[side]&&!(SHAPE_PORTS[n.type]&&SHAPE_PORTS[n.type][side]))return PORTS[side];const sp=n.kind==='shape'&&SHAPE_PORTS[n.type];if(sp&&sp[side])return sp[side];
   const m=String(side).match(/^p(\d+)$/);if(m&&n.type==='ic'){const k=+m[1],cnt=Math.max(2,Math.floor((n.h-16)/20));const step=(n.h-28)/(cnt-1);if(k>=1&&k<=cnt)return[0,(14+(k-1)*step)/n.h,-1,0];if(k>cnt&&k<=2*cnt)return[1,(14+(2*cnt-k)*step)/n.h,1,0];}
   if(m&&n.type==='header'){const k=+m[1];if(k>=1&&k<=Math.floor(n.h/20))return[1,(10+(k-1)*20)/n.h,1,0];}
-  return PORTS[side]||PORTS.e;}
+  return PORTS[side]||borderSpec(side)||PORTS.e;}
+// A place on the border of a zone, where a line can end as well: the side and how far along it, in ten-thousandths. "w-2500" is a quarter
+// of the way down on the left. It keeps its share when the zone gets another size.
+function borderSpec(at){const m=/^([nesw])-(\d{1,5})$/.exec(at);if(!m)return null;const t=Math.min(1,m[2]/1e4),[,,dx,dy]=PORTS[m[1]];return dx?[dx>0?1:0,t,dx,0]:[t,dy>0?1:0,0,dy];}
+// The place on the border of zone n that is nearest to point w. In line with the point the line comes from (from) and in the middle of
+// a side it stops, so that lines come out straight.
+function borderPort(n,w,from){const z=pg().view.z,q=rotPt(w,center(n),-(n.rot||0)),x=clamp(q.x-n.x,0,n.w),y=clamp(q.y-n.y,0,n.h),[side,k,len,at]=[['w','y',n.h,y,x],['e','y',n.h,y,n.w-x],['n','x',n.w,x,y],['s','x',n.w,x,n.h-y]].sort((a,b)=>a[4]-b[4])[0];
+  let v=at;if(from&&!n.rot&&Math.abs(from[k]-n[k]-at)<6/z)v=from[k]-n[k];else if(Math.abs(at-len/2)<8/z)v=len/2;const edge=Math.min(10,len/2);v=clamp(v,edge,len-edge);
+  return Math.abs(v-len/2)<.5?side:side+'-'+Math.round(v/len*1e4);}
+// The zone whose border is within reach of point w, and the place on it: { id, port }, or null.
+function zoneBorder(w,reach,from){let best=null,low=reach,size=0;for(const n of pg().nodes){if(n.kind!=='container'||!editable(n))continue;const q=rotPt(w,center(n),-(n.rot||0)),x=q.x-n.x,y=q.y-n.y,out=Math.hypot(Math.max(0,-x,x-n.w),Math.max(0,-y,y-n.h)),d=out||Math.min(x,n.w-x,y,n.h-y);
+    if(d<low||d===low&&best&&n.w*n.h<size){low=d;best=n;size=n.w*n.h;}}return best&&{id:best.id,port:borderPort(best,w,from)};}
 function extraPorts(n){if(n.kind!=='shape')return[];const sp=SHAPE_PORTS[n.type];let a=sp?Object.keys(sp).filter(k=>!PORTS[k]):[];if(n.type==='ic'){const c=Math.min(64,Math.max(2,Math.floor((n.h-16)/20)));for(let i=1;i<=2*c;i++)a.push('p'+i);}if(n.type==='header'){for(let i=1;i<=Math.min(64,Math.max(1,Math.floor(n.h/20)));i++)a.push('p'+i);}return a;}
 // Port position (replacing d_core.js's) that understands the extra ports and the node's rotation.
 portPos=function(n,side){const[fx,fy,dx,dy]=portSpec(n,side);const p=local2world(n,fx*n.w,fy*n.h);const d=rotPt({x:dx,y:dy},{x:0,y:0},n.rot);return{x:p.x,y:p.y,dx:d.x,dy:d.y,side};};
@@ -331,7 +342,8 @@ portPos=function(n,side){const[fx,fy,dx,dy]=portSpec(n,side);const p=local2world
 const _np0=nearestPort;nearestPort=function(n,w){let best=_np0(n,w),bd=best?Math.hypot(portPos(n,best).x-w.x,portPos(n,best).y-w.y):(COARSE?26:16)/pg().view.z;
   for(const s of extraPorts(n)){const q=portPos(n,s);const d=Math.hypot(q.x-w.x,q.y-w.y);if(d<bd){bd=d;best=s;}}return best;};
 /* show the extra pins while connecting */
-const _ro0=renderOverlay;renderOverlay=function(){_ro0.apply(this,arguments);try{const t=ui&&ui.target&&nodeById(ui.target);const g=document.getElementById('gOverlay');if(!t||!g)return;const z=pg().view.z;
+const _ro0=renderOverlay;renderOverlay=function(){_ro0.apply(this,arguments);try{const t=ui&&ui.target&&nodeById(ui.target);const g=document.getElementById('gOverlay');if(!t||!g||typeof portLayout==='function'&&portLayout(t))return;const z=pg().view.z;   // sockets are marked one at a time (yc_cords.js)
+  
   g.insertAdjacentHTML('beforeend',extraPorts(t).map(s=>{const q=portPos(t,s);return`<circle cx="${R1(q.x)}" cy="${R1(q.y)}" r="${R1(4/z)}" style="fill:var(--ok);stroke:var(--canvas);stroke-width:${R1(1.5/z)}"/>`;}).join(''));}catch(_){}};
 
 // More templates: full adder from logic gates, PLC ladder logic (start / stop circuit), serverless

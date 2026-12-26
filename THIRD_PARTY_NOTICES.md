@@ -1,9 +1,9 @@
 # Third-party notices
 
-VisionChart bundles two third-party components. Both are inlined into `dist/visionchart.html`,
-and the built file carries their notices with it: the js-yaml MIT notice sits at the top of the
-vendored script, and the IBM Plex copyright notice and full licence sit in an HTML comment just
-before the embedded fonts.
+VisionChart bundles two third-party components and one table of names. All are inlined into
+`dist/visionchart.html`, and the built file carries their notices with it: the js-yaml MIT notice sits at
+the top of the vendored script, the IBM Plex copyright notice and full licence sit in an HTML comment
+just before the embedded fonts, and the MITRE notice sits above the table and in Help → About.
 
 ## js-yaml 4.3.3
 
@@ -35,6 +35,20 @@ Name without written permission from the copyright holder, and these subsets sti
 "IBM Plex" names. Before publishing, either confirm this use is acceptable, or replace the
 subsets with IBM's unmodified WOFF2 files (the packages include per-script split files), or
 rename the fonts.
+
+## MITRE ATT&CK technique names
+
+- **What.** The numbers and names of the techniques and sub-techniques of the three matrices of ATT&CK v20.2 (Enterprise 227 and 479,
+  ICS 78 and 26, Mobile 78 and 47), shown in the ATT&CK list and in reports. No descriptions and no other content.
+- **Where.** `src/js/zr_attack.js`, which says how to renew the table.
+- **Source.** https://attack.mitre.org/techniques/enterprise/, https://attack.mitre.org/techniques/ics/ and
+  https://attack.mitre.org/techniques/mobile/
+- **Terms.** https://attack.mitre.org/resources/legal-and-branding/terms-of-use/. © 2026 The MITRE Corporation. This work is
+  reproduced and distributed with the permission of The MITRE Corporation.
+
+  > The MITRE Corporation (MITRE) hereby grants you a non-exclusive, royalty-free license to use ATT&CK® for research,
+  > development, and commercial purposes. Any copy you make for such purposes is authorized provided that you reproduce
+  > MITRE's copyright designation and this license in any such copy.
 
 ## Development tools (not bundled, not committed)
 

@@ -3,7 +3,7 @@
  * through a shape and gives them bends that lead around it. The bends are ordinary waypoints plus a mark
  * (edge.auto): a fingerprint of where both ends were. When an end moves, the fingerprint no longer fits, the
  * bends are ignored (bendsOf) and commit() finds new ones. Bends drawn by hand have no mark and are never
- * changed.
+ * changed. Lines drawn by hand are led around shapes in the same way, once, when they are made (drawnLine).
  *
  * The search is A* on the lines beside the shapes, not on pixels. On a large page there are thousands of lines, so
  * each cable uses those near its two ends and a sample of those between (pick). Running totals (sums) tell whether
@@ -30,6 +30,8 @@ function routeAround(p=pg(),edges=p.edges,ms=2500){const n=routeCables(p,edges,m
 
 // The size of the label on a cable, as edgeMarkup draws it.
 function cableLabel(e,p=pg()){const fs=e.style.fs||11,d=shownData(e,p),L=e.label?String(e.label).split('\n'):[],m=[d.proto,d.attack].filter(Boolean);if(!L.length&&!m.length)return null;return{w:Math.max(...L.map(t=>measure(t,fs,true)),...m.map(t=>t.length*(fs-1)*.6))+12,h:(L.length+m.length)*fs*1.25+6};}
+// Where the text of a line stands now, or null when it has none.
+function labelRect(e,p=pg()){const z=cableLabel(e,p);if(!z)return null;const q=labelSpot(e,p,edgeGeom(e,p));if(q.at)return Object.assign({},q.at);return{x:q.x-z.w/2,y:q.y-z.h/2,w:z.w,h:z.h};}
 // Several cables between the same two shapes that would take the same way get lanes of their own, or they would look
 // like one. Between shapes that are more or less in line the whole cable moves aside, otherwise the leg in the
 // middle. Returns the cables.
@@ -48,10 +50,12 @@ function sideBySide(p,edges){const pairs=new Map(),want=new Set(edges),moved=[];
   return moved;}
 const pairOf=e=>e.s.id<e.t.id?e.s.id+' '+e.t.id:e.t.id+' '+e.s.id;
 // Cables drawn, labelled or deleted by hand: before a change is recorded, those that share their way are put in lanes
-// again. _cables: the cables of a page as they were (their two ends and what is written on them).
+// again. _cables: the cables of a page as they were (their two ends, what is written on them, how the ends lay to each
+// other, and whether they were led around their own shape).
 let _cables={doc:null,pages:new Map()};
-function noteCables(p=pg()){if(_cables.doc!==doc)_cables={doc,pages:new Map()};const m=new Map();for(const e of p.edges)m.set(e.id,[e.s.id&&e.t.id?pairOf(e):'',e.route+e.s.port+e.t.port+(e.label||'')+'\n'+(e.data?.proto||'')]);_cables.pages.set(p.id,m);}
-function tidyCables(p=pg()){const old=_cables.doc===doc&&_cables.pages.get(p.id);if(old){const now=new Set(),fresh=[],less=new Set();
+function noteCables(p=pg()){if(_cables.doc!==doc)_cables={doc,pages:new Map()};const m=new Map();for(const e of p.edges)m.set(e.id,cableNote(e,p));_cables.pages.set(p.id,m);}
+const cableNote=(e,p)=>[e.s.id&&e.t.id?pairOf(e):'',e.route+e.s.port+e.t.port+(e.label||'')+'\n'+(e.data?.proto||''),liesTo(e,p),ledAround(e,p)];
+function tidyCables(p=pg()){const old=_cables.doc===doc&&_cables.pages.get(p.id);if(old)freeSides(p,old);routeDrawn(p);if(old){const now=new Set(),fresh=[],less=new Set();
     for(const e of p.edges){now.add(e.id);const o=old.get(e.id);if(!o||e.s.id&&e.t.id&&(o[0]!==pairOf(e)||o[1]!==e.route+e.s.port+e.t.port+(e.label||'')+'\n'+(e.data?.proto||''))){fresh.push(e);if(o&&o[0])less.add(o[0]);}}
     for(const[id,o]of old)if(!now.has(id)&&o[0])less.add(o[0]);
     if(less.size){const rest=p.edges.filter(e=>e.auto!=null&&e.s.id&&e.t.id&&less.has(pairOf(e)));for(const e of rest){e.pts=[];delete e.auto;}if(rest.length)routeAround(p,rest,400);}
@@ -77,10 +81,10 @@ function routeCables(p,edges,ms){const end=performance.now()+ms;
   const under=new Map(solid.map(b=>[b.n.id,nameBox(b.n)])),names=[...under.values()].filter(Boolean).map(b=>({x:b.x+2,y:b.y+2,w:b.w-4,h:b.h-4})),hitS=hitCounter(solid),hitN=hitCounter(names),bad=pts=>hitS(pts)*10+hitN(pts),from_=(n,side)=>{const q=portPos(n,side),b=side==='s'&&under.get(n.id);return b?Object.assign(q,{y:b.y+b.h+2}):q;};
   const todo=[],calm=[];
   for(const e of edges){if(e.route!=='ortho'||!e.s.id||!e.t.id||e.s.id===e.t.id||(e.pts.length&&e.auto==null)||!visible(e,p))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||a.rot||b.rot)continue;
-    e.pts=[];delete e.auto;const pts=edgeGeom(e,p).pts,hit=bad(pts);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
+    e.pts=[];delete e.auto;if(ownWay(e,p))continue;const pts=edgeGeom(e,p).pts,hit=bad(pts);if(hit)todo.push({e,a,b,hit,far:Math.hypot(a.x-b.x,a.y-b.y)});else calm.push(pts);}
   if(!todo.length)return 0;
   // The lines: through the middle of every shape (ports) and beside it, with a few lanes for parallel cables.
-  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])if(q&&q!=='auto'){const k=from_(n,q);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}
+  const G=ROUTE.gap,fixed=[];for(const t of todo)for(const[n,q]of[[t.a,t.e.s.port],[t.b,t.e.t.port]])for(const s of q&&q!=='auto'?[q]:n.kind==='container'?['n','e','s','w']:[]){const k=from_(n,s);fixed.push({x:k.x+k.dx*G,y:k.y+k.dy*G});}   // a zone is not among the shapes below
   const axis=(o,s,lanes)=>{const must=new Set(fixed.map(k=>k[o])),more=[];for(const b of solid){const u=under.get(b.n.id),low=u&&o==='y'?u.y+u.h+2:b[o]+b[s];must.add(b[o]+b[s]/2);must.add(b[o]-G);must.add(low+G);for(const l of lanes)more.push(b[o]-l,low+l);if(u&&o==='x'&&u.w>b.w+2*G-4)more.push(u.x-6,u.x+u.w+6);}   // below a name, not through it
     const v=[...must].sort((x,y)=>x-y),out=[...v];for(const m of more){let lo=0,hi=v.length;while(lo<hi){const k=(lo+hi)>>1;if(v[k]<m)lo=k+1;else hi=k;}if(!(lo<v.length&&v[lo]-m<6)&&!(lo>0&&m-v[lo-1]<6))out.push(m);}
     out.sort((x,y)=>x-y);return out.filter((x,i)=>!i||x-out[i-1]>.01);};
@@ -132,4 +136,84 @@ function routeCables(p,edges,ms){const end=performance.now()+ms;
   return done;}
 
 // Before a change is recorded: connectors whose bends no longer fit get new ones.
-function freshRoutes(p=pg()){const old=[];for(const e of p.edges){if(e.auto==null)continue;if(!e.pts.length)delete e.auto;else if(e.auto!==routeMark(e,p)){e.pts=[];if(e.route==='ortho')old.push(e);else delete e.auto;}}if(old.length)routeAround(p,old,400);}
+function freshRoutes(p=pg()){const old=[];for(const e of p.edges){if(e.auto==null)continue;if(!e.pts.length)delete e.auto;else if(e.auto!==routeMark(e,p)){e.pts=[];if(e.route==='ortho')old.push(e);else delete e.auto;}}if(old.length)routeFew(p,old);}
+
+/* ---------- lines drawn, moved and pulled by hand ---------- */
+// A line the user has just drawn. commit() leads it around the shapes in its way, because only then its ports are certain.
+const byHand=new Set();
+function drawnLine(e){pg().edges.push(e);byHand.add(e.id);return e;}
+function routeDrawn(p){if(!byHand.size)return;const L=p.edges.filter(e=>byHand.has(e.id));byHand.clear();if(L.length)routeFew(p,L);}
+// A few lines on a large page: each one sees only the shapes around its own way. All shapes at once would be more than the
+// search can hold.
+function routeFew(p,L){if(L.length>20||p.nodes.length<=300)return routeAround(p,L,400);const end=performance.now()+400;
+  for(const e of L){const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b)continue;const u=unionBox([nodeBox(a),nodeBox(b)]),r=ROUTE.reach*1.5,near={x:u.x-r,y:u.y-r,w:u.w+2*r,h:u.h+2*r};
+    routeAround(Object.assign({},p,{nodes:p.nodes.filter(n=>n===a||n===b||overlap(nodeBox(n),near))}),[e],Math.max(50,end-performance.now()));}}
+
+// Does a line run through this shape, and not just along its edge? For a shape at an angle that cannot be said for certain.
+function runsThrough(pts,n){if(!n||n.kind==='container'||(n.rot||0)%90)return false;const b=nodeBox(n),m=Math.min(6,b.w/5,b.h/5),lo={x:b.x+m,y:b.y+m},hi={x:b.x+b.w-m,y:b.y+b.h-m};
+  for(let i=1;i<pts.length;i++){const a=pts[i-1],c=pts[i];let t0=0,t1=1;for(const k of['x','y']){const d=c[k]-a[k];if(Math.abs(d)<1e-6){if(a[k]<=lo[k]||a[k]>=hi[k])t1=-1;}else{const u=(lo[k]-a[k])/d,v=(hi[k]-a[k])/d;t0=Math.max(t0,Math.min(u,v));t1=Math.min(t1,Math.max(u,v));}}if(t0<t1-1e-6)return true;}
+  return false;}
+// The sides of a circuit or logic symbol are its terminals: another side would be another circuit.
+let _pins=null;function hasPins(n){if(n.kind!=='shape')return false;if(!_pins)_pins=new Set([...Object.keys(SHAPE_PORTS),...LIB.filter(i=>i.kind==='shape'&&['circuit','logic'].includes(i.cat)).map(i=>i.type)]);return _pins.has(n.type);}
+// An end on one of the four plain sides: not on a port, an interface or a terminal.
+const onSide=(n,port)=>!!PORTS[port]&&n.kind!=='container'&&!hasPins(n);
+function liesTo(e,p){const[a,b]=[e.s.id,e.t.id].sort().map(id=>nodeById(id,p));return a&&b&&a!==b?[b.x-a.x,b.y-a.y,a.w,a.h,b.w,b.h].map(Math.round).join(' '):'';}
+function ledAround(e,p){if(e.auto==null||!e.pts.length)return false;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||!onSide(a,e.s.port)&&!onSide(b,e.t.port))return false;
+  const{pts}=e;e.pts=[];const g=edgeGeom(e,p).pts;e.pts=pts;return runsThrough(g,a)||runsThrough(g,b);}
+// After shapes have moved, a line can leave on the far side and run back through its own shape. Then, and only then, it
+// leaves from the nearest side that is free. Not touched: bends set by hand, and a line that was led around its own
+// shape before the move already, because it was drawn from that side on purpose.
+function freeSides(p,old){for(const e of p.edges){const o=old.get(e.id);if(!o||!o[2]||o[3]||o[0]!==pairOf(e)||!visible(e,p)||bendsOf(e,p).length||o[2]===liesTo(e,p))continue;
+    const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!a||!b||a===b)continue;const was=[e.s.port,e.t.port],hit=()=>{const g=edgeGeom(e,p).pts;return[runsThrough(g,a),runsThrough(g,b)];},now=hit();if(!now[0]&&!now[1])continue;
+    const ways=(n,port,ref)=>{if(!onSide(n,port))return[port];const c=center(ref),near=autoSide(n,c),far=s=>{const q=portPos(n,s);return s===near?-1:Math.hypot(q.x-c.x,q.y-c.y);};return[port,...['n','e','s','w'].filter(s=>s!==port).sort((x,y)=>far(x)-far(y))];};
+    const S=ways(a,was[0],b),T=ways(b,was[1],a);let best=null,low=Infinity;
+    // The end at the shape that is run through changes first; the other one only when that does not help.
+    S.forEach((s,i)=>T.forEach((t,j)=>{const cost=(i?i+(now[0]?0:4):0)+(j?j+(now[1]?0:4):0);if(!cost||cost>=low)return;e.s.port=s;e.t.port=t;if(!hit().some(Boolean)){best=[s,t];low=cost;}}));
+    [e.s.port,e.t.port]=best||was;if(best)byHand.add(e.id);}}
+
+// Elbow lines are pulled piece by piece: the piece under the pointer moves at right angles to its direction and its
+// neighbours get longer or shorter. o is what takePiece found when the pull began. i: the piece from corner i to corner i + 1,
+// w: a point on the piece when i is not known.
+const upright=(a,b)=>Math.abs(a.x-b.x)<.5||Math.abs(a.y-b.y)<.5;   // a shape at an angle sends its line off at an angle, too
+function takePiece(e,i,w,p=pg()){const g=edgeGeom(e,p),P=g.pts.map(q=>({x:q.x,y:q.y})),n=P.length;
+  if(!(i>=0&&i<n-1&&upright(P[i],P[i+1]))){i=-1;let d=Infinity;for(let k=0;k<n-1;k++){const f=upright(P[k],P[k+1])?segDist(w,P[k],P[k+1]):Infinity;if(f<d){d=f;i=k;}}if(i<0)return null;}
+  const k=Math.abs(P[i].x-P[i+1].x)<.5?'x':'y',j=k==='x'?'y':'x',at=P[i][k],first=i===0||i===1&&!upright(P[0],P[1]),last=i===n-2||i===n-3&&!upright(P[n-2],P[n-1]);
+  // A piece that ends at a shape keeps its end there and gets a corner a little way off.
+  const room=Math.abs(P[i+1][j]-P[i][j])/(first&&last?3:2),off=E=>E.free?0:Math.min(E.stub||18,room),dir=Math.sign(P[i+1][j]-P[i][j]);
+  // The piece beside one that ends at a shape stops in front of the shape.
+  let lo=-Infinity,hi=Infinity;for(const[E,on]of[[g.A,i===1&&!first],[g.B,i===n-3&&!last]]){const d=E['d'+k];if(!on||E.free||Math.abs(d)<.9)continue;const c=E[k]+d*Math.min(6,(at-E[k])*d);if(d>0)lo=Math.max(lo,c);else hi=Math.min(hi,c);}
+  const line=[];if(i>1||i===1&&g.A.free)line.push(P[i-1][k]);if(i<n-3||i===n-3&&g.B.free)line.push(P[i+2][k]);   // where it is in line with the piece after its neighbour
+  return{P,i,k,j,at,first,last,a:i===0?off(g.A)*dir:0,b:i===n-2?off(g.B)*dir:0,lo,hi,line,pts:e.pts,auto:e.auto};}
+// Put the piece at v (null: back where it was). The corners become the bends of the line; those that are no longer needed go.
+function pullPiece(e,o,v,p=pg()){e.pts=clone(o.pts);if(o.auto!=null)e.auto=o.auto;if(v==null||Math.abs((v=clamp(v,o.lo,o.hi))-o.at)<.5)return;
+  const{P,i,k,j}=o,to=(q,d=0)=>({[k]:v,[j]:q[j]+d}),stay=(q,d)=>({[k]:q[k],[j]:q[j]+d}),a=P[i],b=P[i+1];
+  const way=simplify([...P.slice(0,i),...(o.first?[a,stay(a,o.a),to(a,o.a)]:[to(a)]),...(o.last?[to(b,-o.b),stay(b,-o.b),b]:[to(b)]),...P.slice(i+2)]),R=v=>Math.round(v*100)/100;
+  delete e.auto;e.pts=[];const plain=edgeGeom(e,p).pts;if(sameWay(way,plain))return;
+  e.pts=(way.length>2?way.slice(1,-1):[{x:(way[0].x+way[1].x)/2,y:(way[0].y+way[1].y)/2}]).map(q=>({x:R(q.x),y:R(q.y)}));}
+// The corner right beside a shape belongs to it. When only that shape moves, the corner goes along, and the next one stays
+// level with it, or the line would run back through its shape. Bends further away stay where the user put them.
+// k: the end that moves. The result gives the bends pts for a move by dx, dy; null: nothing to do.
+function nearCorner(e,k,p=pg()){if(e.route!=='ortho'||e.auto!=null||e.pts.length<2)return null;const g=edgeGeom(e,p),[E,O]=k==='s'?[g.A,g.B]:[g.B,g.A],turn=l=>k==='s'?l:l.reverse(),[a,b]=turn(clone(e.pts)),v=Math.abs(E.dx)<.01?'y':Math.abs(E.dy)<.01?'x':'',u=v==='y'?'x':'y';
+  if(E.free||!v||Math.abs(a[u]-E[u])>.5||Math.abs(a[v]-b[v])>.5)return null;const far=(a[v]-E[v])*E['d'+v],od=O['d'+v];if(far<0||far>(E.stub||18)+2)return null;
+  return(pts,dx,dy)=>{const d={x:dx,y:dy},L=turn(clone(pts));let to=L[0][v]+d[v];if(L.length===2&&!O.free&&Math.abs(od)>.9&&(to-O[v])*od<6)to=O[v]+od*Math.min(6,(L[1][v]-O[v])*od);
+    L[0][u]+=d[u];L[0][v]=L[1][v]=to;return turn(L);};}
+// The same when shapes get another size. Asked before the change (ids: the shapes; a rack takes its devices along); what it returns is
+// called after every step of the change and puts the corners where they belong now.
+function holdCorners(ids,p=pg()){const S=new Set(ids),L=[];for(const id of ids){const r=nodeById(id,p);if(isRack(r))for(const n of devicesIn(r,p))S.add(n.id);}
+  for(const e of p.edges){if(e.route!=='ortho'||e.auto!=null||e.pts.length<2)continue;const F=[];for(const k of['s','t']){const f=e[k].id&&S.has(e[k].id)&&nearCorner(e,k,p);if(f)F.push([k,f,edgeGeom(e,p)[k==='s'?'A':'B']]);}if(F.length)L.push({e,F,pts:clone(e.pts)});}
+  // An end that finds its side by itself keeps the one it had. Two rounds, because below a name the first corner counts as well.
+  return()=>{for(const{e,F,pts}of L){const was=F.map(([k])=>e[k].port);for(const[k,,E]of F)if(E.side)e[k].port=E.side;
+      for(let i=0;i<2;i++){const g=edgeGeom(e,p);e.pts=F.reduce((q,[k,f,E])=>{const N=k==='s'?g.A:g.B;return f(q,N.x-E.x,N.y-E.y);},pts);}F.forEach(([k],i)=>{e[k].port=was[i];});}};}
+// Turn lines around: the ends change places and everything that belongs to an end goes with it (port, interface, the text at that end),
+// so the drawing stays as it is except for the arrow tips. The text of the line stays where it stands.
+function reverseLines(es,p=pg()){for(const e of es){const own=e.pts.length&&e.auto==null,fits=!own&&bendsOf(e,p).length,d=e.data||{},way=e.route==='ortho'?simplify(edgeGeom(e,p).pts).reverse():null;
+    [e.s,e.t]=[e.t,e.s];e.pts.reverse();for(const[a,b]of[['sport','tport'],['sif','tif']]){const x=d[a],y=d[b];if(y==null)delete d[a];else d[a]=y;if(x==null)delete d[b];else d[b]=x;}
+    for(const k of['labelPos','labelAuto'])if(e[k]!=null)e[k]=Math.round((1-e[k])*1e4)/1e4;
+    // Seen from the other end an elbow line may choose other corners. Then those it had are written down, as if the router had found them
+    // (they give way when a shape moves), or as the user's own when there were such.
+    const other=way&&way.length>2&&!sameWay(way,simplify(edgeGeom(e,p).pts));if(other)e.pts=way.slice(1,-1).map(q=>({x:Math.round(q.x*100)/100,y:Math.round(q.y*100)/100}));if(fits||other&&!own&&e.s.id&&e.t.id)e.auto=routeMark(e,p);
+    const known=_cables.doc===doc&&_cables.pages.get(p.id);if(known&&known.has(e.id))known.set(e.id,cableNote(e,p));}   // not a new line: tidyCables() leaves it where it is
+  commit();requestRender();renderProps();}
+const sameWay=(a,b)=>a.length===b.length&&a.every((q,i)=>Math.hypot(q.x-b[i].x,q.y-b[i].y)<.5);
+// How far along a line the point nearest to q lies: 0 to 1.
+function alongLine(pts,q){const L=polyLen(pts)||1;let acc=0,best=Infinity,at=.5;for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],l=Math.hypot(b.x-a.x,b.y-a.y);if(!l)continue;const t=clamp(((q.x-a.x)*(b.x-a.x)+(q.y-a.y)*(b.y-a.y))/(l*l),0,1),d=Math.hypot(q.x-a.x-t*(b.x-a.x),q.y-a.y-t*(b.y-a.y));if(d<best-1e-9){best=d;at=(acc+t*l)/L;}acc+=l;}return at;}

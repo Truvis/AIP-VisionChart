@@ -28,6 +28,10 @@ docker compose logs visionchart
 The log shows a generated password once. Open <http://localhost:8080>. Settings, reverse proxy, backup and
 the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+**Where to begin.** The first page is empty and yours. Drag a shape onto it, double-click it, paste a list, open a file or
+take a template. **File → Open the examples** shows finished diagrams in a workspace of their own; whatever you add or
+import from there starts your own diagram, and opening another one keeps the diagram on screen among the saved copies.
+
 **Try it with an example.** Drag one of these files onto the canvas, then open **Reports → Visual report**:
 
 | File | Shows |
@@ -64,7 +68,7 @@ the security model are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 | a homelab | describe it in YAML, or import a `.homelab.json` | diagram, host pages, architecture board, IP plan |
 | only a picture of a diagram | **Import from a picture** | the boxes and lines as shapes (you type the names), a layer to trace, or the answer of an AI you choose |
 | a change to plan | save a named version, change the diagram | history with previews and one-click restore (Docker) |
-| to post it publicly | choose **Hide before sharing** | internet names, addresses, MACs, Wi-Fi names and owners hidden in the export; look it over before you post it (see below) |
+| to post it publicly | choose **Hide before sharing** | internet names, addresses, MACs, Wi-Fi names and owners, on request also host names, hidden in the export; look it over before you post it (see below) |
 
 ### Import
 
@@ -111,19 +115,44 @@ SVG, PNG or PDF:
 A device without a recorded state gets a neutral dot; the board never claims that something runs. The same
 goes for exposure: a database in a public container is listed as "on a public host", not as public.
 
-**File → Export** writes PNG, SVG, draw.io, CSV, Mermaid, Markdown, JSON and print / PDF, which spreads a big drawing over
-several sheets if you like. The **report builder**
-makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures.
+**File → Export** writes the VisionChart file for someone who edits the diagram further, PNG, SVG, print / PDF, which spreads
+a big drawing over several sheets if you like, and homelab YAML; draw.io, CSV, Mermaid and Markdown are under *More formats*.
+The **report builder** makes PDF, Word, Excel, RTF, HTML and CSV documents with tables and pictures, and shows them first if
+you like.
+
+Checks, lists and reports start with the page you are looking at and its sub-pages; *All pages* is one click away and stays
+chosen until you close the app. Every list has **Copy**, for a spreadsheet or a document, and **Export…**, which opens the
+report builder with just that list. The ATT&CK list names each technique (Enterprise, ICS and Mobile) and the shapes that carry it.
 
 What is hidden on the canvas (a hidden layer, a hidden tag) also stays out of every export and report. The dialog says how
-many shapes that are and can include them. Only the VisionChart file is always complete, unless something is to be hidden before sharing.
+many shapes that are and can include them, in pictures as well as in lists. A cable that leads to a hidden device stays where it
+is, with a loose end. Only the VisionChart file is always complete, unless something is to be hidden before sharing.
 
 **Hide before sharing** is offered by the export dialog (print and file names included), the homelab YAML export,
-the report builder and the visual reports. It hides internet names, public addresses, MACs, Wi-Fi names, owners and
-other people in fields, e-mail addresses, passwords and keys and, if you want, all private addresses. Pictures are left
-out, too, among them the photo under a diagram that was made from it; a checkbox keeps them for one export. It works on
-patterns, so read the result before you publish it: a company or street name in a label or a serial number in a note
-stays. The quick **Copy** and **Download** buttons in the network report always give you the full data.
+the report builder and the visual reports. It hides internet names, public addresses, MACs, Wi-Fi names, names of
+people, e-mail addresses, passwords and keys and, if you want, all private addresses except their last number, and
+private networks written short (`10.20.x`, `10.20.30/24`). Below the choice you read what stays visible, and how many addresses,
+names and pictures were hidden.
+
+The name of a person is what you entered as one: in **Owner** or *Author*, or in a custom field or table column such as *Contact* or
+*Responsible*. The field is emptied, and the whole name becomes person-1, person-2… wherever else it stands: in labels, notes, tables, tags
+and titles. A first name alone is replaced only when you entered just that, and one that is an ordinary word as well (*Will*, *Mark*) only
+where it has a capital. Common departments (*Payments*, *IT*, *Retail*) stay in other texts; any other team name is replaced like the name of a person. In the visual reports the author stays, and a box of their own
+hides notes.
+
+The last level hides that number, too, and replaces host names by host-1, host-2… wherever they stand, always the same one for
+the same name. A host name is what you entered as one (a **Host** field, a custom field or table column such as *Hostname* or
+*Server*, also `R1` or `Backup`), the label of a device with an address when it has a number or a hyphen in it, and any word that
+looks like one, such as `srv-01`, `DC01` or `hr-prod-02`, in a label, table, note or port label. Wi-Fi names are taken from every
+access point, on other pages and hidden layers as well; general ones such as *Guest* stay.
+
+Pictures are left out, too, among them the photo under a diagram that was made from it; a checkbox keeps them for one export. What
+a picture says besides what it shows is removed from every picture that goes along: place, camera, comments, thumbnails, the names
+that a drawing program gave to file, folder and layers (PNG, JPEG, GIF, WebP, AVIF and SVG).
+
+It works on patterns, so read the result before you publish it: a company or street name in a label, a serial number in a note or
+a host called `atlas` that is only written in a note stays. The quick **Copy** and **Download CSV** buttons under the lists always give
+you the full data, hidden shapes included; the dialog says so.
 
 ### Search and checks
 
@@ -184,6 +213,12 @@ from the sources, and every file and function is commented. What you audit is wh
 These were taken from `dist/visionchart.html` in headless Chromium with the network
 switched off; [`tools/screenshots.js`](tools/screenshots.js) regenerates them.
 
+The first page: drag a shape onto it, open a file, paste a list, or begin with a template.
+
+![The empty first page: buttons to open a file, start blank, paste text or import an inventory, and six templates with a small picture each](docs/screenshots/start.png)
+
+The finished examples, one click away:
+
 ![The VisionChart editor showing the example homelab: shape library on the left, a network split into VLAN zones on the canvas, a VLAN legend, and the page inspector on the right](docs/screenshots/overview.png)
 
 ### VLAN-aware network diagrams
@@ -212,8 +247,11 @@ zone's subnet and the loose cable are warnings; unconnected or unowned assets ar
 The *Structured cabling* template: an access switch patched to a 24-port panel, horizontal runs
 to wall plates on the office floor, and the devices on each jack. Every line lands on a real
 port. Right-click a cable → **Trace cable path** follows it end to end: here from switch port
-`Gi1/0/1`, through panel port `2.01A` and wall plate `2.01`, to the desk PC, three segments on
-VLAN 10.
+`Gi1/0/1`, through panel port `1 (2.01A)` and wall plate `2.01`, to the desk PC, three segments on
+VLAN 10. Cables on ports lie in front of the devices and keep clear of the ports they are not plugged
+into. To patch, select a device, zoom in until its ports are easy to hit, and drag from one of them to a
+port of another device; while the ports are small, the same drag moves the device. A double-click on a
+port opens its row in the port list, and **Connect…** there goes on from pair to pair at any zoom.
 
 ### Rack elevations
 
@@ -253,7 +291,7 @@ ones, and a theme maker that checks contrast.
 flowchart LR
   subgraph SRC["src/ : readable sources"]
     IDX["index.html<br/>CSP + include markers"]
-    JS["js/*.js<br/>40 files, in load order"]
+    JS["js/*.js<br/>41 files, in load order"]
     CSS["css/, head/, html/<br/>styles, fonts, icons, markup"]
   end
   BUILD["build.py<br/>lossless stitch"]
@@ -285,11 +323,11 @@ what the sources produce. CI runs that check, so the committed build always matc
 only value it computes is the hash of the script for the Content Security Policy. With `--target
 server` the same sources give the page for the Docker image, with one more module.
 
-**Runtime: one script, one scope, extension by wrapping.** The 40 JavaScript files end up in one
+**Runtime: one script, one scope, extension by wrapping.** The 58 JavaScript files end up in one
 classic `<script>` that starts with `'use strict'`. There is no module system. Later files extend
 earlier ones by saving a function and replacing it with a version that calls the original: for
 example `l_net.js` wraps `checkDiagram` to add the network checks, and `renderProps` is wrapped
-13 times to add inspector sections. What you see is the composition of those wrappers in load
+15 times to add inspector sections. What you see is the composition of those wrappers in load
 order. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists the extension points and the
 conventions that keep this manageable.
 
@@ -330,7 +368,8 @@ records an undo step (200 are kept; unchanged pages share storage between steps)
 an autosave half a second later. Autosave writes to localStorage and to IndexedDB. The first counts when the page is
 closed, the second when the browser crashes, because browsers put localStorage on the disk late; at the start the newer
 one wins. A document that outgrows localStorage goes to IndexedDB alone. Leaving the page saves at once. A change made in
-another tab is announced, and a version that another tab replaces is kept under **File → Open a saved copy**.
+another tab is announced, and a version that another tab replaces is kept under **File → Open a saved copy**. So is the
+diagram on screen whenever you open another one or start a new one.
 
 **Untrusted input.** Every opened, imported or pasted item passes through `zs_sanitize.js` before
 it reaches the renderer: style values must be plain CSS tokens, ids simple tokens, numbers
@@ -347,19 +386,25 @@ removed: zero requests there means the code never even attempts one. See [Checks
 
 ## Feature reference
 
-**Drawing.** 488 library items: 240 icons, 140 shapes (flowchart, DFD, UML, ERD, BPMN, circuit
-and logic symbols, ladder logic, 3D solids), 23 containers (zones, VLANs, subnets, swimlanes,
+**Drawing.** 488 library items: 241 icons, 140 shapes (flowchart, DFD, UML, ERD, BPMN, circuit
+and logic symbols, ladder logic, 3D solids), 22 containers (zones, VLANs, subnets, swimlanes,
 racks), 25 rack devices, 36 isometric blocks, 14 tables and 10 chart types. Connectors can be
 orthogonal, straight or curved, with waypoints, line jumps, labels, arrowheads and 20 presets.
 There are layers, groups, align and distribute, auto layout (layered with zones, grid, circle), smart
 guides, rulers, a minimap, find and replace with a preview, a format painter, presentation mode, and
 nested pages: double-click a shape that has a linked detail page to open it, and create such a page
-from the right-click menu.
+from the right-click menu. Typing on a selected shape or line names it, and after Enter it goes on
+with the next line. Ctrl + drag copies a shape, and **Dim everything else** in the right-click menu
+shows one path at a time; the export dialog can keep the rest faded in PNG, SVG and print.
 
 **Network model.** Zones define subnets (CIDR) and VLANs, and devices inherit gateway, DNS and
 VLAN from the zone they sit in. Devices can list interfaces (access, trunk, VLAN-aware bridge,
 routed sub-interfaces). Switches, patch panels and wall jacks have individual ports, so a cable
 can be traced end to end through a patch panel.
+
+**Notes and marks.** *Note…* in the right-click menu writes a note on a shape or a cable. A small mark shows that there is one,
+and pointing at it shows the text; the mark is in SVG and PNG exports, too, and *View → Note marks* switches it off. What is
+recorded as public carries a *public* mark, and *Colour by → Exposure* colours the page by who can reach what.
 
 **Homelab.** Hardware, services and apps with ports, categories and states, VMs and containers with their
 resources, storage pools and single disks, Wi-Fi networks, link speeds, bonded and power links, named traffic
@@ -376,7 +421,7 @@ screen reader hears what each one is; C, Tab, Enter connects two of them; Escape
 them in all 50 themes. Every control stays within reach in a page zoomed to 400 %, and in high contrast mode palettes keep their colours.
 
 **Look and feel.** 50 themes plus a theme maker that checks contrast, customisable keyboard
-shortcuts (68 commands), touch support (pinch, long-press menus), and a layout that adapts from
+shortcuts (69 commands), touch support (pinch, long-press menus, tap a shape and then drag it), and a layout that adapts from
 phones to wide screens.
 
 **31 templates.** Homelab, office VLANs, SOC pipeline, DMZ, Zero Trust, attack path, STRIDE,
@@ -460,7 +505,7 @@ and `server/`; nothing in `tools/` ships in the app.
 |---|---|---|
 | Static check | `npm run check:static` | the built file has no network-capable code and its policy is intact |
 | Live offline check | `npm run check:offline` | 60 features in four modes, not a single request |
-| Functional tests | `npm test` | 148 tests: importing, files of other tools, editing with real mouse and keyboard input, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
+| Functional tests | `npm test` | 389 tests: importing, files of other tools, editing with real mouse, keyboard and touch input, the hurdles that played users met, reports, exports and redaction, hostile files, saving to a server that is slow or down, speed |
 | Server tests | `go test ./...` in `server/` | sign-in, conflicts, history, trash, backup beside saving, damaged data, overload, refused requests |
 | Compatibility | `npm run test:compat` | a scenario of 29 checks that also runs in browsers from 2020 |
 | Container test | `npm run test:server` | two browsers against a running container, including a restart and an outage |
@@ -529,7 +574,7 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `e_app.js` | editor core: render loop, undo history, autosave, view, selection, pointer and keyboard |
 | `f_ui.js` | toolbar, menus, context menu, quick insert, library panel, inspector, page tabs, dialogs |
 | `g_tpl.js` | templates, exports, reports, import from text |
-| `h_ctx.js` | floating selection toolbar, format painter, legend, presentation mode |
+| `h_ctx.js` | selection toolbar, format painter, legend, presentation mode |
 | `j_more.js` | tables, zones, drill-down links, rulers, checks, saved copies, draw.io import and export, print |
 | `jd_dio.js` | what draw.io cannot say (ports, interfaces, theme colours, tags) and how it comes back |
 | `ja_layout.js` | automatic layout that keeps zones around their members |
@@ -556,18 +601,24 @@ licenses/, LICENSE, THIRD_PARTY_NOTICES.md   what is bundled and under which lic
 | `wp_ports.js` | port-level patching, cable tracing, cable & port map |
 | `x_hl.js` | multi-VLAN zones, multi-highlight |
 | `y_rack.js`, `yb_names.js` | rack elevations, device name placement |
+| `yc_ways.js` | the way of a cable that is plugged into a faceplate, past the ports of other devices |
+| `yc_cords.js` | how patch cords look and where their labels go, ports under the pointer |
 | `z_icons.js` | imported icon sets |
 | `zz_subtabs.js` | nested pages, breadcrumb, second tab row |
 | `zk_keys.js` | customisable shortcuts |
 | `zm_keyboard.js` | working without a mouse: Tab through shapes, connect, screen reader messages |
-| `zm_menus.js` | wide menus, blank workspace, dialog focus, accessible names |
+| `zm_menus.js` | wide menus, dialog focus, accessible names |
 | `zl_legend.js` | legend show / hide and docking |
+| `zp_panel.js` | inspector: order and folding of sections, keeps focus and scroll position, what is on a locked layer, notes |
+| `zr_attack.js` | names of the ATT&CK techniques |
 | `zr_reports.js` | report builder and its writers |
 | `zs_sanitize.js` | import sanitiser |
 | `vendor/js-yaml-4.3.3.js` | YAML parser |
 | `hl_model.js`, `hl_yaml.js`, `hl_json.js` | homelab model, YAML import / export, homelab-diagram import |
 | `hl_report.js`, `hl_board.js` | visual reports: poster; board, service catalogue, IP plan, redacted exports |
+| `hl_pics.js` | takes place, camera, names and paths out of pictures that are shared |
 | `server/srv_store.js` | saving to the server and version history (Docker build only) |
+| `zo_start.js` | the empty first page, examples, keeping the diagram on screen when another is opened |
 | `i_init.js` | start-up |
 
 Every file starts with a header comment describing its job, and every function and data
@@ -587,13 +638,20 @@ repeat it: [docs/BROWSERS.md](docs/BROWSERS.md).
 
 ## Verification for this release
 
-Run on 25 December 2026 in Chromium 159 on Linux; everything can be repeated with the commands above.
+Run on 26 December 2026 in Chromium 159 on Linux; everything can be repeated with the commands above.
 
 - **No network.** The static check passes for both builds. In the live check all four runs completed 60 of 60
   steps with zero requests, zero policy violations and zero errors, and Chromium's network log shows no host
   but 127.0.0.1.
-- **Functional tests.** 148 of 148 pass; two that need several fingers run in Chromium only. Every example file imports without warnings; a 51-asset CSV comes back
-  the same after export and import.
+- **Functional tests.** 389 of 389 pass; twelve that need touch input run in Chromium only. Every example file imports without
+  warnings; a 51-asset CSV comes back the same after export and import.
+- **Working with it.** Eight played users (first-time user, network engineer, SOC analyst, somebody used to Visio and draw.io,
+  occasional reader, phone user, rack technician, security architect) did the same tasks before and after the changes of this
+  release, in the running app with mouse, keyboard and touch only. Tasks done without trouble: 46 of 76 before, 55 of 73 after;
+  wrong turns: 83 before, 51 after. Of the 39 larger hurdles of the first round 27 are gone, 8 are better, one was still there
+  (sentences in pasted notes became boxes) and three on the phone were not checked again; what the second round found has been
+  worked on since. These users were simulated and each role was played once: this finds hurdles, it does not prove how real
+  people fare.
 - **Other tools' formats.** 24 Mermaid, Graphviz and D2 sources give the same shapes, zones and connections as in the
   original libraries, apart from how a shape without a name is shown. Mermaid itself reads 42 charts exported from
   here, among them 37 with difficult names, and mxgraph, the library behind draw.io, reads 71 draw.io exports. Two to six
@@ -679,3 +737,8 @@ Not tested: Safari on a real Mac or iPhone, and work with a screen reader by som
 VisionChart is released under the [MIT License](LICENSE). The bundled third-party components
 (js-yaml under MIT, the IBM Plex fonts under the SIL Open Font License 1.1) keep their own
 licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The technique names in the ATT&CK list are those of MITRE ATT&CK® v20.2. © 2026 The MITRE Corporation. This work is
+reproduced and distributed with the permission of The MITRE Corporation. The MITRE Corporation (MITRE) hereby grants you a
+non-exclusive, royalty-free license to use ATT&CK® for research, development, and commercial purposes. Any copy you make for
+such purposes is authorized provided that you reproduce MITRE's copyright designation and this license in any such copy.

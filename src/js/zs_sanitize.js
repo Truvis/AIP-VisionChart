@@ -72,8 +72,8 @@ function cleanStyle(s){const o={};if(!s||typeof s!=='object')return o;for(const[
 const plainObj=o=>o&&typeof o==='object'&&!Array.isArray(o);
 // Clean the nodes and edges of a page or fragment. Ids that are not SAFE_ID are replaced and every
 // reference to them is remapped (map). Nodes: known kind, safe type, numeric geometry, clean style,
-// text label, safe layer / group / tag ids, image src, table cells (200 × 60 max), interfaces and
-// port labels. Edges: ends that are a node reference with a safe port, or a free point; numeric
+// text label, safe layer / group / tag ids, image src, table cells (200 × 60 max; a table without any gets an empty one),
+// interfaces and port labels. Edges: ends that are a node reference with a safe port, or a free point; numeric
 // waypoints; a simple route name; clean style. Drill-down links must be safe ids.
 function cleanItems(nodes,edges,map,layerIds){let fixed=0;const fixId=id=>{if(typeof id==='string'&&SAFE_ID.test(id))return id;fixed++;if(!map.has(id))map.set(id,uid());return map.get(id);};
   nodes=(Array.isArray(nodes)?nodes:[]).filter(plainObj);edges=(Array.isArray(edges)?edges:[]).filter(plainObj);
@@ -84,14 +84,17 @@ function cleanItems(nodes,edges,map,layerIds){let fixed=0;const fixId=id=>{if(ty
     if(n.layer!=null&&!SAFE_ID.test(idStr(n.layer))){n.layer=layerIds[0];fixed++;}if(n.group!=null&&!SAFE_ID.test(idStr(n.group))){delete n.group;fixed++;}
     if(n.tags!=null){const t=(Array.isArray(n.tags)?n.tags:[]).map(idStr).filter(x=>SAFE_ID.test(x));if(t.length!==(n.tags.length||0))fixed++;n.tags=t;if(!t.length)delete n.tags;}
     if(n.src!=null&&!(typeof n.src==='string'&&SAFE_IMG.test(n.src))){delete n.src;fixed++;}
-    if(n.cells!=null){n.cells=Array.isArray(n.cells)&&n.cells.length?n.cells.slice(0,200).map(r=>(Array.isArray(r)?r:[r]).slice(0,60).map(c=>cleanText(c,4000))):[['']];}
+    if(n.cells!=null||n.kind==='table'){n.cells=Array.isArray(n.cells)&&n.cells.length?n.cells.slice(0,200).map(r=>(Array.isArray(r)?r:[r]).slice(0,60).map(c=>cleanText(c,4000))):[['']];}
     if(n.ifaces!=null){n.ifaces=(Array.isArray(n.ifaces)?n.ifaces:[]).filter(plainObj).slice(0,512).map(i=>{for(const k of['name','mode','vlan','vlans','ip','mac','note'])if(i[k]!=null)i[k]=cleanText(i[k],k==='vlans'?20000:2000);if(!SAFE_ID.test(idStr(i.id))){i.id=uid();fixed++;}if(i.parent&&!SAFE_ID.test(idStr(i.parent))){i.parent='';fixed++;}if(i.mode&&!['access','trunk','bridge','routed'].includes(i.mode))i.mode='access';return i;});}
     if(n.portInfo!=null){const o={};if(plainObj(n.portInfo))for(const[k,v]of Object.entries(n.portInfo))if(/^(p\d{1,3}|if:[\w.\-]{1,80})$/.test(k)&&plainObj(v))o[k]={label:cleanText(v.label,80)};n.portInfo=o;}}
   const nid=id=>map.get(id)||id;
   for(const e of edges){e.id=fixId(e.id);for(const end of['s','t']){const x=e[end];if(!plainObj(x)){e[end]={x:0,y:0};fixed++;continue;}
       if(x.id!=null){x.id=nid(x.id);if(!SAFE_ID.test(idStr(x.id))){e[end]={x:XY(x.x),y:XY(x.y)};fixed++;continue;}x.port=typeof x.port==='string'&&SAFE_PORT.test(x.port)?x.port:'auto';}else{e[end]={x:XY(x.x),y:XY(x.y)};}}
     e.pts=(Array.isArray(e.pts)?e.pts:[]).filter(plainObj).slice(0,2000).map(p=>({x:XY(p.x),y:XY(p.y)}));if(typeof e.route!=='string'||!/^\w{1,20}$/.test(e.route)||TRAP(e.route))e.route='ortho';if(e.auto!=null&&!Number.isInteger(e.auto))delete e.auto;
-    const before=JSON.stringify(e.style||{});e.style=cleanStyle(e.style);if(JSON.stringify(e.style)!==before)fixed++;if(e.labelPos!=null)e.labelPos=clamp(num(e.labelPos,.5),0,1);if(e.labelAuto!=null&&typeof e.labelAuto!=='number')delete e.labelAuto;
+    const before=JSON.stringify(e.style||{});e.style=cleanStyle(e.style);if(JSON.stringify(e.style)!==before)fixed++;
+    // An older version copies the 'auto' of the page into a new connector. It is a rule, not a tip that can be drawn: see newTip().
+    if(e.style.start==='auto')e.style.start='none';if(e.style.end==='auto')e.style.end=[e.s,e.t].every(q=>q.id&&isDevice(nodes.find(n=>n.id===q.id)))?'none':'arrow';
+    if(e.labelPos!=null)e.labelPos=clamp(num(e.labelPos,.5),0,1);if(e.labelAuto!=null&&typeof e.labelAuto!=='number')delete e.labelAuto;
     if(e.label!=null)e.label=cleanText(e.label);{const c=cleanData(e.data);e.data=c.o;fixed+=c.fixed;}if(e.layer!=null&&!SAFE_ID.test(idStr(e.layer))){e.layer=layerIds[0];fixed++;}
     if(e.tags!=null){e.tags=(Array.isArray(e.tags)?e.tags:[]).map(idStr).filter(x=>SAFE_ID.test(x));if(!e.tags.length)delete e.tags;}}
   for(const n of nodes){if(n.data&&n.data.link!=null&&!SAFE_ID.test(idStr(n.data.link)))delete n.data.link;}

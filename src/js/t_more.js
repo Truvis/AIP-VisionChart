@@ -124,5 +124,5 @@ const _eNet0=edgeNet;edgeNet=function(e,p=pg()){if(e.data&&(e.data.routed||NO_VL
   if(r.mismatch&&!known&&r.a&&r.b&&!/^p\d/.test(e.s.port||'')&&!/^p\d/.test(e.t.port||'')){const za=netZoneOf(r.a,p),zb=netZoneOf(r.b,p);if(e.data?.flow||za&&zb&&za!==zb){r.mismatch=null;r.vlans=null;r.text='routed';}}
   return r;};
 // Connector Data tab: a "Routed / logical link" checkbox above the VLAN field.
-const _eis0=edgeIfSection;edgeIfSection=function(e){const h=_eis0(e);return h.replace('</div>\n    <div class="fld"><span>VLANs on this link</span>',`</div><label class="chk"><input type="checkbox" data-eroute ${e.data?.routed?'checked':''}> Routed / logical link (carries no VLAN)</label>\n    <div class="fld"><span>VLANs on this link</span>`);};
+const _eis0=edgeIfSection;edgeIfSection=function(e){const h=_eis0(e);return h.replace('<div class="fld"><span>VLANs on this link</span>',`<label class="chk"><input type="checkbox" data-eroute ${e.data?.routed?'checked':''}> Routed / logical link (carries no VLAN)</label>\n    <div class="fld"><span>VLANs on this link</span>`);};
 $('#propBody').addEventListener('change',ev=>{const el=ev.target;if(el.dataset.eroute==null)return;const e=selEdges()[0];if(!e)return;e.data=e.data||{};if(el.checked)e.data.routed=true;else delete e.data.routed;commit();requestRender();renderProps();});

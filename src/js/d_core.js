@@ -51,7 +51,7 @@ function freshIds(p,only){const ids=new Map(),groups=new Map(),still=new Map(p.e
   for(const e of p.edges){if(!only||only.has(e.id))e.id=uid();for(const k of['s','t'])if(e[k].id&&ids.has(e[k].id))e[k].id=ids.get(e[k].id);}
   for(const e of still.keys())e.auto=routeMark(e,p);return p;}
 function newPage(name){return{id:uid(),name,nodes:[],edges:[],layers:[{id:'L1',name:'Base',visible:true,locked:false}],activeLayer:'L1',
-  settings:{grid:'square',gridSize:20,snap:true,guides:true,bg:'auto',route:'ortho',arrow:'arrow'},view:{x:80,y:60,z:1}};}
+  settings:{grid:'square',gridSize:20,snap:true,guides:true,bg:'auto',route:'ortho',arrow:'auto'},view:{x:80,y:60,z:1}};}
 function newDoc(){return{app:'patchbay',version:1,title:'Untitled diagram',pages:[newPage('Page 1')],active:0};}
 // The open document, the current selection (node and edge ids) and the active tool. These are
 // module-level globals shared by every later module.
@@ -61,7 +61,8 @@ const pg=()=>doc.pages[doc.active];
 let sel=new Set();
 let tool='select';
 // Transient editor state that is never saved (snap guides, marquee, drag previews, hover…).
-const ui={guides:[],marquee:null,preview:null,target:null,targetPort:null,hover:null,editing:null,flowAll:true};
+// from: the shape a line was just drawn from, and that line; its arrows stay for the next one.
+const ui={guides:[],marquee:null,preview:null,target:null,targetPort:null,hover:null,from:null,editing:null,flowAll:true};
 
 // Look up an item by id. Rendering one connector does this several times, so a plain search made
 // large pages quadratic. Each array gets an index of positions; an entry is trusted only if that
@@ -111,11 +112,19 @@ function makeNode(item,cx,cy){
   if(item.src)n.src=item.src;if(item.cells)n.cells=clone(item.cells);
   return n;
 }
+// The end of a new connector. A page that says 'auto' (every new page does) gives cables between two devices no arrow
+// tip and everything else, a flow chart for example, an arrow. Any other setting of the page is followed as it is.
+const isDevice=n=>!!n&&(['icon','iso','rackdev'].includes(n.kind)||!!portLayout(n));
+const tween=(s,t)=>[s,t].every(q=>q&&q.id&&isDevice(nodeById(q.id)));
+function newTip(s,t){const a=pg().settings.arrow;if(a!=='auto')return a;return tween(s,t)&&!tipsHere()?'none':'arrow';}
+// Do most lines between devices on this page have tips, as after an import? Then a new one gets one, too. The newest 200 lines are enough to
+// see that. A patch cord never has tips, so it says nothing.
+function tipsHere(p=pg()){let k=0;for(const e of p.edges.slice(-200))if(tween(e.s,e.t)&&!isCord(e,p))k+=e.style.start&&e.style.start!=='none'||e.style.end!=='none'?1:-1;return k>0;}
 // Create an edge between two ends using the page's default routing and arrow style.
 function makeEdge(s,t,o={}){
   const st=pg().settings;
   return{id:uid(),s,t,route:o.route||st.route,pts:[],label:o.label||'',
-    style:Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:st.arrow,flow:false,fs:11,text:'auto'},o.style||{}),data:{},layer:pg().activeLayer};
+    style:Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:newTip(s,t),flow:false,fs:11,text:'auto'},o.style||{}),data:{},layer:pg().activeLayer};
 }
 
 /* line styles */
@@ -166,7 +175,7 @@ function titleBoxes(n){if(n.kind!=='container')return[];const s=n.style||{},fs=s
 // The name under an icon, a picture or a figure (with the lines below it), as drawn; null when there is none.
 let _names=new WeakMap();   // measuring is slow, names seldom change
 function nameBox(n){if(!n.label&&n.kind!=='icon'&&n.kind!=='iso'||n.rot)return null;const s=n.style||{},own=n.kind==='icon'||n.kind==='iso';if(!own&&n.kind!=='image'&&n.type!=='actor')return null;
-  const M=own?metaLines(n):[],key=[n.label,n.w,s.fs,s.bold,s.font,...M].join('\n');let z=_names.get(n);
+  const M=n.kind!=='image'?metaLines(n):[],key=[n.label,n.w,s.fs,s.bold,s.font,...M].join('\n');let z=_names.get(n);
   if(!z||z.key!==key){const fs=s.fs||(own||n.kind==='image'?12:13),bold=own?s.bold!==false:n.kind==='image'||s.bold,L=n.label?wrap(n.label,n.kind==='image'?Math.max(110,n.w):Math.max(own?110:120,n.w*(n.kind==='icon'?1.9:n.kind==='iso'?1.4:2)),fs,bold,s.font):[];
     z={key,w:Math.max(0,...L.map(l=>measure(l,fs,bold,s.font)),...M.map(l=>l.length*(fs-1.5)*.62)),h:L.length||M.length?L.length*fs*1.25+M.length*(fs-1.5)*1.25+(M.length?3:0)+1:0};_names.set(n,z);}
   return z.h?{x:n.x+(n.w-z.w)/2,y:n.y+n.h+4,w:z.w,h:z.h}:null;}
@@ -230,6 +239,10 @@ function edgeGeom(e,p=pg()){const bends=bendsOf(e,p);
   }else pts=[{x:A.x,y:A.y},...bends.map(q=>({x:q.x,y:q.y})),{x:B.x,y:B.y}];
   return{A,B,pts,segs};
 }
+// A connector in an export may have lost a shape at its end (hidden, or not selected). It carries the geometry and the looks it has on
+// its own page under this key (asOnPage in j_more.js), because without that shape they could not be found again. JSON and all other
+// files pass over a symbol, so it is never stored.
+const WAY=Symbol('way');
 function polyLen(pts){let L=0;for(let i=1;i<pts.length;i++)L+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y);return L;}
 // Point at fraction t (0…1) of a polyline's length: edge label placement.
 function pointAt(pts,t){const L=polyLen(pts)*t;let acc=0;for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],l=Math.hypot(b.x-a.x,b.y-a.y);if(acc+l>=L&&l>0){const f=(L-acc)/l;return{x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,dx:(b.x-a.x)/l,dy:(b.y-a.y)/l};}acc+=l;}const z=pts[pts.length-1];return{x:z.x,y:z.y,dx:1,dy:0};}
@@ -257,6 +270,9 @@ function arrowHead(type,tip,dir,sz,color,sw){
     case'one':return`<path d="M${pt(sz*.5,sz*.55)}L${pt(sz*.5,-sz*.55)}M${pt(sz*.9,sz*.55)}L${pt(sz*.9,-sz*.55)}" style="fill:none;${st}"/>`;
   }return'';
 }
+// The tips a line is drawn with, { start, end }. The canvas and every export ask here: what is stored in the style may not
+// apply (yc_cords.js).
+function tipsOf(e,p=pg()){return{start:e.style.start||'none',end:e.style.end||'none'};}
 const ARROWS=['none','arrow','open','triangle','diamond','odiamond','circle','ocircle','bar','crow','one'];
 // How far the line must stop short of the tip (in arrow sizes) so a filled head covers the end
 // cleanly instead of the stroke poking through.
@@ -290,11 +306,12 @@ function wrapWith(text,maxW,fs,width,slack=1){const out=[],cap=Math.ceil(maxW/fs
 // else after the last character that fits. Never inside a surrogate pair.
 function breakAt(s,fits){let a=1,b=8;while(b<s.length&&fits(s.slice(0,b))){a=b;b*=2;}b=Math.min(b,s.length);while(b-a>1){const m=(a+b)>>1;if(fits(s.slice(0,m)))a=m;else b=m;}
   const q=s.slice(0,a).search(/[._\-\/:@\\][^._\-\/:@\\]*$/);const k=q>=2?q+1:a;return k<s.length&&/[\ud800-\udbff]/.test(s[k-1])?(k>1?k-1:2):k;}
-// SVG <text> with one <tspan> per line, vertically centred on y unless opt says otherwise.
+// SVG <text> with one <tspan> per line, vertically centred on y unless opt says otherwise. An empty line only moves the next one down: the
+// browser would lay out thousands of them for seconds, and nobody can see them.
 function textBlock(lines,x,y,fs,color,opt={}){
-  const lh=fs*1.25,anchor=opt.anchor||'middle',w=opt.bold?600:400,it=opt.italic?'italic ':'';const fam=opt.mono?'var(--f-mono)':FONTS[opt.fam]||'var(--f-ui)';const ud=opt.u?';text-decoration:underline':'';
+  const lh=fs*1.25,rows=[];lines.forEach((l,i)=>{if(String(l).trim())rows.push([l,i]);});const anchor=opt.anchor||'middle',w=opt.bold?600:400,it=opt.italic?'italic ':'';const fam=opt.mono?'var(--f-mono)':FONTS[opt.fam]||'var(--f-ui)';const ud=opt.u?';text-decoration:underline':'';
   const halo=opt.halo?`;paint-order:stroke;stroke:var(--d-label-bg);stroke-width:${r1(fs*.28)}px;stroke-linejoin:round`:'';
-  return`<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" style="font:${it}${w} ${fs}px ${fam};fill:${color}${halo}${ud}">`+lines.map((l,i)=>`<tspan x="${r1(x)}" dy="${i?lh:0}">${esc(l)||' '}</tspan>`).join('')+`</text>`;
+  return`<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" style="font:${it}${w} ${fs}px ${fam};fill:${color}${halo}${ud}">`+rows.map(([l,i],k)=>`<tspan x="${r1(x)}" dy="${(k?i-rows[k-1][1]:i)*lh}">${esc(l)}</tspan>`).join('')+`</text>`;
 }
 
 /* shape outlines (w,h local) -> {body, extra, tb:text box} */
@@ -436,18 +453,55 @@ function containerMarkup(n,interactive){
 }
 
 /* node -> markup */
-// Small overlays on a node: criticality dot, STRIDE letters, and up to three ATT&CK technique ids.
-function badgeMarkup(n){
-  const d=n.data||{};let m='';
+// Small overlays on a node: criticality dot, STRIDE letters, and up to three ATT&CK technique ids. The letters and ids stand
+// above the top left corner. Where a connector ends on the top edge they step aside, so its arrowhead can be seen.
+function badgeMarkup(n,p=pg()){
+  const d=n.data||{},row=badgeRow(n,p);let m='';
   if(d.crit&&CRIT[d.crit])m+=`<circle cx="${n.w-3}" cy="3" r="5.5" style="fill:${CRIT[d.crit]};stroke:var(--d-label-bg);stroke-width:2"/>`;
-  const st=d.stride?'STRIDE'.split('').filter(k=>d.stride[k]):[];
-  if(st.length){let x=0;for(const k of st){m+=`<rect x="${x}" y="-17" width="14" height="14" rx="3" style="fill:#dc4a4a"/><text x="${x+7}" y="-6.5" text-anchor="middle" style="font:600 9.5px var(--f-mono);fill:#fff">${k}</text>`;x+=16;}}
-  if(d.attack){const ids=String(d.attack).split(/[\s,;]+/).filter(Boolean).slice(0,3);let x=st.length?st.length*16+4:0;
+  if(!row)return m;const{st,ids,x:x0}=row;
+  if(st.length){let x=x0;for(const k of st){m+=`<rect x="${x}" y="-17" width="14" height="14" rx="3" style="fill:#dc4a4a"/><text x="${x+7}" y="-6.5" text-anchor="middle" style="font:600 9.5px var(--f-mono);fill:#fff">${k}</text>`;x+=16;}}
+  if(ids.length){let x=x0+(st.length?st.length*16+4:0);
     for(const id of ids){const tw=id.length*9.5*.6+10;m+=`<rect x="${r1(x)}" y="-17" width="${r1(tw)}" height="14" rx="3" style="fill:var(--d-label-bg);stroke:#dc4a4a;stroke-width:1"/><text x="${r1(x+tw/2)}" y="-6.5" text-anchor="middle" style="font:500 9.5px var(--f-mono);fill:#dc4a4a">${esc(id)}</text>`;x+=tw+3;}}
   return m;
 }
-// Extra lines under an icon's label when "show details" is on: host, IP, VLAN and OS.
-function metaLines(n){const d=n.data||{};if(!d.show)return[];const o=[];if(d.host)o.push(d.host);if(d.ip)o.push(d.ip);if(d.vlan)o.push('VLAN '+d.vlan);if(d.os)o.push(d.os);return o;}
+// The row of STRIDE letters and technique ids above a shape: { st, ids, w: its width, x: where it starts }, or null.
+function badgeRow(n,p){const d=n.data||{},st=d.stride?'STRIDE'.split('').filter(k=>d.stride[k]):[],ids=d.attack?String(d.attack).split(/[\s,;]+/).filter(Boolean).slice(0,3):[];
+  const w=st.length*16+(st.length&&ids.length?4:0)+ids.reduce((a,t)=>a+t.length*9.5*.6+13,0);return w?{st,ids,w,x:badgeStart(n,p,w)}:null;}
+// Where a row of badges of this width starts above a shape: at its left corner, or beside the connectors that end on the top edge,
+// on the side where it sticks out less (tag chips stand on the right).
+function badgeStart(n,p,wide){if(n.rot)return 0;const at=[];for(const[e,k]of endsAt(n.id,p))if(visible(e,p)&&!tagHidden(e,p)){const g=drawnGeom(e,p),q=k==='s'?g.A:g.B;if(q.dy<-.5&&Math.abs(q.y-n.y)<12)at.push(q.x-n.x);}
+  const hit=at.filter(x=>x>-9&&x<wide+9);if(!hit.length)return 0;const left=Math.min(...hit)-9-wide,right=Math.max(...hit)+9;return right+wide-n.w>-left||(typeof chipsSVG==='function'&&chipsSVG(n,p,n.w))?left:right;}
+// A small sheet of paper: this shape or connector has a note (View > Note marks). In the editor, pointing at it shows the text.
+const noteOf=o=>String(o.data&&o.data.notes||'').trim(),noteMarks=p=>!(p.settings&&p.settings.noteMarks===false);
+function noteMark(o,p,x,y,forExport){const t=noteOf(o);if(!t||!noteMarks(p))return'';
+  return`<g${forExport?'':' class="notemark" pointer-events="all"'} transform="translate(${r1(x)} ${r1(y)})"><path d="M0 1.5A1.5 1.5 0 0 1 1.5 0H10.5A1.5 1.5 0 0 1 12 1.5V8L8 12H1.5A1.5 1.5 0 0 1 0 10.5Z" style="fill:#fde58a;stroke:#8a5a00;stroke-width:1;stroke-linejoin:round"/><path d="M3 3.7H9M3 6.4H9M8 12V8H12" style="fill:none;stroke:#8a5a00;stroke-width:1;stroke-linejoin:round"/>${forExport?'':`<title>${esc('Note: '+t.slice(0,600))}</title>`}</g>`;}
+// It sits on the top left corner (of a rack device inside, because the number of the unit stands beside it), on a zone beside its
+// name, on a rack at the end of the title bar.
+function noteSpot(n){const s=n.style||{};if(n.kind==='iso')return[-4,n.w/4-12];if(n.kind==='rackdev')return[1,1];if(n.kind!=='container')return[-7,-3];
+  if(n.type==='rack'){const k=Math.min(5,Math.max(.3,+s.rk||1));return[n.w-18,14*k-6];}if(n.type==='swimlane')return[11,6];if(n.type==='column')return[6,11];
+  const fs=s.fs||13;return[Math.min(n.w-20,measure(n.label,fs,true,s.font)+20)+5,(fs+12)/2-6];}
+// Marked in the visual reports, too: can be reached from the internet. A machine whose own page holds such a service says "public inside",
+// or the overview would not show it.
+const publicInside=n=>{const q=n.data&&n.data.link&&n.data.expose!=='public'&&doc.pages.find(p=>p.id===n.data.link);return!!q&&q.nodes.some(m=>m!==n&&m.kind!=='container'&&m.data&&m.data.expose==='public');};
+function publicMark(n){if(!n.data||n.kind==='container')return'';const inner=publicInside(n);if(n.data.expose!=='public'&&!inner)return'';const rack=n.kind==='rackdev',w=inner?68:38,x=rack?n.w-w-6:inner?Math.max(12,n.w-w+20):n.data.url?n.w-w-12:n.w-w+5,y=rack?(n.h-14)/2:n.h-(inner&&n.data.url?24:10);
+  return`<g transform="translate(${r1(x)} ${r1(y)})"><rect width="${w}" height="14" rx="7" style="fill:var(--d-label-bg);stroke:var(--sel);stroke-width:1.2"/><text x="${w/2}" y="10.2" text-anchor="middle" style="font:600 9.5px var(--f-ui);fill:var(--d-text)">public${inner?' inside':''}</text></g>`;}
+// The details of a shape that can be written on the drawing: host, IP, VLAN and OS (data.show), under the name of icons and
+// blocks. Plain shapes did not draw them for a long time, whatever data.show said, so drawings made then have to look the same:
+// for these it takes style.details as well, which the tick box sets.
+const showsDetails=n=>n.kind==='icon'||n.kind==='iso'||n.kind==='shape',detailsOn=n=>!!(n.data&&n.data.show)&&(n.kind!=='shape'||!!(n.style&&n.style.details));
+// Where the label and the details go inside a shape, tb being the box for them: { lines, fs, lb: their height, ml, mf, th: the height
+// of everything, top: where it begins }. Details that do not fit one under the other run on.
+function textInside(n,tb,ml){const s=n.style||{},w=Math.max(20,tb.w),fs=tb.fs||s.fs||13,lines=n.label?wrap(n.label,w,fs,s.bold,s.font):[],lb=lines.length*fs*1.25,mf=Math.max(8,fs-2.5),mh=mf*1.25;if(ml.length&&lb+ml.length*mh>tb.h)ml=wrap(ml.join(' · '),w,mf,false,'mono');
+  const th=lb+ml.length*mh;return{lines,fs,lb,ml,mf,th,top:s.valign==='top'?tb.y:s.valign==='bottom'?tb.y+tb.h-th:tb.y+(tb.h-th)/2};}
+// The box around the details that are written on or under a shape, or null. They may be wider than the shape and, on a small one, higher.
+function detailsBox(n){const M=showsDetails(n)?metaLines(n):[];if(!M.length)return null;const s=n.style||{},wide=(L,fs)=>Math.max(...L.map(l=>measure(l,fs,false,'mono')))+4;let b;
+  if(n.type==='portpanel')b={x:-2,y:n.h,w:wide([M.join(' · ')],10),h:16};
+  else{const tb=n.kind==='shape'?shapeMarkup(n.type,n.w,n.h,s).tb:null;if(tb){const T=textInside(n,tb,M),w=wide(T.ml,T.mf);b={x:(s.align==='left'?tb.x:s.align==='right'?tb.x+tb.w-w:tb.x+(tb.w-w)/2)-2,y:T.top,w,h:T.th+3};}
+    else{const fs=s.fs||(n.kind==='shape'?13:12),lines=n.label?wrap(n.label,n.kind==='shape'?Math.max(120,n.w*2):Math.max(110,n.w*(n.kind==='icon'?1.9:1.4)),fs,n.kind==='shape'?s.bold:s.bold!==false,s.font).length:0,w=wide(M,fs-1.5);b={x:(n.w-w)/2,y:n.h+2,w,h:lines*fs*1.25+M.length*(fs-1.5)*1.25+8};}}
+  if(!n.rot)return{x:n.x+b.x,y:n.y+b.y,w:b.w,h:b.h};const C=[[b.x,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.h],[b.x,b.y+b.h]].map(q=>local2world(n,...q)),x=Math.min(...C.map(q=>q.x)),y=Math.min(...C.map(q=>q.y));return{x,y,w:Math.max(...C.map(q=>q.x))-x,h:Math.max(...C.map(q=>q.y))-y};}
+function metaLines(n){const d=n.data||{};if(!detailsOn(n))return[];const o=[];if(d.host)o.push(d.host);if(d.ip)o.push(d.ip);if(d.vlan)o.push('VLAN '+d.vlan);if(d.os)o.push(d.os);return o;}
+// Figures of thin lines with little or nothing filled.
+const THIN_SHAPES=new Set(['actor','ic','header','dff','mux','ladder_timer']);
 // SVG group for one node of any kind. In the editor the group carries data-nid and hit areas;
 // forExport drops those and anything only useful while editing (tooltips, lock state, link badges).
 function nodeMarkup(n,p=pg(),forExport=false){
@@ -461,14 +515,19 @@ function nodeMarkup(n,p=pg(),forExport=false){
     const shadow=s.shadow?`filter:drop-shadow(0 3px 4px rgba(0,0,0,.22));`:'';
     if(sm.body)inner+=`<g${flip} style="fill:${fill};stroke:${strk};stroke-width:${sw};${dash}stroke-linejoin:round;${shadow}">${sm.body}</g>`;
     if(sm.extra)inner+=`<g${flip} style="fill:none;stroke:${strk};stroke-width:${sw};${dash}stroke-linejoin:round;stroke-linecap:round">${sm.extra}</g>`;
-    if(n.type==='text'||!sm.body)inner+=`<rect width="${w}" height="${h}" style="fill:transparent"/>`;
-    const fs=s.fs||13,tc=col(s.text,'text');
-    if(n.label){
-      if(sm.tb){const tb=sm.tb;const fs=tb.fs||s.fs||13;const lines=wrap(n.label,Math.max(20,tb.w),fs,s.bold,fam);const lh=fs*1.25,th=lines.length*lh;
-        const ty=s.valign==='top'?tb.y+fs:s.valign==='bottom'?tb.y+tb.h-th+fs*.95:tb.y+(tb.h-th)/2+fs*.92;
+    // A figure of thin lines can be taken anywhere in its frame, not only on a line.
+    if(n.type==='text'||!sm.body||!forExport&&THIN_SHAPES.has(n.type))inner+=`<rect width="${w}" height="${h}" style="fill:transparent"/>`;
+    const fs=s.fs||13,tc=col(s.text,'text');let ml=metaLines(n);
+    // The faceplate of a switch or panel has no room for its details: they stand below it.
+    if(ml.length&&n.type==='portpanel'){inner+=textBlock([ml.join(' · ')],0,h+12,10,'var(--d-muted)',{anchor:'start',mono:true,halo:true});ml=[];}
+    if(n.label||ml.length){
+      if(sm.tb){const tb=sm.tb,T=textInside(n,tb,ml),{lines,fs,lb,mf}=T;ml=T.ml;
+        const ty=T.top+fs*(s.valign==='top'?1:s.valign==='bottom'?.95:.92);
         const tx=s.align==='left'?tb.x:s.align==='right'?tb.x+tb.w:tb.x+tb.w/2;
-        inner+=textBlock(lines,tx,ty,fs,tc,{anchor:s.align==='left'?'start':s.align==='right'?'end':'middle',bold:s.bold,italic:s.italic,u:s.underline,fam});}
-      else{const lines=wrap(n.label,Math.max(120,w*2),fs,s.bold,fam);inner+=textBlock(lines,w/2,h+fs+4,fs,tc,{bold:s.bold,italic:s.italic,u:s.underline,fam,halo:true});}
+        const anchor=s.align==='left'?'start':s.align==='right'?'end':'middle';if(lines.length)inner+=textBlock(lines,tx,ty,fs,tc,{anchor,bold:s.bold,italic:s.italic,u:s.underline,fam});
+        if(ml.length)inner+=textBlock(ml,tx,ty+lb-(fs-mf)*.92,mf,tc,{anchor,mono:true});}
+      else{const lines=n.label?wrap(n.label,Math.max(120,w*2),fs,s.bold,fam):[];if(lines.length)inner+=textBlock(lines,w/2,h+fs+4,fs,tc,{bold:s.bold,italic:s.italic,u:s.underline,fam,halo:true});
+        if(ml.length)inner+=textBlock(ml,w/2,h+fs+5+lines.length*fs*1.25,fs-1.5,'var(--d-muted)',{mono:true,halo:true});}
     }
   }else if(n.kind==='icon'){
     const c=s.color||'#3b74e0',f=s.fill||c;const pad=s.tile?w*.14:0;
@@ -490,7 +549,7 @@ function nodeMarkup(n,p=pg(),forExport=false){
   else if(n.kind==='table'){inner+=tableMarkup(n);if(n.label)inner+=textBlock([n.label],0,-7,(s.fs||12)+1,col(s.text,'text'),{anchor:'start',bold:true,halo:true});}
   else if(n.kind==='image'){inner+=`<image href="${esc(n.src)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet"/>`+`<rect width="${w}" height="${h}" style="fill:transparent;stroke:${s.stroke&&s.stroke!=='none'?s.stroke:'transparent'};stroke-width:${s.sw||0}"/>`;
     if(n.label){const fs=s.fs||12;inner+=textBlock(wrap(n.label,Math.max(110,w),fs,true),w/2,h+fs+4,fs,col(s.text,'text'),{bold:true});}}
-  inner+=badgeMarkup(n);
+  inner+=badgeMarkup(n,p)+publicMark(n);if(noteOf(n))inner+=noteMark(n,p,...noteSpot(n),forExport);
   // "Colour by" (a data field such as owner or VLAN): a tinted halo behind the node.
   const cb=colorByOf(n,p);if(cb)inner=`<rect x="-7" y="-7" width="${w+14}" height="${h+14}" rx="10" style="fill:${cb};fill-opacity:.22;stroke:${cb};stroke-width:2.5"/>`+inner;
   // Drill-down link badge: shows which page the node opens.
@@ -505,65 +564,100 @@ function nodeMarkup(n,p=pg(),forExport=false){
 // SVG for one edge: a wide invisible hit path (editor only), an optional halo, the visible line
 // (dash, flow animation, line hops), the arrowheads, interface names near each end and the label.
 function edgeMarkup(e,p=pg(),forExport=false,z=1,hops=null){
-  const g=drawnGeom(e,p);const s=e.style;const color=s.stroke==='auto'||!s.stroke?'var(--d-edge)':s.stroke;const sw=s.sw||1.75;
-  const sz=7+sw*2.2;let pts=g.pts.map(q=>({x:q.x,y:q.y}));
+  const g=drawnGeom(e,p),cord=cordLook(e,p,g),k=cord?cord.k:1,cuts=cord&&cord.cuts;const s=Object.assign({},e.style,tipsOf(e,p));const color=s.stroke==='auto'||!s.stroke?'var(--d-edge)':s.stroke;const sw=(s.sw||1.75)*k;
+  const sz=7*k+sw*2.2,[szS,szE]=cord?cord.tip.map(t=>Math.min(t,sz)):[sz,sz],edge=z=>Math.max(z<sz?.4:1,sw*.8*z/sz);let pts=g.pts.map(q=>({x:q.x,y:q.y}));
   const endDir=(a,b)=>{const L=Math.hypot(b.x-a.x,b.y-a.y)||1;return{x:(b.x-a.x)/L,y:(b.y-a.y)/L};};
   const n=pts.length;let dEnd=endDir(pts[n-2]||pts[0],pts[n-1]),dStart=endDir(pts[1]||pts[0],pts[0]);
   if(g.segs){const ls=g.segs[g.segs.length-1];dEnd=endDir(bez(...ls,.92),ls[3]);const fs_=g.segs[0];dStart=endDir(bez(...fs_,.08),fs_[0]);}
   const tipE={...pts[n-1]},tipS={...pts[0]};
-  let d;
+  let d,line=pts;const hop=cord?Math.min(5*k,g.r??5):5;   // small beside ports, or the arc would cover them
   // Shorten the line at each end by the arrowhead's trim so the head covers the end point.
-  const tE=(TRIM[s.end]||0)*sz,tS=(TRIM[s.start]||0)*sz;
+  const tE=(TRIM[s.end]||0)*szE,tS=(TRIM[s.start]||0)*szS;
   if(g.segs){const segs=g.segs.map(sg=>sg.map(q=>({x:q.x,y:q.y})));const L=segs.length-1;
     segs[L][3]={x:segs[L][3].x-dEnd.x*tE,y:segs[L][3].y-dEnd.y*tE};segs[0][0]={x:segs[0][0].x-dStart.x*tS,y:segs[0][0].y-dStart.y*tS};
-    d=`M${r1(segs[0][0].x)} ${r1(segs[0][0].y)}`+segs.map(sg=>`C${r1(sg[1].x)} ${r1(sg[1].y)} ${r1(sg[2].x)} ${r1(sg[2].y)} ${r1(sg[3].x)} ${r1(sg[3].y)}`).join('');}
-  else{pts[n-1]={x:pts[n-1].x-dEnd.x*tE,y:pts[n-1].y-dEnd.y*tE};pts[0]={x:pts[0].x-dStart.x*tS,y:pts[0].y-dStart.y*tS};d=hops&&hops.length?hopPath(pts,hops,5):e.route==='ortho'?roundedPath(pts,7):roundedPath(pts,0);}
+    d=`M${r1(segs[0][0].x)} ${r1(segs[0][0].y)}`+segs.map(sg=>`C${r1(sg[1].x)} ${r1(sg[1].y)} ${r1(sg[2].x)} ${r1(sg[2].y)} ${r1(sg[3].x)} ${r1(sg[3].y)}`).join('');if(cuts)line=segs.flatMap((sg,i)=>Array.from({length:i?24:25},(_,j)=>bez(...sg,(i?j+1:j)/24)));}
+  else{pts[n-1]={x:pts[n-1].x-dEnd.x*tE,y:pts[n-1].y-dEnd.y*tE};pts[0]={x:pts[0].x-dStart.x*tS,y:pts[0].y-dStart.y*tS};d=hops&&hops.length?hopPath(pts,hops,hop):e.route==='ortho'?roundedPath(pts,g.r??7):roundedPath(pts,0);}
+  // The pieces of a cable in front that lie under a shape (edgePart 'under') are drawn in the layer of the other lines, and
+  // those over ports it is not plugged into (faint) so that the numbers can still be read.
+  let faint='';if(cuts){const way=L=>L.map(q=>!g.segs&&hops&&hops.length?hopPath(q,hops,hop):roundedPath(q,e.route==='ortho'?g.r??7:0)).join(''),{out,within}=splitLine(line,cuts.under);
+    if(edgePart==='under')d=way(within);else{const S=out.map(q=>splitLine(q,cuts.thin));d=way(S.flatMap(x=>x.out));faint=way(S.flatMap(x=>x.within));}}
   let dash=dashOf(s.dash);
   // Animated "flow" dashes are an editor effect; exports keep a static dash.
   const flow=(s.flow)&&!forExport;if(flow&&!dash)dash='10 8';
   let m='';
+  if(edgePart!=='text'&&(d||faint)){
   // Invisible hit path, 16 screen pixels wide at any zoom (non-scaling stroke), so thin lines are easy
   // to click and zooming does not change the markup.
-  if(!forExport)m+=`<path d="${d}" style="fill:none;stroke:transparent;stroke-width:16" vector-effect="non-scaling-stroke" pointer-events="stroke"/>`;
-  if(s.halo)m+=`<path d="${d}" style="fill:none;stroke:${color};stroke-opacity:.18;stroke-width:${sw+7};stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
-  m+=`<path d="${d}"${flow?' class="flow"':''} style="fill:none;stroke:${color};stroke-width:${sw};${dash?`stroke-dasharray:${dash};`:''}stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
-  m+=arrowHead(s.end,tipE,dEnd,sz,color,Math.max(1,sw*.8))+arrowHead(s.start,tipS,dStart,sz,color,Math.max(1,sw*.8));
+  if(!forExport)m+=`<path d="${d+faint}" style="fill:none;stroke:transparent;stroke-width:16" vector-effect="non-scaling-stroke" pointer-events="stroke"/>`;
+  // A cable in front of the devices has a thin edge in the colour of the paper, so that cords side by side stay apart.
+  if(cord&&d&&edgePart!=='under')m+=`<path d="${d}" style="fill:none;stroke:var(--d-label-bg);stroke-opacity:.85;stroke-width:${r1(sw+.7*k)}" pointer-events="none"/>`;
+  if(s.halo)m+=`<path d="${d+faint}" style="fill:none;stroke:${color};stroke-opacity:.18;stroke-width:${r1(sw+7*k)};stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
+  if(faint)m+=`<path d="${faint}" style="fill:none;stroke:${color};stroke-width:${r1(sw*.6*10)/10};stroke-opacity:.38;stroke-linejoin:round" pointer-events="none"/>`;
+  if(d)m+=`<path d="${d}"${flow?' class="flow"':''} style="fill:none;stroke:${color};stroke-width:${sw};${dash?`stroke-dasharray:${dash};`:''}stroke-linecap:round;stroke-linejoin:round" pointer-events="none"/>`;
+  if(edgePart==='under')return`<g${forExport?'':` class="ed" data-eid="${e.id}"${editable(e,p)?'':' pointer-events="none"'}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`;
+  m+=arrowHead(s.end,tipE,dEnd,szE,color,edge(szE))+arrowHead(s.start,tipS,dStart,szS,color,edge(szS));
+  if(cord)for(const q of cord.plugs)m+=`<circle cx="${r1(q.x)}" cy="${r1(q.y)}" r="${r1(q.r)}" style="fill:${color};stroke:none" pointer-events="none"/>`;
+  }if(edgePart==='under')return'';if(edgePart!=='line'){
+  if(cord)for(const q of cord.nums)m+=`<text x="${r1(q.x)}" y="${r1(q.y)}" text-anchor="middle" style="font:500 ${r1(q.fs)}px var(--f-mono);fill:var(--d-muted);paint-order:stroke;stroke:var(--d-label-bg);stroke-width:${r1(q.fs*.4)}px;stroke-linejoin:round" pointer-events="none">${esc(q.t)}</text>`;
   const lines=[];if(e.label)lines.push(...String(e.label).split('\n'));const proto=e.data?.proto;const att=e.data?.attack;
   // Interface label placed a short way along the edge from one end (for example Gi1/0/1).
   const ifl=(txt,fromEnd)=>{const q=nameSpot(txt,e,p,g.pts,fromEnd,sw);return q?textBlock([txt],q.x,q.y+3.5,10,'var(--d-muted)',{mono:true,halo:true}):'';};
   m+=ifl(e.data?.sport,false)+ifl(e.data?.tport,true);
-  // Edge label: text lines, protocol and ATT&CK ids in a pill at labelPos (fraction of the length).
-  if(lines.length||proto||att){const at=pointAt(g.pts,e.labelPos??.5);const fs=s.fs||11;const tc=col(s.text,'text');
+  let noteAt=null;
+  // Edge label: text lines, protocol and ATT&CK ids in a pill at labelPos (fraction of the length), or where labelSpot
+  // puts it.
+  if(lines.length||proto||att){const spot=labelSpot(e,p,g);if(spot.flag){m+=flagMarkup([...lines,proto,att].filter(Boolean).join(' · '),spot,color,col(s.text,'text'));}else{const at=spot.k?{x:0,y:0}:spot;const fs=s.fs||11;const tc=col(s.text,'text');if(spot.lead)m+=leadMarkup(spot,color);if(spot.k)m+=`<g transform="translate(${r1(spot.x)} ${r1(spot.y)}) scale(${spot.k})">`;
     const all=[...lines.map(t=>({t,mono:false})),...(proto?[{t:proto,mono:true}]:[]),...(att?[{t:att,mono:true,red:true}]:[])];
     const tw=Math.max(...all.map(l=>l.mono?l.t.length*(fs-1)*.6:measure(l.t,fs,true)))+12,th=all.length*fs*1.25+6;
-    m+=`<rect x="${r1(at.x-tw/2)}" y="${r1(at.y-th/2)}" width="${r1(tw)}" height="${r1(th)}" rx="4" style="fill:var(--d-label-bg);fill-opacity:.94;stroke:${color};stroke-opacity:.25"/>`;
-    let y=at.y-th/2+3+fs*.95;for(const l of all){m+=`<text x="${r1(at.x)}" y="${r1(y)}" text-anchor="middle" style="font:${l.mono?'400':'600'} ${l.mono?fs-1:fs}px ${l.mono?'var(--f-mono)':'var(--f-ui)'};fill:${l.red?'#dc4a4a':l.mono?'var(--d-muted)':tc}">${esc(l.t)}</text>`;y+=fs*1.25;}}
+    const own=forExport?'':' class="elb"';m+=`<rect${own} x="${r1(at.x-tw/2)}" y="${r1(at.y-th/2)}" width="${r1(tw)}" height="${r1(th)}" rx="4" style="fill:var(--d-label-bg);fill-opacity:.94;stroke:${color};stroke-opacity:.25"/>`;
+    noteAt=spot.k?[spot.x+(tw/2-5)*spot.k,spot.y-th/2*spot.k-7]:[at.x+tw/2-5,at.y-th/2-7];let y=at.y-th/2+3+fs*.95;for(const l of all){if(String(l.t).trim())m+=`<text${own} x="${r1(at.x)}" y="${r1(y)}" text-anchor="middle" style="font:${l.mono?'400':'600'} ${l.mono?fs-1:fs}px ${l.mono?'var(--f-mono)':'var(--f-ui)'};fill:${l.red?'#dc4a4a':l.mono?'var(--d-muted)':tc}">${esc(l.t)}</text>`;y+=fs*1.25;}if(spot.k)m+='</g>';}}
+  if(noteOf(e)){if(!noteAt){const at=pointAt(g.pts,e.labelPos??.5);noteAt=[at.x-6,at.y-6];}m+=noteMark(e,p,...noteAt,forExport);if(!forExport)m+=`<title>${esc('Note: '+noteOf(e).slice(0,600))}</title>`;}
+  if(!m)return'';}
   const lock=!forExport&&!editable(e,p);
   return`<g${forExport?'':` class="ed" data-eid="${e.id}"${lock?' pointer-events="none"':''}`}${(s.opacity??1)<1?` opacity="${s.opacity}"`:''}>${m}</g>`;
 }
 
+/* cables plugged into a faceplate */
+// What they need, filled in by yc_cords.js: which cables lie in front of the devices, whether such a cable has a way of its
+// own that must not be led around the devices, how it looks, where its label goes, and the names of devices under these
+// cables, as [id, markup].
+function inFront(e,p){return false;}
+function ownWay(e,p){return false;}
+function cordLook(e,p,g){return null;}
+// Does a part of it lie under a shape that is neither a faceplate nor a rack device?
+function sunkWay(e,p){return false;}
+function labelSpot(e,p,g){return pointAt(g.pts,e.labelPos??.5);}
+function frontNames(p,cables,forExport){return[];}
+// They are drawn in two goes, all lines and then everything written on them, so that no cable crosses out the label of
+// another. edgePart tells edgeMarkup which part is wanted ('' = the whole cable, 'under' = what a shape covers).
+let edgePart='';
+function frontItem(e,part,p,forExport,z,hops){edgePart=part;try{return[part==='line'?e.id:e.id+' '+part,itemMarkup(e,p,forExport,z,hops)];}finally{edgePart='';}}
+
 /* full scene markup for a page (used for canvas, export, thumbnails) */
 // Render a page as three markup layers the canvas stacks: containers, edges, other nodes (hidden
-// layers skipped). With line hops on, each edge hops over the edges rendered before it.
-function sceneParts(p,forExport,z=1){const s=sceneItems(p,forExport,z),j=a=>a.map(x=>x[1]).join('');return{cont:j(s.cont),edges:j(s.edges),nodes:j(s.nodes)};}
+// layers skipped). With line hops on, each edge hops over the edges rendered before it. Cables plugged into a faceplate
+// come last, on top of the nodes.
+function sceneParts(p,forExport,z=1){const s=sceneItems(p,forExport,z),j=a=>a.map(x=>x[1]).join('');return{cont:j(s.cont),edges:j(s.edges),nodes:j(s.nodes)+j(s.front)};}
 // Markup of one item. If drawing it fails, a crossed box stands in for a shape and nothing for a connector: one
 // odd value must never leave the whole canvas empty, least of all after a reload.
 const _undrawn=new Set();
 function itemMarkup(o,p,forExport,z,hops){const node=!!o.kind;try{return node?nodeMarkup(o,p,forExport):edgeMarkup(o,p,forExport,z,hops);}
   catch(err){if(!_undrawn.has(o.id)){_undrawn.add(o.id);console.warn('An item could not be drawn',o.id,err);}if(!node)return'';const w=+o.w||80,h=+o.h||40;
     return`<g${forExport?'':` class="nd" data-nid="${esc(o.id)}"`} transform="translate(${+o.x||0} ${+o.y||0})"><path d="M0 0H${w}V${h}H0ZM0 0L${w} ${h}M${w} 0L0 ${h}" style="fill:var(--d-label-bg);stroke:var(--danger);stroke-dasharray:4 3"/></g>`;}}
-// The same three layers as lists of [id, markup], which lets the editor replace only what changed.
+// The same layers as lists of [id, markup], which lets the editor replace only what changed.
 // Where the interface name of one end goes: a little way along the cable. When several named cables leave the same
 // spot, each name goes to where its own cable parts from the others, or, when that is far away, they stand one after the
 // other on the way they share.
+// What several items ask for is worked out once per drawing: the way of each cable, and the cable ends at each shape. Looking
+// through all cables for every shape made pages with many marked shapes slow.
 let _ends={p:null};   // for one drawing of page p
+function endsAt(id,p){if(_ends.p!==p){const by=new Map();for(const e of p.edges)for(const k of['s','t']){const id=e[k]&&e[k].id;if(!id)continue;if(!by.has(id))by.set(id,[]);by.get(id).push([e,k]);}_ends={p,by,at:new Map(),geo:new Map()};}return _ends.by.get(id)||[];}
 function drawnGeom(e,p){if(_ends.p!==p)return edgeGeom(e,p);let g=_ends.geo.get(e.id);if(!g)_ends.geo.set(e.id,g=edgeGeom(e,p));return g;}
 // What is written on a cable: its own data, and what the interface model, tags and ports add (n_iface.js, q_tags.js,
 // wp_ports.js extend this).
 function shownData(e,p){return e.data||{};}
 const endKey=q=>Math.round(q.x)+' '+Math.round(q.y);
-function namedEnds(id,p){if(_ends.p!==p){const by=new Map();for(const e of p.edges)for(const k of['s','t'])if(e[k].id){if(!by.has(e[k].id))by.set(e[k].id,[]);by.get(e[k].id).push([e,k]);}_ends={p,by,at:new Map(),geo:new Map()};}
-  if(_ends.at.has(id))return _ends.at.get(id);const out=[],L=_ends.by.get(id)||[];if(L.length<=400)for(const[e,k]of L){const txt=visible(e,p)&&shownData(e,p)[k==='s'?'sport':'tport'];if(!txt)continue;const g=drawnGeom(e,p).pts;if(g.length>1)out.push({id:e.id,txt,P:k==='s'?g:[...g].reverse()});}_ends.at.set(id,out);return out;}
+function namedEnds(id,p){const L=endsAt(id,p);if(_ends.at.has(id))return _ends.at.get(id);const out=[];if(L.length<=400)for(const[e,k]of L){const txt=visible(e,p)&&shownData(e,p)[k==='s'?'sport':'tport'];if(!txt)continue;const g=drawnGeom(e,p).pts;if(g.length>1)out.push({id:e.id,txt,P:k==='s'?g:[...g].reverse()});}_ends.at.set(id,out);return out;}
 // How far two cables with the same start run together.
 function together(P,Q){let sum=0;for(let i=1;i<P.length&&i<Q.length;i++){const a=P[i-1],px=P[i].x-a.x,py=P[i].y-a.y,qx=Q[i].x-a.x,qy=Q[i].y-a.y,p=Math.hypot(px,py),q=Math.hypot(qx,qy);if(px*qx+py*qy<.999*p*q)break;sum+=Math.min(p,q);if(Math.abs(p-q)>.5)break;}return sum;}
 function namePos(e,p,P,L,node,txt,w){const near=Math.min(.45*L,22);if(!node)return near;const k=endKey(P[0]),all=namedEnds(node,p).filter(m=>endKey(m.P[0])===k),same=all.find(m=>m.txt===txt);if(same&&same.id!==e.id)return null;   // one interface, several cables: named once
@@ -574,14 +668,39 @@ function namePos(e,p,P,L,node,txt,w){const near=Math.min(.45*L,22);if(!node)retu
 function nameSpot(txt,e,p,pts,fromEnd,sw=1.75){if(!txt)return null;const P=fromEnd?[...pts].reverse():pts,L=polyLen(P);if(L<40)return null;const w=measure(txt,10,false,'mono'),at=namePos(e,p,P,L,(fromEnd?e.t:e.s).id,txt,w);if(at==null)return null;const q=pointAt(P,at/L),nx=-q.dy,ny=q.dx,s=ny<0||(Math.abs(ny)<.01&&nx<0)?-1:1,off=(5+Math.abs(ny)*5+Math.abs(nx)*w/2+Math.max(0,sw-2)/2)*s;return{x:q.x+nx*off,y:q.y+ny*off,w,h:12};}
 function sceneItems(p,forExport,z=1){_cbCache.k='';_ends.p=null;
   const cont=[],other=[];for(const n of p.nodes){if(!visible(n,p))continue;(n.kind==='container'?cont:other).push(n);}
-  const prev=p.settings.jumps?[]:null;const em=p.edges.filter(e=>visible(e,p)).map(e=>{const m=itemMarkup(e,p,forExport,z,prev);if(m&&prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return[e.id,m];});
-  _ends.p=null;return{cont:cont.map(n=>[n.id,itemMarkup(n,p,forExport)]),edges:em,nodes:other.map(n=>[n.id,itemMarkup(n,p,forExport)])};
+  const prev=p.settings.jumps?[]:null;const back=[],top=[];for(const e of p.edges)if(visible(e,p))(inFront(e,p)?top:back).push(e);const draw=(L,front)=>L.map(e=>{const it=front?frontItem(e,'line',p,forExport,z,prev):[e.id,itemMarkup(e,p,forExport,z,prev)],m=it[1];if(m&&prev&&e.route!=='curved'){const g=edgeGeom(e,p);for(let i=0;i<g.pts.length-1;i++)prev.push([g.pts[i],g.pts[i+1]]);}return it;});
+  endsAt('',p);const edges=[...draw(back),...top.filter(e=>sunkWay(e,p)).map(e=>frontItem(e,'under',p,forExport,z,null))],front=[...draw(top,true),...frontNames(p,top,forExport),...top.map(e=>frontItem(e,'text',p,forExport,z,null))],shapes=L=>L.map(n=>[n.id,itemMarkup(n,p,forExport)]),out={cont:shapes(cont),edges,front,nodes:shapes(other)};_ends.p=null;return out;
 }
 // Bounding box including labels drawn outside the node (under icons), used for fit-to-view and
-// export bounds.
-function labelBox(n){const b=nodeBox(n);let extra=0;if(['icon','iso','image'].includes(n.kind)||n.type==='actor'){extra=(n.label?((wrap(n.label,Math.max(110,n.w*1.9),n.style.fs||12,true).length)*(n.style.fs||12)*1.25+8):0)+metaLines(n).length*13;}
+// layout.
+function labelBox(n){const b=bareBox(n),d=detailsBox(n);return d?unionBox([b,d]):b;}
+function bareBox(n){const b=nodeBox(n);let extra=0;if(['icon','iso','image'].includes(n.kind)||n.type==='actor'){extra=(n.label?((wrap(n.label,Math.max(110,n.w*1.9),n.style.fs||12,true).length)*(n.style.fs||12)*1.25+8):0)+metaLines(n).length*13;}
   const tw=n.kind==='icon'?Math.max(110,n.w*1.9):n.w;return{x:Math.min(b.x,b.x+b.w/2-tw/2),y:b.y-((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0),w:Math.max(b.w,tw),h:b.h+extra+((n.data?.stride&&Object.values(n.data.stride).some(Boolean))||n.data?.attack?18:0)};}
-function pageBounds(p){const bs=p.nodes.filter(n=>visible(n,p)).map(labelBox);for(const e of p.edges){if(!visible(e,p))continue;const g=edgeGeom(e,p);for(const q of g.pts)bs.push({x:q.x,y:q.y,w:0,h:0});}return unionBox(bs);}
+const boxOf=P=>{const X=P.map(q=>q.x),Y=P.map(q=>q.y),x=Math.min(...X),y=Math.min(...Y);return{x,y,w:Math.max(...X)-x,h:Math.max(...Y)-y};};
+// What stands outside the outline of a shape, as boxes on the page: its name with the details below it, the row of STRIDE letters
+// and techniques, and its tags.
+function outerBoxes(n,p){const out=[],add=(x,y,w,h)=>out.push(boxOf([[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([a,b])=>local2world(n,a,b)))),name=nameBox(n.rot?Object.assign({},n,{rot:0}):n),row=badgeRow(n,p),tags=chipRow(n,p).w;
+  if(name)add(name.x-n.x,name.y-n.y,name.w,name.h);if(row)add(row.x,-17,row.w,14);if(tags){const y=n.kind==='container'?zoneChipsY(n):0;add(n.w-tags-(y?8:0),y-21,tags,15);}return out;}
+// The label of a connector as a box on the page, or null.
+function labelPlace(e,p){const z=cableLabel(e,p);if(!z)return null;const s=labelSpot(e,p,edgeGeom(e,p));if(s.at)return s.at;const k=s.k||1;return{x:s.x-z.w*k/2,y:s.y-z.h*k/2,w:z.w*k,h:z.h*k};}
+// How far the name, the marks and the label of an item can stand outside of its outline at most. Mostly far less.
+function reachOf(o,p){const d=o.data||{},s=o.style||{},len=(...L)=>L.reduce((a,x)=>a+String(x||'').length,0);if(!o.kind)return 200+9*Math.max(1,(s.fs||11)/13)*len(o.label,d.proto,d.attack,d.sport,d.tport)+(d.vlan||d.sif||d.tif||p.settings.vlanLines||(o.tags||[]).length?500:0);
+  return 80+Math.max(13,s.fs||0)*.7*(len(o.label,d.attack,s.tag)+(d.stride?18:0)+(detailsOn(o)?len(d.host,d.ip,d.os,d.vlan)+12:0)+(TG().some(g=>g.chips)?60:0));}
+// { box: the outlines and lines of a page, near: the items whose names, marks and labels can reach beyond it }, or null when nothing is
+// drawn. All others stand too far inside. This is asked for often, and what is written on an item takes time to work out.
+function pageEdge(p){const L=[];for(const o of[...p.nodes,...p.edges])if(visible(o,p)&&!tagHidden(o,p))L.push([o,o.kind?labelBox(o):boxOf(edgeGeom(o,p).pts)]);const B=unionBox(L.map(x=>x[1]));if(!B)return null;
+  return{box:B,near:L.filter(([o,b])=>{const r=reachOf(o,p);return b.x-r<B.x||b.y-r<B.y||b.x+b.w+r>B.x+B.w||b.y+b.h+r>B.y+B.h;}).map(x=>x[0])};}
+// What a page takes up on the canvas, for the view and the overview map. Pictures are measured as well (inkBoxes).
+function pageBounds(p){const own=_ends.p!==p,E=pageEdge(p);if(!E)return null;const out=[E.box];
+  // An item that cannot be drawn (itemMarkup) has no marks either.
+  for(const o of E.near)try{if(o.kind)out.push(...outerBoxes(o,p));else out.push(labelPlace(o,p)||E.box);}catch(_){}
+  if(own)_ends.p=null;return unionBox(out);}
+// Where there is ink: one box on the page for each piece of markup, measured by the browser, or null for a piece that draws nothing.
+// Whatever stands outside of its shape is in it (names, badges, tags, notes, labels), so that no picture cuts anything off.
+function inkBoxes(parts){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('aria-hidden','true');s.style.cssText='position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;visibility:hidden';
+  // A photo counts with its frame. Without its data it is not decoded once more.
+  s.innerHTML=parts.map(m=>`<g>${m.replace(/ href="data:[^"]*"/g,'')}</g>`).join('');document.body.appendChild(s);
+  try{return[...s.children].map(g=>{const b=g.getBBox();return b.width||b.height?{x:b.x,y:b.y,w:b.width,h:b.height}:null;});}finally{s.remove();}}
 
 /* line jumps, tables, colour-by */
 // Intersection of segments ab and cd, or null: used to find where edges cross for line hops.
@@ -609,13 +728,15 @@ function tableMarkup(n){const s=n.style,cells=n.cells&&n.cells.length?n.cells:[[
   return m;}
 // Palette for "colour by" values that have no colour of their own.
 const CB_PAL=['#3b74e0','#e0742e','#23a06f','#b14ea0','#cf8d17','#1f97ab','#8162e0','#dc4a4a','#64748b','#0f766e','#a16207','#be185d'];
-// The value a node is coloured by (layer, criticality, VLAN, owner or OS), or null for nodes that
+// The value a node is coloured by (layer, criticality, VLAN, owner, OS or exposure), or null for nodes that
 // never take part (containers, tables, text, notes, step markers).
 function colorByKey(n,p){const by=p.settings.colorBy;if(!by||n.kind==='container'||(n.kind==='shape'&&['text','note','step'].includes(n.type))||n.kind==='table')return null;
-  if(by==='layer')return layerOf(n,p).name;const v=by==='crit'?n.data?.crit:by==='vlan'?n.data?.vlan:by==='owner'?n.data?.owner:by==='os'?n.data?.os:null;return v?String(v):null;}
-// Value -> colour for the page's colour-by field: criticality uses CRIT; any other field sorts its
+  if(by==='layer')return layerOf(n,p).name;const v=by==='crit'?n.data?.crit:by==='vlan'?n.data?.vlan:by==='owner'?n.data?.owner:by==='os'?n.data?.os:by==='expose'?n.data?.expose:null;return v?String(v):null;}
+// What can be reached from the internet stands out, the rest is calm.
+const EXPOSE_COL={public:'#dc4a4a',local:'#3b74e0',internal:'#64748b'};
+// Value -> colour for the page's colour-by field: criticality and exposure have fixed colours; any other field sorts its
 // distinct values and assigns CB_PAL colours in that order (cycling if there are more values).
-function colorByMap(p){const by=p.settings.colorBy;if(!by)return{};if(by==='crit')return Object.assign({},CRIT);const vals=[...new Set(p.nodes.map(n=>colorByKey(n,p)).filter(Boolean))].sort();const m={};vals.forEach((v,i)=>m[v]=CB_PAL[i%CB_PAL.length]);return m;}
+function colorByMap(p){const by=p.settings.colorBy;if(!by)return{};if(by==='crit')return Object.assign({},CRIT);if(by==='expose')return Object.assign({},EXPOSE_COL);const vals=[...new Set(p.nodes.map(n=>colorByKey(n,p)).filter(Boolean))].sort();const m={};vals.forEach((v,i)=>m[v]=CB_PAL[i%CB_PAL.length]);return m;}
 // Memo for colorByMap, keyed by page, field and node count; cleared at the start of each render
 // pass so edits to the values are picked up.
 let _cbCache={p:null,k:'',m:{}};

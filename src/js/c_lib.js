@@ -83,6 +83,7 @@ const G={
   vm:R(6,8,52,36,3)+T(32,32,'VM',13)+P('M24 54h16M32 44v10')+D('M12 14h40v24H12z','3 3'),
   hypervisor:P('M32 8L58 20 32 32 6 20z')+P('M6 30l26 12 26-12M6 40l26 12 26-12'),
   terminal:R(6,10,52,44,3)+P('M14 24l8 8-8 8M28 42h14'),
+  script:DOC+P('M22 32l6 6-6 6M33 45h10'),
   plc:R(8,12,48,40,3)+P('M8 22h48')+R(14,28,8,16)+R(28,28,8,16)+R(42,28,8,16),
   hmi:R(6,10,52,34,3)+P('M14 34l10-10 8 6 10-12 8 8')+R(20,48,24,8,2),
   thinclient:R(4,12,38,28,2)+P('M16 52h14M23 40v12')+R(46,16,14,38,2)+C(53,24,1.5),
@@ -134,7 +135,7 @@ const G={
   analyst:C(32,22,10)+P('M12 56c0-12 9-20 20-20s20 8 20 20M20 22a12 12 0 0 1 24 0')+R(17,20,5,8,2)+R(42,20,5,8,2)+P('M44 28c0 4-4 6-8 6'),
   // threats
   attacker:P('M10 58c0-18 8-34 22-44 14 10 22 26 22 44')+P('M22 40c0-10 4-17 10-20 6 3 10 10 10 20 0 6-4 10-10 10s-10-4-10-10z')+P('M26 38h4M34 38h4'),
-  insider:USER,
+  insider:USER,user:USER,
   bug:E(32,36,12,16)+P('M32 22v30M20 30H10M20 40H10M44 30h10M44 40h10M25 23l-6-8M39 23l6-8M21 49l-6 6M43 49l6 6M22 30h20'),
   ransom:DOC+R(22,34,18,14,2)+P('M25 34v-4a6 6 0 0 1 12 0v4'),
   c2:SERVER,
@@ -271,7 +272,8 @@ S('step','Step marker','threat',36,36,'number sequence order kill chain',{fill:'
 // Containers: security zones, network segments, cloud scopes, swimlanes, groups and the rack.
 // The tag shown on VLAN / subnet / VPC headers is just default text; users edit it.
 Z('zone','Security zone',360,240,{color:'#3b74e0'},'segment network');
-Z('boundary','Trust boundary',360,240,{color:'#dc4a4a',dash:'8 6'},'stride dfd');
+Z('boundary','Trust boundary',360,240,{color:'#dc4a4a',dash:'8 6'},'stride dfd threat model');
+LIB[LIB.length-1].also='dfd';   // one entry, shown in the category for threat models, too
 Z('dmz','DMZ',360,240,{color:'#e0742e'},'perimeter');
 Z('vlan','VLAN',360,220,{color:'#3b74e0',tag:'VLAN 10'},'segment');
 Z('subnet','Subnet',340,200,{color:'#23a06f',tag:'10.0.10.0/24'},'cidr');
@@ -287,7 +289,7 @@ Z('rack','Rack (12U)',240,276,{color:'#64748b',units:12},'cabinet elevation');
 // icons per category
 // Icon cards by category. Each line groups related devices; search also matches the kw words.
 // Network:
-I('router','Router','net');I('switch','Switch','net');I('coreswitch','Core switch','net','l3 distribution');I('firewall','Firewall','net');
+I('router','Router','net');I('switch','Switch','net','access edge layer 2 l2 managed unmanaged');I('coreswitch','Core switch','net','l3 distribution');I('firewall','Firewall','net');
 I('ngfw','NGFW / UTM','net','firewall');I('lb','Load balancer','net','adc');I('ap','Wireless AP','net','wifi wlan');I('modem','Modem / ONT','net','isp');
 I('globe','Internet','net','wan');I('cloud','Cloud','net','wan internet');I('vpn','VPN tunnel','net','ipsec wireguard');I('dns','DNS','net');
 I('proxy','Proxy','net','reverse forward');I('patch','Patch panel','net');I('tap','Network TAP','net','span mirror');I('tower','Cellular / LTE','net','5g');
@@ -303,13 +305,13 @@ I('siem','SIEM','soc','splunk sentinel panther');I('soar','SOAR','soc','automati
 I('ticket','Case / ticket','soc','incident');I('pipeline','Log pipeline','soc','cribl vector');I('collector','Log collector','soc','forwarder agent');I('log','Log / events','soc','telemetry');
 I('datalake','Security data lake','soc');I('intel','Threat intel','soc','cti feed');I('monitor','Monitoring','soc','uptime');I('dashboard','Dashboard','soc');I('gauge','Metrics','soc','grafana');I('ids','NDR sensor','soc','network detection');
 // Identity and secrets:
-I('idp','Identity provider','ident','sso okta entra');I('user','User','ident');I('user','Admin','ident','privileged','gear');I('mfa','MFA','ident','2fa');I('vault','PAM / vault','ident','privileged access');
+I('idp','Identity provider','ident','sso okta entra');I('user','User','ident','person people employee staff');I('user','Admin','ident','privileged administrator operator person','gear');I('mfa','MFA','ident','2fa');I('vault','PAM / vault','ident','privileged access');
 I('key','Credential / key','ident');I('hsm','HSM / KMS','ident');I('cert','Certificate / PKI','ident');I('secret','Secrets manager','ident');I('iamrole','IAM role','ident','service account');I('lock','Encryption','ident');
 // Threats and adversary techniques:
-I('attacker','Threat actor','threat','adversary apt');I('user','Insider threat','threat','','warn');I('bug','Malware','threat');I('ransom','Ransomware','threat');I('c2','C2 server','threat','command control','target');
+I('attacker','Threat actor','threat','adversary apt');I('user','Insider threat','threat','person employee','warn');I('bug','Malware','threat');I('ransom','Ransomware','threat');I('c2','C2 server','threat','command control','target');
 I('phish','Phishing','threat');I('exploit','Exploit','threat','cve');I('payload','Payload / dropper','threat');I('backdoor','Backdoor','threat');I('keylog','Keylogger','threat');
 I('creddump','Credential dump','threat','lsass mimikatz');I('botnet','Botnet','threat');I('exfil','Exfiltration','threat');I('lateral','Lateral movement','threat');I('persist','Persistence','threat');
-I('recon','Recon / scan','threat');I('target','Target','threat');I('server','Compromised host','threat','','skull');I('supply','Supply chain','threat');I('ddos','DDoS','threat');I('webshell','Web shell','threat');
+I('recon','Recon / scan','threat');I('target','Target','threat');I('server','Compromised host','threat','','skull');I('supply','Supply chain','threat');I('ddos','DDoS','threat');I('webshell','Web shell','threat');I('script','Script / command line','threat','powershell bash cmd shell macro loader');
 // Compute and endpoints, including OT devices (PLC, HMI):
 I('server','Server','compute');I('rack','Rack','compute');I('desktop','Workstation','compute','pc');I('laptop','Laptop','compute');I('phone','Mobile','compute');I('tablet','Tablet','compute');
 I('vm','Virtual machine','compute');I('hypervisor','Hypervisor','compute','esxi proxmox');I('terminal','Jump host','compute','bastion');I('printer','Printer','compute');I('ipphone','IP phone','compute','voip');
@@ -334,9 +336,9 @@ K('srv1u','1U server',1);K('srv2u','2U server',2);K('srv4u','4U server',4);K('sw
 K('pdu1u','1U PDU',1);K('ups2u','2U UPS',2);K('nas2u','2U storage',2);K('shelf1u','Shelf',1);K('blank1u','Blank panel',1);K('cable1u','Cable manager',1);
 // DFD
 // Threat-model (data-flow diagram) elements: external entity, process, data store, interactor,
-// plus a DFD-flavoured trust boundary container.
+// plus the trust boundary from the zones (also: 'dfd').
 S('external','External entity','dfd',130,70,'stride',{});S('process','Process','dfd',100,100,'stride dfd',{});S('datastore','Data store','dfd',140,56,'stride',{});
-S('rect','Interactor','dfd',130,70,'stride',{});LIB.push({id:'z_dfdboundary',kind:'container',type:'boundary',name:'Trust boundary',cat:'dfd',kw:'',w:360,h:240,style:{color:'#dc4a4a',dash:'8 6'}});
+S('rect','Interactor','dfd',130,70,'stride',{});
 // isometric
 // Isometric blocks for 3D-looking overviews.
 ISO('tile','Floor tile',192,104,'platform zone',{fill:'#94a3b8'});ISO('cube','Block',96,96,'',{fill:'#94a3b8'});ISO('server','Server',96,128);ISO('rack','Rack',96,170,'',{fill:'#475569'});

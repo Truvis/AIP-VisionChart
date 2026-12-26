@@ -12,6 +12,8 @@ Whatever the source, the result is an ordinary page:
 - The import is one undo step. A file that cannot be read changes nothing and says why.
 - Cables lead around shapes and around the names below icons. Several cables between the same two shapes run side
   by side, and labels move along their cable to a free place. A place you choose yourself stays.
+- **Two networks stay two.** When a homelab file or an inventory gives a VLAN number another name or subnet than the diagram on the
+  screen, the import asks first and suggests a diagram of its own. Added all the same, it changes no name, subnet, title or author.
 - **Nothing disappears silently.** Text without a place becomes a note beside the drawing, and everything else that
   could not be carried over is named in the message, for example “Not carried over: freehand strokes (3)”.
 
@@ -122,6 +124,9 @@ zone Servers 192.168.20.0/24: pve01, nas01
 
 `->`, `<-` and `<->` draw arrows, `--` a plain line; links can be chained; `# ` starts a comment.
 `[type]` picks an icon, otherwise the name does (`fw`, `core-sw`, `nas`, `siem`, `okta`, `proxmox`…).
+An address may also stand in brackets behind the name (`user DB (10.20.5.12)`), in front of it, or between commas
+(`Core switch, HP 2930F, server room, 10.0.0.2`). A sentence between such lines becomes a sticky note, unless it says which two of the
+machines are connected (`web01 talks to db01 on 5432.`). A text that is mostly sentences is read as [notes](#notes-and-loose-text).
 Two names that differ only in a last number or letter and are joined with `--` are placed side by side, as
 redundant pairs usually are drawn. Example: [`examples/topology.txt`](../examples/topology.txt).
 
@@ -245,7 +250,7 @@ This gives eleven shapes, two zones, seven connectors and one note (“Who owns 
 | VLAN 20: a, b; DMZ: a, b | a zone with these things |
 | indented points | connected with the point above, or inside it when that is a place (VLAN, rack, site, room…) |
 | a table with Name, IP, Connects to… or From, To | things with fields, or connections |
-| name and address in one line | a thing with an IP address |
+| name and address in one line, also `orders DB (postgres, 10.20.5.11)` | a thing with an IP address |
 
 “the firewall fw01” and “fw01” are the same thing. The reader knows English, the arrows of any language, and a few
 German, French and Spanish phrases. It follows patterns and does not understand meaning, so look the result over.
@@ -309,7 +314,10 @@ callouts:
 ```
 
 Put text that contains a comma in quotes inside `{ … }`; the import warns when a field looks cut off.
-**File → Export homelab YAML** writes this format from any diagram, and exporting twice gives the same file.
+**File → Export homelab YAML** writes this format from any diagram, and exporting twice gives the same file. It starts with the
+page you are looking at, its sub-pages, and the VLANs, networks and port forwards they use; *All pages* takes everything. Notes
+on devices are in the file. Sticky notes, notes on cables, free texts, drawings, positions and the colours of shapes have no place in the
+format: the dialog says what is left out and offers the VisionChart file instead.
 
 Complete examples: [`examples/architecture-board.yaml`](../examples/architecture-board.yaml) (every feature)
 and [`examples/homelab-example.yaml`](../examples/homelab-example.yaml) (switch ports, racks and flows).

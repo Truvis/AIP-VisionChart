@@ -3,7 +3,8 @@
  *
  * A zone may now declare a VLAN list ("VLANs 10,20" in its tag, or data.vlan "10,20"); every
  * function that read a zone's single VLAN is redirected to the set. The single-tag highlight from
- * n_iface.js / q_tags.js becomes a set (hlSet) whose members are lit together.
+ * n_iface.js / q_tags.js becomes a set (hlSet) whose members are lit together. "Dim everything else"
+ * fades what was not selected in the same way.
  */
 /* ============================== ZONES WITH SEVERAL VLANs · MULTI-HIGHLIGHT LEGEND ============================== */
 // "VLAN 10", "VLANs 10, 20-25" in a zone's tag or label.
@@ -35,25 +36,40 @@ zoneVlanList=function(p=pg()){const m=new Map();p.nodes.forEach(z=>{if(z.kind!==
 const _svX0=syncVlans;syncVlans=function(){let k=_svX0();const g=vlanGroup();const have=new Set(g.tags.map(t=>String(t.id)));for(const p of doc.pages)for(const z of p.nodes)zoneVlans(z).forEach(v=>{if(!have.has(v)){g.tags.push({id:v,name:defaultVlanName(v),color:'',hidden:false});have.add(v);k++;}});if(k)g.tags.sort((a,b)=>a.id-b.id);return k;};
 
 /* tag chips on zones (top-right, under the zone tag) */
-const _nmX0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){let m=_nmX0(n,p,forExport);if(!m||n.kind!=='container')return m;const ch=chipsSVG(n,p,n.w-8);if(ch)m=m.replace(/<\/g>$/,`<g transform="translate(0 ${n.style.tag?53:37})">${ch}</g></g>`);return m;};
+const zoneChipsY=n=>n.style.tag?53:37;
+const _nmX0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){let m=_nmX0(n,p,forExport);if(!m||n.kind!=='container')return m;const ch=chipsSVG(n,p,n.w-8);if(ch)m=m.replace(/<\/g>$/,`<g transform="translate(0 ${zoneChipsY(n)})">${ch}</g></g>`);return m;};
 
 /* ---- multi-highlight: any number of tags/VLANs lit at once ---- */
 // Highlighted tags as "group|id" keys; empty means no highlight.
 const hlSet=new Set();const hlKey=(g,id)=>g+'|'+id;
 function hlList(){return[...hlSet];}
-// True when an item carries at least one highlighted tag.
-function hlHas(item,p){for(const k of hlSet){const i=k.indexOf('|');const G=groupById(k.slice(0,i));if(G&&itemTagIds(item,G,p).map(String).includes(k.slice(i+1)))return true;}return false;}
+// Dim everything else: { page, ids of what is faded }. The faded items are kept, not the lit ones, so that whatever is drawn
+// afterwards shows normally. It belongs to one page and never to the document.
+let dimmed=null;const hlOn=p=>hlSet.size>0||!!dimmed&&dimmed.page===p.id;
+// What stays lit: the selection, the contents of a selected zone, the two ends of a selected line and, when only shapes are
+// selected, the lines between them. The selection is cleared, so the picture is free of handles and one Escape brings all back.
+function dimOthers(){const p=pg(),ns=selNodes(),es=selEdges(),lit=new Set(sel);if(!lit.size)return;
+  for(const z of ns)if(z.kind==='container'){const b=nodeBox(z);for(const n of p.nodes)if(inside(nodeBox(n),b))lit.add(n.id);}
+  for(const e of es)for(const x of[e.s,e.t])if(x.id)lit.add(x.id);
+  if(!es.length||ns.some(n=>n.kind==='container'))for(const e of p.edges)if(e.s.id&&e.t.id&&lit.has(e.s.id)&&lit.has(e.t.id))lit.add(e.id);
+  hlSet.clear();dimmed={page:p.id,ids:new Set([...p.nodes,...p.edges].map(o=>o.id).filter(id=>!lit.has(id)))};sel.clear();selChanged();hlChanged();toast('Everything else is dimmed. Escape or “Show all” brings it back.',4000);}
+// True when an item carries at least one highlighted tag, or is not dimmed.
+function hlHas(item,p){if(dimmed)return dimmed.page!==p.id||!dimmed.ids.has(item.id);for(const k of hlSet){const i=k.indexOf('|');const G=groupById(k.slice(0,i));if(G&&itemTagIds(item,G,p).map(String).includes(k.slice(i+1)))return true;}return false;}
 function hlChanged(){hlVlan='';hlTag=null;requestRender();renderLegend();updateStatus();if(!sel.size&&propTab.page==='tags')renderProps();}
-function toggleHl(g,id){if(id==null||id==='')return;const k=hlKey(g,String(id));hlSet.has(k)?hlSet.delete(k):hlSet.add(k);hlChanged();}
-function clearHl(){if(!hlSet.size)return;hlSet.clear();hlChanged();}
+function toggleHl(g,id){if(id==null||id==='')return;dimmed=null;const k=hlKey(g,String(id));hlSet.has(k)?hlSet.delete(k):hlSet.add(k);hlChanged();}
+function clearHl(){if(!hlSet.size&&!dimmed)return;hlSet.clear();dimmed=null;hlChanged();}
 // The old single-highlight functions now replace the set with one entry.
-setHlVlan=function(v){hlSet.clear();if(v)hlSet.add(hlKey('vlan',String(v)));hlChanged();};
-setHlTag=function(g,id){hlSet.clear();if(g&&id)hlSet.add(hlKey(g,String(id)));hlChanged();};
+setHlVlan=function(v){dimmed=null;hlSet.clear();if(v)hlSet.add(hlKey('vlan',String(v)));hlChanged();};
+setHlTag=function(g,id){dimmed=null;hlSet.clear();if(g&&id)hlSet.add(hlKey(g,String(id)));hlChanged();};
+// An export shows everything, whatever is highlighted. Only what is dimmed may stay faded in a picture: the export dialog asks, and asFaded()
+// runs f, which draws, with the answer.
+let _keepFaded=false;const asFaded=(on,f)=>{const was=_keepFaded;_keepFaded=!!on;try{return f();}finally{_keepFaded=was;}};
+const fadesOn=(p,forExport)=>forExport?_keepFaded&&!!dimmed&&dimmed.page===p.id:hlOn(p);
 // Fade shapes that carry none of the highlighted tags.
-const _nmX1=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const m=_nmX1(n,p,forExport);if(!m||!hlSet.size||forExport||hlHas(n,p))return m;return`<g opacity="${n.kind==='container'?.35:.16}">${m}</g>`;};
-const _emX1=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){if(!hlSet.size||forExport||hlHas(e,p))return _emX1(e,p,forExport,z,hops);return _emX1(Object.assign({},e,{style:Object.assign({},e.style,{opacity:Math.min(e.style.opacity??1,.12)})}),p,forExport,z,hops);};
+const _nmX1=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const m=_nmX1(n,p,forExport);if(!m||!fadesOn(p,forExport)||hlHas(n,p))return m;return`<g opacity="${n.kind==='container'?.35:.16}">${m}</g>`;};
+const _emX1=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=null){if(!fadesOn(p,forExport)||hlHas(e,p))return _emX1(e,p,forExport,z,hops);return _emX1(Object.assign({},e,{style:Object.assign({},e.style,{opacity:Math.min(e.style.opacity??1,.12)})}),p,forExport,z,hops);};
 const _usX1=updateStatus;updateStatus=function(){_usX1.apply(this,arguments);const s=$('#stVlan');if(!s)return;const names=hlList().map(k=>{const i=k.indexOf('|');const G=groupById(k.slice(0,i)),t=G&&tagOf(G,k.slice(i+1));return t?(G.kind==='vlan'?'VLAN '+t.id:t.name):'';}).filter(Boolean);
-  const hid=TG().reduce((a,g)=>a+g.tags.filter(t=>t.hidden).length,0);const parts=[];if(names.length)parts.push(`Highlighting ${names.join(' + ')}`);if(hid)parts.push(`${hid} tag${hid>1?'s':''} hidden`);s.textContent=parts.join(' · ');s.hidden=!parts.length;};
+  const hid=TG().reduce((a,g)=>a+g.tags.filter(t=>t.hidden).length,0);const parts=[];if(names.length)parts.push(`Highlighting ${names.join(' + ')}`);else if(hlOn(pg()))parts.push('The rest is dimmed');if(hid)parts.push(`${hid} tag${hid>1?'s':''} hidden`);s.textContent=parts.join(' · ');s.hidden=!parts.length;};
 /* legend rows: checkbox = shown / hidden; clicking the name adds it to (or removes it from) the highlight */
 function setTagHidden(gid,id,hidden){const g=groupById(gid),t=g&&tagOf(g,id);if(!t)return;t.hidden=hidden;if(hidden)hlSet.delete(hlKey(gid,String(id)));commit();requestRender();renderLegend();renderProps();updateStatus();}
 // Legend rows gain a checkbox (show / hide the tag) and clicking a name adds it to or removes it
@@ -71,8 +87,17 @@ document.addEventListener('click',e=>{const t=e.target;if(!t.closest||!legendEl.
 /* Tags tab highlight buttons toggle membership too */
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-tghl]');if(!b)return;const row=b.closest('[data-tgrow]');if(!row)return;e.stopPropagation();const[g,id]=row.dataset.tgrow.split('|');toggleHl(g,id);},true);
 const _rpX0=renderProps;renderProps=function(){_rpX0.apply(this,arguments);$$('#propBody [data-tgrow]').forEach(r=>{const[g,id]=r.dataset.tgrow.split('|');const b=r.querySelector('[data-tghl]');if(b)b.setAttribute('aria-pressed',hlSet.has(hlKey(g,id)));});};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&hlSet.size&&!document.querySelector('.scrim,.menu,.tsel.open')&&!e.target.closest('input,textarea,select'))clearHl();});
-(function(){const vw=MENUS[2][1];MENUS[2][1]=()=>vw().map(x=>x&&x.l==='Clear highlight'?Object.assign({},x,{dis:()=>!hlSet.size,a:clearHl}):x);})();
+// Escape clears the selection first; the press after that ends the highlight (this runs before the selection is cleared).
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&hlOn(pg())&&!sel.size&&!document.querySelector('.scrim,.menu,.tsel.open')&&!e.target.closest('input,textarea,select'))clearHl();});
+// The View menu has one line for both: the way in, or the way out while something is highlighted.
+(function(){const vw=MENUS[2][1];MENUS[2][1]=()=>vw().map(x=>!x||x.l!=='Clear highlight'?x:hlOn(pg())?Object.assign({},x,{dis:()=>false,a:clearHl}):{l:'Dim everything else',dis:()=>!sel.size,a:dimOthers});})();
+// The same in the right-click menu of a selection, and the way back in every right-click menu.
+const _ocX0=openCtx;openCtx=function(x,y,hit){const sm=showMenu;showMenu=function(items,...r){showMenu=sm;const add=[];if(sel.size&&!items.some(i=>i&&i.l==='Paste here'))add.push({l:'Dim everything else',a:dimOthers});if(hlOn(pg()))add.push({l:'Show all',a:clearHl});
+    if(add.length){const i=items.findIndex(it=>it&&it.l==='Inspector');items=i<0?[...add,'-',...items]:[...items.slice(0,i+1),...add,...items.slice(i+1)];}return sm(items,...r);};try{return _ocX0(x,y,hit);}finally{showMenu=sm;}};
+// The visible way back, as long as something is faded on this page.
+const allEl=document.createElement('button');allEl.id='hlAll';allEl.className='btn';allEl.textContent='Show all';allEl.title='Show everything normally again (Esc)';allEl.hidden=true;stage.appendChild(allEl);
+allEl.addEventListener('pointerdown',e=>e.stopPropagation());allEl.addEventListener('click',()=>{clearHl();toCanvas();});
+const _reX0=renderExtras;renderExtras=function(){allEl.hidden=!hlOn(pg());return _reX0.apply(this,arguments);};
 const hlCSS=document.createElement('style');hlCSS.textContent=`.lgrow{display:flex;align-items:center;gap:2px}.lgrow .lrow{flex:1;min-width:0}.lgchk{width:15px;height:15px;margin:0 2px 0 6px;accent-color:var(--accent);flex:none;cursor:pointer}`;document.head.appendChild(hlCSS);
 /* the hidden-state cache must follow the document, not just redraws (export right after hiding read stale results) */
 let _hidKey=null;const _thX0=tagHidden;tagHidden=function(item,p){if(_hidKey!==hist.cur){_hidMemo=null;_hidKey=hist.cur;}return _thX0(item,p);};

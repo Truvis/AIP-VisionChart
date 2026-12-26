@@ -7,7 +7,7 @@
     "check:static": "node check-static.js",
     "check:offline": "node check-offline.js",
     "check": "node check-static.js && node check-offline.js",
-    "test": "node --test test/import.test.js test/formats.test.js test/edit.test.js test/report.test.js test/security.test.js test/sync.test.js test/speed.test.js",
+    "test": "node --test test/import.test.js test/formats.test.js test/edit.test.js test/report.test.js test/security.test.js test/sync.test.js test/ux-start.test.js test/ux-shapes.test.js test/ux-lines.test.js test/ux-panel.test.js test/ux-racks.test.js test/ux-reports.test.js test/ux-phone.test.js test/fix-documents.test.js test/fix-canvas.test.js test/fix-racks.test.js test/fix-output.test.js test/fix-panel.test.js test/fix-privacy.test.js test/last-start.test.js test/last-share.test.js test/last-hands.test.js test/last-network.test.js && node --test test/speed.test.js",
     "test:server": "node test/server.e2e.js",
     "test:server-full": "node test/server-full.e2e.js",
     "test:compat": "node compat.js",

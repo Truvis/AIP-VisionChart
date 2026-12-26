@@ -21,7 +21,7 @@ function TB(name,settings={}){const p=newPage(name);Object.assign(p.settings,set
     if(o.w){n.x+= (n.w-o.w)/2;n.w=o.w;}if(o.h){n.y+=(n.h-o.h)/2;n.h=o.h;}if(o.style)Object.assign(n.style,o.style);if(o.data)n.data=Object.assign({},o.data);if(o.box){n.x=o.box[0];n.y=o.box[1];n.w=o.box[2];n.h=o.box[3];}
     n.x=Math.round(n.x);n.y=Math.round(n.y);if(n.kind==='container'){const i=p.nodes.findIndex(m=>m.kind!=='container');p.nodes.splice(i<0?p.nodes.length:i,0,n);}else p.nodes.push(n);if(o.id)ref[o.id]=n;return n;};
   const link=(a,b,o={})=>{const e={id:uid(),s:{id:a.id,port:o.sp||'auto'},t:{id:b.id,port:o.tp||'auto'},route:o.route||p.settings.route,pts:o.pts||[],label:o.label||'',
-    style:Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:p.settings.arrow,flow:false,fs:11,text:'auto'},o.preset?clone(EDGE_PRESETS.find(x=>x[0]===o.preset)[1]):{},o.style||{}),data:o.data||{},layer:'L1'};p.edges.push(e);return e;};
+    style:Object.assign({stroke:'auto',sw:1.75,dash:'',start:'none',end:p.settings.arrow==='auto'?'arrow':p.settings.arrow,flow:false,fs:11,text:'auto'},o.preset?clone(EDGE_PRESETS.find(x=>x[0]===o.preset)[1]):{},o.style||{}),data:o.data||{},layer:'L1'};p.edges.push(e);return e;};
   return{p,add,link,ref};}
 // Data block for a node with a hostname and IP shown on the canvas.
 const ip=(host,ip,extra={})=>Object.assign({host,ip,show:true},extra);
@@ -97,20 +97,20 @@ const TEMPLATES=[
   T.forEach((t,i)=>add('z_column',0,0,t,{box:[20+i*190,20,180,460],style:{color:i===6?'#dc4a4a':'#64748b'}}));
   const X=i=>20+i*190+90;
   const act=add('i_threat_attacker',X(0),140,'Threat actor');const ph=add('i_threat_phish',X(0),330,'Spearphishing attachment',{data:{attack:'T1566.001'}});
-  const ws=add('i_compute_desktop',X(1),140,'Workstation WS-114',{style:{badge:'skull'},data:ip('ws-114','10.20.30.114',{crit:'high'})});const ps=add('i_compute_terminal',X(1),330,'PowerShell loader',{style:{color:'#dc4a4a',fill:'#dc4a4a'},data:{attack:'T1059.001'}});
+  const ws=add('i_compute_desktop',X(1),140,'Workstation WS-114',{style:{badge:'skull'},data:ip('ws-114','10.20.30.114',{crit:'high'})});const ps=add('i_threat_script',X(1),330,'PowerShell loader',{style:{color:'#dc4a4a',fill:'#dc4a4a'},data:{attack:'T1059.001'}});
   const cd=add('i_threat_creddump',X(2),240,'LSASS dump',{data:{attack:'T1003.001'}});
   const fs=add('i_compute_server',X(3),140,'File server');const dc=add('i_ident_idp',X(3),330,'Domain controller',{data:{crit:'critical'}});
   const c2=add('i_threat_c2_target',X(4),240,'C2 server',{data:{attack:'T1071.001'}});
   const ex=add('i_data_bucket',X(5),240,'Cloud storage',{style:{color:'#b14ea0',fill:'#b14ea0'},data:{attack:'T1567.002'}});
   const rw=add('i_threat_ransom',X(6),240,'Ransomware',{data:{attack:'T1486'}});
   const AP={preset:'Attack path'};
-  link(act,ph,AP);link(ph,ws,AP);link(ws,ps,AP);link(ps,cd,AP);link(cd,fs,{...AP,data:{attack:'T1021.002'},label:'SMB admin share'});link(cd,dc,AP);link(ps,c2,{preset:'C2 beacon',label:'HTTPS beacon',pts:[{x:X(1),y:440},{x:X(4),y:440}],sp:'s',tp:'s'});
+  link(act,ph,AP);link(ph,ws,{...AP,sp:'e',tp:'w'});link(ws,ps,AP);link(ps,cd,AP);link(cd,fs,{...AP,data:{attack:'T1021.002'},label:'SMB admin share'});link(cd,dc,{...AP,sp:'s',tp:'w'});link(ps,c2,{preset:'C2 beacon',label:'HTTPS beacon',pts:[{x:X(1),y:440},{x:X(4),y:440}],sp:'s',tp:'s'});
   link(fs,ex,{preset:'Exfiltration',label:'staged archive'});link(dc,rw,AP);
   add('s_note_basic',1260,580,'Illustrative chain. Map each hop to your own telemetry before writing detections.',{w:240,h:96});
   return b.p;}},
  {id:'stride',name:'STRIDE threat model',desc:'Data-flow diagram for a web application with trust boundaries and STRIDE flags on processes and stores.',build(){
   const b=TB('Threat model (DFD)',{route:'ortho',arrow:'arrow'});const{add,link}=b;
-  add('z_dfdboundary',0,0,'Internet trust boundary',{box:[250,60,800,500]});add('z_boundary',0,0,'Data tier boundary',{box:[770,110,250,410]});
+  add('z_boundary',0,0,'Internet trust boundary',{box:[250,60,800,500]});add('z_boundary',0,0,'Data tier boundary',{box:[770,110,250,410]});
   const u=add('s_external_dfd',110,200,'User (browser)');const fe=add('s_process_dfd',400,200,'Web front end',{data:{stride:{S:true,T:true,D:true}}});
   const au=add('s_process_dfd',400,420,'Auth service',{data:{stride:{S:true,E:true}}});const api=add('s_process_dfd',640,200,'Orders API',{data:{stride:{T:true,I:true,E:true}}});
   const db=add('s_datastore_dfd',895,200,'Orders DB',{data:{stride:{T:true,I:true}}});const cache=add('s_datastore_dfd',895,420,'Session cache',{data:{stride:{I:true}}});
@@ -176,11 +176,18 @@ let DL=null;(async()=>{try{if(window.claude&&window.claude.use)DL=await window.c
 // The short form "font:600 13px …" is for browsers only; other programs would draw every text in one size.
 const longFonts=s=>s.replace(/style="[^"]*font:[^"]*"/g,m=>m.replace(/font:(italic )?(\d{3}) ([\d.]+)px ((?:'[^']*'|[^;"'])+)/g,(x,it,w,z,fam)=>`${it?'font-style:italic;':''}font-weight:${w};font-size:${z}px;font-family:${fam}`));
 function resolveVars(s){const cs=getComputedStyle(document.documentElement);return longFonts(s.replace(/var\(--([\w-]+)\)/g,(m,k)=>(cs.getPropertyValue('--'+k).trim()||'#888').replace(/"/g,"'")));}
-// Standalone SVG of a page: the page bounds plus a margin, an optional background rectangle and
-// the three scene layers in export mode (no editor hooks).
-function exportSVG(p=pg(),opt={}){const b=pageBounds(p)||{x:0,y:0,w:400,h:300};const pad=opt.pad??28;const sp=sceneParts(p,true);const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
+// Programs other than browsers paint the outline of a text over the text, because they do not know paint-order, and some take
+// "transparent" for black. So the outline becomes a text of its own below the text (data-outline: readSvg passes over it), and areas
+// that nobody sees get no colour at all.
+function plainSVG(s){return s.replace(/style="[^"]*"/g,m=>m.replace(/(fill|stroke):transparent/g,'$1:none')).replace(/<text\b([^>]*?) style="([^"]*paint-order:stroke[^"]*)"([^>]*)>([\s\S]*?)<\/text>/g,(m,a,css,b,t)=>{const under=css.replace(/paint-order:stroke;?/,''),low=`${a} style="${under}"${b} aria-hidden="true" data-outline="1"`,
+  // Of the numbers on a faceplate only those on a coloured socket have an outline.
+  some=/(^|;)stroke:none/.test(css)&&(t.match(/<tspan[^>]* style="stroke:[^"]*"[^>]*>[^<]*<\/tspan>/g)||[]).join('').replace(/(<\/?)tspan/g,'$1text');
+  return(some===false?`<text${low}>${t}</text>`:some&&`<g${low}>${some}</g>`)+`<text${a} style="${under.replace(/(^|;)stroke[^;]*/g,'')}"${b}>${t.replace(/ style="stroke:[^"]*"/g,'')}</text>`;});}
+// Standalone SVG of a page: what is drawn on it plus a margin, an optional background rectangle and
+// the three scene layers in export mode (no editor hooks). here: for this browser, which needs no plainSVG.
+function exportSVG(p=pg(),opt={}){const pad=opt.pad??28,s=sceneItems(p,true),all=[...s.cont,...s.edges,...s.nodes,...s.front],edge=pageEdge(p),near=new Set(edge?edge.near.map(o=>o.id):[]),ink=[pageBounds(p),...inkBoxes([all.filter(x=>near.has(x[0].split(' ')[0])).map(x=>x[1]).join('')])].filter(Boolean);const b=unionBox(ink)||{x:0,y:0,w:400,h:300};const W=Math.ceil(b.w+pad*2),H=Math.ceil(b.h+pad*2);
   const bg=opt.transparent?'':`<rect x="${b.x-pad}" y="${b.y-pad}" width="${W}" height="${H}" style="fill:${p.settings.bg&&p.settings.bg!=='auto'?p.settings.bg:'var(--canvas)'}"/>`;
-  return resolveVars(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(b.x-pad)} ${r1(b.y-pad)} ${W} ${H}" width="${W}" height="${H}">${bg}${sp.cont}${sp.edges}${sp.nodes}</svg>`);}
+  const out=resolveVars(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(b.x-pad)} ${r1(b.y-pad)} ${W} ${H}" width="${W}" height="${H}">${bg}${all.map(x=>x[1]).join('')}</svg>`);return opt.here?out:plainSVG(out);}
 // Rasterise exportSVG through an <img> and a <canvas>. The scale is capped so the longest side
 // stays within 8000 px. An SVG loaded as an image cannot use the page's web fonts, so this first
 // version draws text in system fonts; j_more.js replaces it with a version that embeds the fonts
@@ -192,6 +199,8 @@ function exportPNG(scale=2,transparent=false){return new Promise((res,rej)=>{con
 // string such as "STI".
 function invRows(){const rows=[];doc.pages.forEach(p=>p.nodes.forEach(n=>{if(n.kind==='container'&&!n.data?.ip)return;if(n.kind==='shape'&&['text','note'].includes(n.type))return;const d=n.data||{};
   rows.push({page:p.name,id:n.id,label:n.label||'',type:kindName(n),host:d.host||'',ip:d.ip||'',vlan:d.vlan||'',os:d.os||'',owner:d.owner||'',crit:d.crit||'',attack:d.attack||'',stride:d.stride?'STRIDE'.split('').filter(k=>d.stride[k]).join(''):'',notes:d.notes||'',_p:p});}));return rows;}
+// The VLAN of an inventory row; one that comes from the zone has the arrow that the Network report uses.
+const invVlan=r=>{if(r.vlan)return r.vlan;const n=nodeById(r.id,r._p),k=n&&isAsset(n)&&netOf(n,r._p);return k&&k.vlan?k.vlan+' ↑':'';};
 let csvq,exportCSV;   // defined in jb_import.js, next to the importer that reads the file back
 // Mermaid flowchart of a page. Each shape is assigned to the smallest container whose box holds
 // its centre, and containers become subgraphs. Shape types map to the closest Mermaid node shapes;
@@ -204,16 +213,16 @@ function exportMermaid(p=pg()){const id=n=>'n_'+n.id.replace(/\W/g,'');const lab
   const line=n=>`    ${id(n)}${shapeOf(n).replace('%',lab(n.label||kindName(n))+(n.data?.ip?'<br/>'+lab(n.data.ip):''))}`;
   for(const z of conts){const kids=p.nodes.filter(n=>owner[n.id]===z.id);if(!kids.length)continue;o.push(`  subgraph ${id(z)}["${lab(z.label)}${z.style.tag?' · '+lab(z.style.tag):''}"]`);kids.forEach(n=>o.push(line(n)));o.push('  end');}
   p.nodes.filter(n=>n.kind!=='container'&&!owner[n.id]&&!(n.kind==='shape'&&['text','note'].includes(n.type))).forEach(n=>o.push(line(n).slice(2)));
-  p.edges.forEach(e=>{if(!e.s.id||!e.t.id)return;const a=nodeById(e.s.id,p),b2=nodeById(e.t.id,p);if(!a||!b2)return;const arrow=e.style.end!=='none'?(e.style.dash?'-.->':'-->'):(e.style.dash?'-.-':'---');const l=[e.label,e.data?.proto].filter(Boolean).join(' · ');o.push(`  ${id(a)} ${arrow}${l?`|"${lab(l)}"|`:''} ${id(b2)}`);});
+  p.edges.forEach(e=>{if(!e.s.id||!e.t.id)return;const a=nodeById(e.s.id,p),b2=nodeById(e.t.id,p);if(!a||!b2)return;const T=tipsOf(e,p),back=T.start!=='none',to=T.end!=='none',turn=back&&!to,arrow=(back&&to?'<':'')+(e.style.dash?'-.-':'--')+(back||to?'>':e.style.dash?'':'-');const l=[e.label,e.data?.proto].filter(Boolean).join(' · ');o.push(`  ${id(turn?b2:a)} ${arrow}${l?`|"${lab(l)}"|`:''} ${id(turn?a:b2)}`);});
   return o.join('\n');}
 // Markdown report: inventory table, STRIDE flags, ATT&CK techniques (linked to their reference
 // pages) and one Mermaid diagram per page.
 // Text inside Markdown: names from a diagram stay text and cannot start a heading, a tag, a link or a table cell.
 const mdText=(s,line)=>{s=String(s??'').replace(/\\/g,'\\\\').replace(/</g,'&lt;').replace(/([|`\[\]])/g,'\\$1');return line?s.replace(/\s*[\r\n]+\s*/g,' '):s;};
 function exportMarkdown(){const r=invRows();let m=`# ${mdText(doc.title||'Diagram',1)}\n\nExported from VisionChart, ${todayISO()}. ${doc.pages.length} page(s).\n\n## Asset inventory\n\n| Page | Label | Type | Host | IP | VLAN | Criticality |\n|---|---|---|---|---|---|---|\n`;
-  r.forEach(x=>m+=`| ${[x.page,x.label,x.type,x.host,x.ip,x.vlan,x.crit].map(v=>mdText(v,1)).join(' | ')} |\n`);
-  const st=r.filter(x=>x.stride);if(st.length){m+=`\n## STRIDE flags\n\n| Element | Threats |\n|---|---|\n`;st.forEach(x=>m+=`| ${mdText(x.label,1)} | ${x.stride} |\n`);}
-  const at=attackMap();if(at.length){m+=`\n## ATT&CK techniques\n\n`;at.forEach(([t,els])=>m+=`- [${t}](${attackURL(t)}): ${mdText(els.join(', '),1)}\n`);}
+  r.forEach(x=>m+=`| ${[x.page,x.label,x.type,x.host,x.ip,invVlan(x).replace(/ ↑$/,''),x.crit].map(v=>mdText(v,1)).join(' | ')} |\n`);
+  const st=r.filter(x=>x.stride);if(st.length){m+=`\n## STRIDE flags\n\n| Element | Threats |\n|---|---|\n`;st.forEach(x=>m+=`| ${mdText(x.label,1)} | ${x.stride} |\n`);m+=`\n${strideLine()}\n`;}
+  const at=attackMap();if(at.length){m+=`\n## ATT&CK techniques\n\n`;at.forEach(x=>m+=`- [${x.tech}](${attackURL(x.tech)}) ${mdText(x.name,1)}: ${mdText(x.items,1)}\n`);}
   doc.pages.forEach(p=>{m+=`\n## ${mdText(p.name,1)}\n\n\`\`\`mermaid\n${exportMermaid(p)}\n\`\`\`\n`;});return m;}
 // File-name-safe version of a title.
 const slug=s=>(s||'diagram').toLowerCase().replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'diagram';
@@ -223,15 +232,17 @@ function nativeDownload(filename,data){const blob=data instanceof Blob?data:new 
 // Save a file through the host capability when present, otherwise natively; every outcome is
 // reported with a toast.
 async function offer(filename,data){if(!DL){if(STANDALONE){nativeDownload(filename,data);return;}toast('Downloads aren’t available in this view. Use Copy instead.');return;}try{await DL.save({filename,data});toast('Saved '+filename);}catch(e){const c=e&&e.code;toast(c==='declined'?'Download cancelled':c==='rate_limited'?'A save prompt is already open':'Couldn’t save the file here. Use Copy instead.');}}
-// Copy to the clipboard; if the clipboard is refused, show the text in a box for manual copying.
-async function copyText(s,what){try{await navigator.clipboard.writeText(s);toast(what+' copied');}catch(_){const ta=$('#exText');if(ta){ta.value=s;ta.hidden=false;ta.focus();ta.select();toast('Select all and copy from the box below');}}}
+// Copy to the clipboard; if the clipboard is refused, show the text in a box for manual copying. Dialogs without such a box copy the
+// older way, which also works on a server without HTTPS.
+async function copyText(s,what){try{await navigator.clipboard.writeText(s);toast(what+' copied');}catch(_){const ta=$('#exText');if(ta){ta.value=s;ta.hidden=false;ta.focus();ta.select();toast('Select all and copy from the box below');return;}
+  const t=document.createElement('textarea'),was=document.activeElement;t.value=s;t.readOnly=true;t.style.cssText='position:fixed;top:0;left:0;opacity:0';(document.querySelector('.dlg')||document.body).appendChild(t);t.select();let ok=false;try{ok=document.execCommand('copy');}catch(e){}t.remove();if(was&&was.focus)was.focus();toast(ok?what+' copied':'This browser does not allow copying here. Use Export instead.');}}
 // Export dialog: one card per format with Download (when saving is possible) and Copy or
 // Preview buttons. PNG options: transparent background and 1× to 4× scale. File names come from
 // the document title plus the page name when there are several pages. j_more.js replaces this
 // dialog with an extended one (draw.io, print, selection only).
 function openExport(){
   const dl=!!DL||STANDALONE;const B=(id,l)=>`<button class="btn${id.endsWith('dl')?' primary':''}" data-ex="${id}">${l}</button>`;
-  const cards=[['png','PNG image','Raster at 2× for slides, tickets and chat.',[dl&&B('png-dl','Download'),B('png-view','Preview')]],['svg','SVG vector','Crisp at any size. Opens in browsers, Figma and Inkscape.',[dl&&B('svg-dl','Download'),B('svg-copy','Copy')]],
+  const cards=[['png','PNG image','Raster at 2× for slides, tickets and chat.',[dl&&B('png-dl','Download'),B('png-view','Preview')]],['svg','SVG vector','Crisp at any size. Opens in browsers, Figma, Inkscape and LibreOffice.',[dl&&B('svg-dl','Download'),B('svg-copy','Copy')]],
     ['json','VisionChart file (.json)','Every page, layer and data field. Re-open with File → Open.',[dl&&B('json-dl','Download'),B('json-copy','Copy')]],['csv','Asset inventory (.csv)','Hostnames, IPs, VLANs, criticality and tags for every page.',[dl&&B('csv-dl','Download'),B('csv-copy','Copy')]],
     ['mmd','Mermaid flowchart','Paste into Markdown, GitHub, Notion or Confluence. Zones become subgraphs.',[dl&&B('mmd-dl','Download .md'),B('mmd-copy','Copy')]],['md','Markdown report','Inventory, STRIDE flags, ATT&CK list and a Mermaid diagram per page.',[dl&&B('md-dl','Download'),B('md-copy','Copy')]]];
   openDialog('Export',`<div class="exgrid">${cards.map(([k,t,d,bs])=>`<div class="excard"><b>${t}</b><p>${d}</p><div class="acts">${bs.filter(Boolean).join('')}</div></div>`).join('')}</div>
@@ -251,37 +262,89 @@ function openExport(){
 }
 
 /* ============================== REPORTS ============================== */
+/* ---------- which pages a check, a list or a report covers ---------- */
+// One choice for all of them, kept until the app is closed: 'page' is the current page with its sub-pages, 'all' every page. They
+// start with the page someone is looking at, so that example pages and other projects are not mixed in.
+let repScope='page';
+const repPages=(scope=repScope)=>doc.pages.map((_,i)=>i).filter(i=>scope==='all'||i===doc.active||isDescendant(doc.pages[i],pg()));
+const pagesOf=pis=>({pages:pis,sel:false,has:pi=>pis.includes(pi)});
+// Run f with only these pages in the document. What is compared across pages, such as a duplicate address, is then only compared
+// between them. every: all pages, for the check of links to other pages.
+function onPages(pis,f){return pis.length===doc.pages.length?f():withDoc(Object.assign({},doc,{pages:pis.map(i=>doc.pages[i]),active:Math.max(0,pis.indexOf(doc.active)),every:doc.pages}),f);}
+// The findings of a check on the pages of a scope, with the page numbers of the whole document.
+const findingsOn=(S,f)=>onPages(S.pages,f).map(i=>Object.assign({},i,{pi:S.pages[i.pi]})).filter(i=>!S.sel||i.ids.some(id=>S.has(i.pi,id)));
+// What the choice means right now, in words. plain: for a file.
+function scopeText(scope=repScope,plain){if(scope==='all')return doc.pages.length>1?`All ${doc.pages.length} pages`:'The whole diagram';const n=repPages('page').length-1;return`${plain?'Page ':''}“${pg().name}”${n?` and its ${n===1?'sub-page':n+' sub-pages'}`:''}`;}
+// The switch, the first thing in every dialog that has one. scope: the choice shown; sel: also offer the selection.
+function scopeBar(scope=repScope,o={}){const many=doc.pages.length>1;if(!many&&!o.sel)return'';const L=[['page','This page'],...(many?[['all','All pages']]:[]),...(o.sel?[['sel','Selection']]:[])];
+  return`<div class="repbar"><div class="seg" role="group" aria-label="Pages to include">${L.map(([k,l])=>`<button data-repscope="${k}" aria-pressed="${scope===k}"${k==='sel'&&!sel.size?' disabled':''}>${l}</button>`).join('')}</div><span class="muted" data-repwhat>${esc(scope==='sel'?`${sel.size} selected on “${pg().name}”`:scopeText(scope))}</span></div>`;}
+// The dialog is made anew for the other choice, and the keyboard focus stays on the switch.
+function onScope(d,again){d.addEventListener('click',e=>{const b=e.target.closest('[data-repscope]');if(!b)return;repScope=b.dataset.repscope;again();const n=document.querySelector(`.dlg [data-repscope="${repScope}"]`);if(n)n.focus();});}
+
+/* ---------- lists: rows to jump to, Copy and Export ---------- */
+// The buttons under every list. Copy takes what the list shows, whatever is chosen under "Hide before sharing", and says so. Export opens
+// the report builder with this list and these pages, where that choice applies.
+const listButtons=`<button class="btn" data-lcopy>Copy</button><button class="btn" data-lexport>Export…</button>`;
+// Beside a download of the same list, as soon as something is to be hidden or is hidden on the canvas: the file does not follow that.
+const rawList=()=>shareLevel()==='none'&&!anyHidden()?'':`<span class="muted rawlist">CSV and Copy hold everything: all names and addresses${anyHidden()?', hidden shapes, too':''}. Export… follows “Hide before sharing”.</span>`;
+// cols: [field, heading]; rows: what the list shows. Copied as a table for documents and as text with tabs for spreadsheets.
+function onList(d,section,cols,rows){d.addEventListener('click',e=>{if(e.target.closest('[data-lexport]')){openReportBuilder(section);return;}
+    if(!e.target.closest('[data-lcopy]'))return;const T=[cols.map(c=>c[1]),...rows.map(r=>cols.map(c=>String(r[c[0]]??'').replace(/ ↑$/,'')))];
+    // The same guard as in CSV files: a cell that starts like a formula stays text.
+    const cell=v=>{v=v.replace(/[\t\r\n]+/g,' ');return/^[=+\-@]/.test(v)&&!/^[+-]?\d+([.,]\d+)?$/.test(v)?"'"+v:v;},text=T.map(r=>r.map(cell).join('\t')).join('\n');
+    const html='<table>'+T.map((r,i)=>'<tr>'+r.map(v=>i?`<td>${esc(cell(v))}</td>`:`<th>${esc(v)}</th>`).join('')+'</tr>').join('')+'</table>';
+    copyTable(text,html,`${rows.length} row${rows.length===1?'':'s'}${shareLevel()==='none'?'':' with all names and addresses'}`);});}
+async function copyTable(text,html,what){try{await navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([text],{type:'text/plain'}),'text/html':new Blob([html],{type:'text/html'})})]);toast(what+' copied');}catch(_){copyText(text,what);}}
+// Rows that lead to a shape: a click, or the keyboard. The rows are one Tab stop with arrow keys, so the buttons below stay near.
+function onRows(d,go){const all=()=>[...d.querySelectorAll('tr[data-row]')],first=all()[0];if(first)first.tabIndex=0;
+  const own=e=>e.target.closest('a,button')?null:e.target.closest('tr[data-row]');
+  d.addEventListener('click',e=>{const r=own(e);if(r)go(+r.dataset.row);});
+  d.addEventListener('keydown',e=>{if(!e.target.matches('tr[data-row]'))return;const L=all(),i=L.indexOf(e.target);if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();go(+e.target.dataset.row);return;}   // on the canvas Enter would open the label
+    const to=L[{ArrowDown:i+1,ArrowUp:i-1,Home:0,End:L.length-1}[e.key]];if(!to)return;e.preventDefault();e.target.tabIndex=-1;to.tabIndex=0;to.focus();});}
+// Leave the dialog for a shape or a connector on its page.
+function goToItem(pi,id){closeDialog();if(pi!==doc.active)switchPage(pi);const n=nodeById(id),e=!n&&edgeById(id);if(!n&&!e)return;selectOnly([id]);if(n)centerOn(n);else{const m=pointAt(edgeGeom(e).pts,.5);centerOn({x:m.x,y:m.y,w:0,h:0});}openPanel('props');propTab[n?'node':'edge']='data';renderProps();}
+
 // Reference URL of an ATT&CK technique (T1059.001 -> …/techniques/T1059/001/). Used only for
 // links the user may click; the app never fetches it.
 const attackURL=t=>{const[a,b]=t.split('.');return`https://attack.mitre.org/techniques/${a}/${b?b+'/':''}`;};
-// Technique id -> labels of the shapes and connectors that list it, across all pages. Only ids
-// shaped like Txxxx or Txxxx.xxx are accepted.
-function attackMap(){const m={};doc.pages.forEach(p=>{[...p.nodes,...p.edges].forEach(o=>{const ids=String(o.data?.attack||'').split(/[\s,;]+/).filter(t=>/^T\d{4}(\.\d{3})?$/i.test(t));ids.forEach(t=>{t=t.toUpperCase();(m[t]=m[t]||[]).push(o.label||(o.kind?kindName(o):'connector'));});});});return Object.entries(m).sort();}
-// Reports dialog with three tabs: Inventory (click a row to jump to that shape's Data tab),
-// STRIDE (counts per category, then every flagged element and every process, data store,
-// external entity or rectangle) and ATT&CK (technique list with links).
-function openReports(tab='inv'){
-  const rows=invRows();const st=rows.filter(r=>r._p.nodes.find(n=>n.id===r.id)?.kind==='shape'&&['process','datastore','external','rect'].includes(r._p.nodes.find(n=>n.id===r.id).type)||r.stride);
-  const counts={S:0,T:0,R:0,I:0,D:0,E:0};rows.forEach(r=>r.stride.split('').forEach(c=>counts[c]++));const at=attackMap();
-  const tabs=[['inv','Inventory ('+rows.length+')'],['stride','STRIDE'],['attack','ATT&CK ('+at.length+')']];
-  const inv=`<div class="tbl-wrap"><table><thead><tr><th>Label</th><th>Type</th><th>Host</th><th>IP</th><th>VLAN</th><th>Criticality</th><th>Page</th></tr></thead><tbody>${rows.map((r,i)=>`<tr class="click" data-goto="${i}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${esc(r.host)}</td><td class="mono">${esc(r.ip)}</td><td class="mono">${esc(r.vlan)}</td><td>${r.crit?`<span class="pill${CRIT[r.crit]?' c-'+r.crit:''}">${esc(r.crit)}</span>`:''}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">No assets yet. Add shapes and fill in their Data tab.</td></tr>'}</tbody></table></div>`;
-  const NAMES={S:'Spoofing',T:'Tampering',R:'Repudiation',I:'Information disclosure',D:'Denial of service',E:'Elevation of privilege'};
-  const str=`<div class="exgrid">${Object.entries(counts).map(([k,v])=>`<div class="excard"><b class="mono">${k} · ${v}</b><p>${NAMES[k]}</p></div>`).join('')}</div><div class="tbl-wrap"><table><thead><tr><th>Element</th><th>Type</th><th>Flags</th><th>Page</th></tr></thead><tbody>${rows.filter(r=>r.stride).map(r=>`<tr class="click" data-goto="${rows.indexOf(r)}"><td>${esc(r.label)}</td><td>${esc(r.type)}</td><td class="mono">${r.stride}</td><td>${esc(r.page)}</td></tr>`).join('')||'<tr><td colspan="4" class="muted">No elements flagged. Select a shape and tick S, T, R, I, D or E in its Data tab.</td></tr>'}</tbody></table></div>`;
-  const att=`<div class="tbl-wrap"><table><thead><tr><th>Technique</th><th>Mapped elements</th></tr></thead><tbody>${at.map(([t,els])=>`<tr><td class="mono"><a href="${attackURL(t)}" target="_blank" rel="noopener">${t}</a></td><td>${esc(els.join(', '))}</td></tr>`).join('')||'<tr><td colspan="2" class="muted">No technique IDs yet. Add IDs like T1059.001 in a shape’s or connector’s Data tab.</td></tr>'}</tbody></table></div><p class="muted" style="margin:0">Links open the technique page on attack.mitre.org.</p>`;
-  const d=openDialog('Reports',`<div class="seg" style="max-width:420px">${tabs.map(([k,l])=>`<button data-rt="${k}" aria-pressed="${k===tab}">${l}</button>`).join('')}</div><div id="rBody">${tab==='inv'?inv:tab==='stride'?str:att}</div>`,`<button class="btn" data-x>Close</button>`);
-  d.addEventListener('click',e=>{const t=e.target.closest('[data-rt]');if(t){openReports(t.dataset.rt);return;}const g=e.target.closest('[data-goto]');if(g){const r=rows[+g.dataset.goto];const pi=doc.pages.indexOf(r._p);closeDialog();if(pi!==doc.active)switchPage(pi);const n=nodeById(r.id);if(n){selectOnly([n.id]);centerOn(n);openPanel('props');propTab.node='data';renderProps();}}});
+// The techniques on the pages of a scope, each with its name and the shapes and connectors that carry it. Only ids shaped like
+// Txxxx or Txxxx.xxx are accepted. An id the table does not know is called unknown (zr_attack.js).
+function attackMap(S=pagesOf(repPages('all'))){const m=new Map(),flat=s=>String(s).replace(/\s+/g,' ').trim();
+  for(const pi of S.pages){const p=doc.pages[pi],nm=x=>{const n=x.id&&nodeById(x.id,p);return n?flat(n.label)||kindName(n):'(loose end)';};
+    for(const o of[...p.nodes,...p.edges])if(o.data?.attack&&S.has(pi,o.id))for(const t of new Set(String(o.data.attack).toUpperCase().split(/[\s,;]+/)))if(/^T\d{4}(\.\d{3})?$/.test(t)){if(!m.has(t))m.set(t,[]);m.get(t).push({pi,id:o.id,label:flat(o.label||'')||(o.kind?kindName(o):`${nm(o.s)} → ${nm(o.t)}`)});}}
+  return[...m].sort((a,b)=>a[0]<b[0]?-1:1).map(([tech,on])=>{const at=[...new Set(on.map(x=>x.pi))],name=attackName(tech);
+    return{tech,name:name||attackUnknown(tech),known:!!name,on,items:[...new Set(on.map(x=>x.label+(at.length>1?` (${pgName(x.pi)})`:'')))].join(', '),page:at.map(pgName).join(', ')};});}
+// The letters in words. strideLine stands under every table that shows only the letters.
+const STRIDE_NAMES={S:'Spoofing',T:'Tampering',R:'Repudiation',I:'Information disclosure',D:'Denial of service',E:'Elevation of privilege'};
+const strideLine=()=>Object.entries(STRIDE_NAMES).map(([k,v])=>`${k} = ${v}`).join(', ');
+// Reports dialog with three tabs: Inventory (a row leads to that shape's Data tab), STRIDE (counts per category, then every flagged
+// element) and ATT&CK (techniques with their names and shapes).
+function openReports(tab='inv'){const S=pagesOf(repPages()),many=S.pages.length>1;
+  const rows=invRows().map(r=>Object.assign(r,{pi:doc.pages.indexOf(r._p)})).filter(r=>S.has(r.pi)).map(r=>Object.assign(r,{vlan:invVlan(r)})),flagged=rows.filter(r=>r.stride),at=attackMap(S);
+  const counts={S:0,T:0,R:0,I:0,D:0,E:0};flagged.forEach(r=>r.stride.split('').forEach(c=>counts[c]++));
+  const tabs=[['inv',`Inventory (${rows.length})`],['stride',`STRIDE (${flagged.length})`],['attack',`ATT&CK (${at.length})`]],pc=many?[['page','Page']]:[];
+  const cols=tab==='inv'?[['label','Label'],['type','Type'],['host','Host'],['ip','IP'],['vlan','VLAN'],['crit','Criticality'],...pc]:tab==='stride'?[['label','Element'],['type','Type'],['stride','Flags'],...pc]:[['tech','Technique'],['name','Name'],['items','Shapes and connectors'],...pc],list=tab==='inv'?rows:tab==='stride'?flagged:at;
+  const table=(body,none)=>`<div class="tbl-wrap stick1"><table><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${body||`<tr><td colspan="${cols.length}" class="muted">${none}</td></tr>`}</tbody></table></div>`,arrow=rows.some(r=>/↑$/.test(r.vlan))?'<p class="muted" style="margin:0">↑ means the VLAN is inherited from the zone the shape sits in.</p>':'';
+  const cell=(r,k)=>k==='crit'?(r.crit?`<span class="pill${CRIT[r.crit]?' c-'+r.crit:''}">${esc(r.crit)}</span>`:''):esc(r[k]);
+  const plain=()=>list.map((r,i)=>`<tr class="click" data-row="${i}">${cols.map(c=>`<td${/^(host|ip|vlan|stride)$/.test(c[0])?' class="mono"':''}>${cell(r,c[0])}</td>`).join('')}</tr>`).join('');
+  const body=tab==='inv'?table(plain(),'No assets yet. Add shapes and fill in their Data tab.')+arrow
+    :tab==='stride'?`<div class="exgrid exstats">${Object.entries(counts).map(([k,v])=>`<div class="excard"><b class="mono">${k} · ${v}</b><p>${STRIDE_NAMES[k]}</p></div>`).join('')}</div>`+table(plain(),'No elements flagged. Select a shape and tick S, T, R, I, D or E in its Data tab.')
+    :table(at.map((r,i)=>`<tr><td class="mono"><a href="${attackURL(r.tech)}" target="_blank" rel="noopener">${r.tech}</a></td><td class="wrapc${r.known?'':' muted'}">${esc(r.name)}</td><td class="wrapc">${r.on.map((x,k)=>`<button class="lnk" data-at="${i}|${k}" title="Go to it on “${esc(pgName(x.pi))}”">${esc(x.label)}</button>`).join('')}</td>${many?`<td class="wrapc">${esc(r.page)}</td>`:''}</tr>`).join(''),'No technique IDs yet. Add IDs like T1059.001 in a shape’s or connector’s Data tab.')+`<p class="muted" style="margin:0">Names from MITRE ATT&amp;CK® ${ATTACK_VERSION}. ${ATTACK_NOTICE} The links open the technique on attack.mitre.org.</p>`;
+  const d=openDialog('Reports',`${scopeBar()}<div class="seg" role="group" aria-label="List" style="max-width:480px">${tabs.map(([k,l])=>`<button data-rt="${k}" aria-pressed="${k===tab}">${l}</button>`).join('')}</div><div id="rBody">${body}</div>`,`${listButtons}<button class="btn" data-x>Close</button>`,'wide');
+  onScope(d,()=>openReports(tab));onList(d,tab,cols,list);onRows(d,i=>goToItem(list[i].pi,list[i].id));
+  d.addEventListener('click',e=>{const t=e.target.closest('[data-rt]');if(t){openReports(t.dataset.rt);document.querySelector(`.dlg [data-rt="${t.dataset.rt}"]`).focus();return;}const a=e.target.closest('[data-at]');if(a){const[i,k]=a.dataset.at.split('|'),x=at[+i].on[+k];goToItem(x.pi,x.id);}});
 }
 
 /* ============================== TEMPLATE GALLERY & IMPORT ============================== */
 // Template thumbnails, rendered once per session.
 const thumbCache={};
-function thumb(t){if(thumbCache[t.id])return thumbCache[t.id];const p=t.build();const b=pageBounds(p);const sp=sceneParts(p,true);return thumbCache[t.id]=`<svg viewBox="${b.x-20} ${b.y-20} ${b.w+40} ${b.h+40}" preserveAspectRatio="xMidYMid meet">${sp.cont}${sp.edges}${sp.nodes}</svg>`;}
+// Some templates bring tag groups with them: a picture is built in a diagram of its own, or they would end up in the user's.
+function thumb(t){if(thumbCache[t.id])return thumbCache[t.id];const was=doc;doc=newDoc();let p,b,sp;try{p=t.build();doc.pages=[p];b=pageBounds(p);sp=sceneParts(p,true);}finally{doc=was;}return thumbCache[t.id]=`<svg viewBox="${b.x-20} ${b.y-20} ${b.w+40} ${b.h+40}" preserveAspectRatio="xMidYMid meet">${sp.cont}${sp.edges}${sp.nodes}</svg>`;}
 // Template picker: add a template as a new page, or replace the current page (keeping its id
 // and view). Both are undoable.
 function openTemplates(){
   openDialog('Templates',`<div class="tgrid">${TEMPLATES.map(t=>`<div class="tcard"><div class="thumb">${thumb(t)}</div><div class="meta"><b>${esc(t.name)}</b><p>${esc(t.desc)}</p></div><div class="acts"><button class="btn primary" data-tp="${t.id}" data-mode="new">Add as new page</button><button class="btn" data-tp="${t.id}" data-mode="replace">Replace page</button></div></div>`).join('')}</div>`,'');
-  $('.tgrid').addEventListener('click',e=>{const b=e.target.closest('[data-tp]');if(!b)return;const t=TEMPLATES.find(x=>x.id===b.dataset.tp);const p=t.build();closeDialog();
-    if(b.dataset.mode==='replace'){p.id=pg().id;p.view=pg().view;doc.pages[doc.active]=p;sel.clear();joined(p);commit();refreshAll();}else{doc.pages.push(p);joined(p);commit();switchPage(doc.pages.length-1);}requestAnimationFrame(()=>fit());toast(t.name+' added');});}
+  $('.tgrid').addEventListener('click',e=>{const b=e.target.closest('[data-tp]');if(!b)return;closeDialog();addTemplate(TEMPLATES.find(x=>x.id===b.dataset.tp),b.dataset.mode);});}
 // Import from text: a dialog with an example topology. Keys typed in the box stay in the box
 // (except Escape), so editor shortcuts do not fire while typing.
 function openFromText(){
@@ -297,7 +360,11 @@ pve01 -> docker01 -> splunk : syslog
 zone Servers 192.168.10.0/24: pve01, nas01, docker01
 zone SOC: splunk`;
   openDialog('Import from text or notes',`<p class="muted" style="margin:0">Write one connection per line as <span class="mono">a -> b : label</span>, or paste anything: notes, a list, a table, an ASCII drawing, Mermaid, PlantUML, DOT, D2… Use <span class="mono">--</span> for a link without an arrow. Icons are picked from the names (fw, switch, nas, siem, okta, proxmox…) or from a <span class="mono">[type]</span> you give.</p><textarea id="ftIn" class="mono" rows="12" aria-label="Topology text">${esc(ex)}</textarea><label class="chk"><input type="checkbox" id="ftNew" checked> Put it on a new page</label>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="ftGo">Build diagram</button>`);
+  const hint=ex.split('\n').filter(l=>l[0]==='#');   // the two lines that explain the notation are no heading
   $('#ftIn').addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});
-  $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;const T=parseTopology(txt);closeDialog();if(MM_HEAD.test(txt)||T.nodes.size&&!T.skipped.length){try{buildFromText(txt,newPg);}catch(err){toast('Couldn’t build that: '+err.message,7000);}}else importText(txt,'');};}
+  $('#ftGo').onclick=()=>{const txt=$('#ftIn').value;const newPg=$('#ftNew').checked;const T=parseTopology(txt);closeDialog();
+    // Text made of sentences goes to the reader for notes, which makes a page of its own. Beside lines of the notation, and on this page,
+    // sentences become sticky notes.
+    if(MM_HEAD.test(txt)||T.nodes.size&&!T.skipped.length&&(!T.notes.length||!newPg||isTopology(txt))){try{buildFromText(txt,newPg);}catch(err){toast('Couldn’t build that: '+err.message,7000);}}else importText(txt.split('\n').filter(l=>!hint.includes(l)).join('\n'),'');};}
 // Text to shapes and icon guessing: defined in jb_import.js.
 let guessItem,buildFromText;

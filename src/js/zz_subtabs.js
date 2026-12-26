@@ -30,9 +30,11 @@ const crumbEl=document.createElement('nav');crumbEl.id='crumbs';crumbEl.setAttri
 // Breadcrumb for sub-pages: each ancestor is a button, the current page is bold.
 function updateCrumbs(){const p=pg();const anc=p?ancestors(p).reverse():[];if(!anc.length){crumbEl.hidden=true;navCls();return;}
   crumbEl.hidden=false;crumbEl.innerHTML=anc.map(a=>`<button data-crumb="${a.id}">${esc(a.name)}</button><span aria-hidden="true">›</span>`).join('')+`<b>${esc(p.name)}</b>`;
-  const prev=navStack[navStack.length-1];if(prev===p.parent)backEl.hidden=true;navCls();}
-function navCls(){document.body.classList.toggle('hascrumb',!crumbEl.hidden);document.body.classList.toggle('hasnav',!crumbEl.hidden||!backEl.hidden);document.body.classList.toggle('hasboth',!crumbEl.hidden&&!backEl.hidden);}
-crumbEl.addEventListener('click',e=>{const b=e.target.closest('[data-crumb]');if(!b)return;const i=doc.pages.findIndex(p=>p.id===b.dataset.crumb);if(i>=0){navStack.push(pg().id);switchPage(i);setTimeout(()=>fit(),30);}});
+  if(lastJump()?.from===p.parent)backEl.hidden=true;navCls();}
+// Long names need more than one line on a phone: everything below the breadcrumb starts where it ends (--crumbs, its height).
+function navCls(){const h=crumbEl.offsetHeight;if(h)document.body.style.setProperty('--crumbs',h+'px');document.body.classList.toggle('hascrumb',!crumbEl.hidden);document.body.classList.toggle('hasnav',!crumbEl.hidden||!backEl.hidden);document.body.classList.toggle('hasboth',!crumbEl.hidden&&!backEl.hidden);}
+new ResizeObserver(navCls).observe(crumbEl);
+crumbEl.addEventListener('click',e=>{const b=e.target.closest('[data-crumb]');if(!b)return;const i=doc.pages.findIndex(p=>p.id===b.dataset.crumb);if(i>=0){if(lastJump()?.from===b.dataset.crumb)navStack.pop();else navStack.push({from:pg().id,to:b.dataset.crumb});switchPage(i);setTimeout(()=>fit(),30);}});
 const _swS1=switchPage;switchPage=function(i){const r=_swS1.apply(this,arguments);updateCrumbs();return r;};
 const _ubS1=updateBack;updateBack=function(){_ubS1();try{updateCrumbs();}catch(_){}navCls();};
 /* tab menu: move out / make sub-page of… */
@@ -42,11 +44,11 @@ const stCSS=document.createElement('style');stCSS.textContent=`.ptab[hidden],.pf
 .pfold{width:20px;height:28px;display:inline-grid;place-items:center;border:0;background:transparent;color:var(--ink-2);border-radius:6px;padding:0;margin-left:-6px;margin-right:2px;flex:none}.pfold:hover{background:var(--accent-2)}.pfold svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform .12s}.pfold[aria-expanded="true"] svg{transform:rotate(90deg)}
 .pcount{font-size:11px;font-family:var(--f-mono);color:var(--ink-3)}
 #crumbs{position:absolute;z-index:6;left:12px;top:12px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:calc(100% - 24px);background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:4px 8px;font-size:12.5px}
-#crumbs[hidden]{display:none}#crumbs button{border:0;background:none;color:var(--accent-text,var(--accent));padding:3px 4px;border-radius:5px;cursor:pointer;font-size:12.5px}#crumbs button:hover{background:var(--accent-2)}#crumbs span{color:var(--ink-3)}#crumbs b{padding:3px 4px}body.rulers #crumbs{left:28px;top:28px}body.hascrumb #drillBack{top:52px}body.rulers.hascrumb #drillBack{top:68px}body.hasnav #hint{top:54px}body.rulers.hasnav #hint{top:70px}body.hasboth #hint{top:94px}body.rulers.hasboth #hint{top:110px}`;document.head.appendChild(stCSS);
+#crumbs[hidden]{display:none}#crumbs button{border:0;background:none;color:var(--accent-text,var(--accent));padding:3px 4px;border-radius:5px;cursor:pointer;font-size:12.5px}#crumbs button:hover{background:var(--accent-2)}#crumbs span{color:var(--ink-3)}#crumbs b{padding:3px 4px}body.rulers #crumbs{left:28px;top:28px;max-width:calc(100% - 40px)}body.hascrumb #drillBack{top:calc(18px + var(--crumbs,34px))}body.rulers.hascrumb #drillBack{top:calc(34px + var(--crumbs,34px))}`;document.head.appendChild(stCSS);
 const _cmS0=commit;commit=function(){try{sanitizeParents();}catch(_){}return _cmS0.apply(this,arguments);};
-/* leave room under the breadcrumb when fitting a sub-page */
-// Fitting a sub-page leaves room at the top for the breadcrumb.
-const _fitS0=fit;fit=function(box){const r=_fitS0.apply(this,arguments);const p=pg();if(!p||!ancestors(p).length)return r;const b=box||pageBounds(p);if(!b)return r;const v=p.view,top=v.y+b.y*v.z,need=58;
+/* leave room under the breadcrumb and the Back button when fitting a page */
+// Fitting leaves room at the top for the breadcrumb of a sub-page and for the Back button, or they would cover its title.
+const _fitS0=fit;fit=function(box){const r=_fitS0.apply(this,arguments);const p=pg(),back=!backEl.hidden&&!presenting;if(!p||!ancestors(p).length&&!back)return r;const b=box||pageBounds(p);if(!b)return r;const v=p.view,top=v.y+b.y*v.z,crumb=crumbEl.offsetHeight||34,need=ancestors(p).length?crumb+(back?66:24):58;
   if(top<need){const h=svg.getBoundingClientRect().height;const room=h-need-60;if(b.h*v.z>room&&b.h>0){const z=Math.max(.1,room/b.h);v.x+=(b.x+b.w/2)*(v.z-z);v.z=z;}v.y=need-b.y*v.z;requestRender();}return r;};
 /* ============================== TAB GROUPS: a group's tabs get their own row, under the group ============================== */
 // Second tab row: the pages of the open group (the group of the active page), aligned under the
@@ -101,7 +103,7 @@ function placePage(p,mode,target,parent){if(target&&(target===p||isDescendant(ta
 function setParent(p,parent){if(!parent&&!p.parent)return;if(parent&&p.parent===parent.id)return;if(parent&&(parent===p||isDescendant(parent,p))){toast('A page can’t go inside itself or one of its own pages');return;}placePage(p,parent?'into':'end',parent||null,null);}
 // New page inside a group, with the group root's grid and connector defaults.
 function newPageIn(r){const p=newPage(uniquePageName('Page '+(doc.pages.length+1)));Object.assign(p.settings,{grid:r.settings.grid,route:r.settings.route,arrow:r.settings.arrow});p.parent=r.id;r.collapsed=false;
-  const at=doc.pages.indexOf(subtree(r).slice(-1)[0])+1;doc.pages.splice(at,0,p);commit();switchPage(at);renderPages();toast(`New page in “${r.name}”`);}
+  const at=doc.pages.indexOf(subtree(r).slice(-1)[0])+1;doc.pages.splice(at,0,p);commit();switchPage(at);renderPages();toCanvas();toast(`New page in “${r.name}”`);}
 // Dialog to choose which pages belong to a group.
 function openManageGroup(r){const cand=doc.pages.filter(q=>q!==r);const rows=cand.map(q=>{const inG=isDescendant(q,r);const depth=inG?ancestors(q).indexOf(r):0;const other=!inG&&q.parent?pageById(q.parent):null;
     return`<label class="mgrow${inG&&depth>0?' deep':''}"${inG&&depth>0?` style="--d:${depth}"`:''}><input type="checkbox" data-mg="${q.id}"${inG?' checked':''}> <span>${esc(q.name)}</span>${other?`<small>in ${esc(other.name)}</small>`:groupSize(q)&&!inG?`<small>brings its ${groupSize(q)} page${groupSize(q)>1?'s':''}</small>`:''}</label>`;}).join('');

@@ -50,7 +50,9 @@ const _plCache=new WeakMap();
 // Port rectangles for a node: position, size, row, number, display name and whether it is an SFP
 // cage, plus byId for lookups and the pitch (spacing). Cached per style object and keyed on every
 // input that affects the geometry, so layouts are recomputed only when something changes.
-function portLayout(n){const c=portCfg(n);if(!c)return null;const key=[n.w,n.h,c.top||0,c.place||'',c.ports,c.rows,c.sfp,c.order,c.lw,c.start,c.pfx,c.sfpPfx,c.mode||'',c.ifs?c.ifs.map(i=>i.id+'\u0001'+i.name).join('|'):''].join('|');const hit=_plCache.get(n.style);if(hit&&hit.key===key)return hit.L;
+// While a page is drawn (oncePerDrawing) nothing changes, so each node is looked at once.
+function portLayout(n){const m=_nets&&n&&(_nets.lay||(_nets.lay=new Map()));if(!m)return layPorts(n);let L=m.get(n);if(L===undefined)m.set(n,L=layPorts(n));return L;}
+function layPorts(n){const c=portCfg(n);if(!c)return null;const key=[n.w,n.h,c.top||0,c.place||'',c.ports,c.rows,c.sfp,c.order,c.lw,c.start,c.pfx,c.sfpPfx,c.mode||'',c.ifs?c.ifs.map(i=>i.id+'\u0001'+i.name).join('|'):''].join('|');const hit=_plCache.get(n.style);if(hit&&hit.key===key)return hit.L;
   if(c.edge){const N=c.ports,m=Math.min(10,n.w*.12),pitch=Math.max(4,(n.w-2*m)/N),pw=Math.max(4,Math.min(10,pitch*.72)),ph=Math.max(4,Math.min(7,pw*.8));
     const P=c.ifs.map((i,k)=>({id:'if:'+i.id,k:k+1,num:k+1,name:i.name||('if'+(k+1)),iface:i,x:m+pitch*(k+.5),y:ph/2,w:pw,h:ph,row:0,dir:-1,sfp:false}));
     const L={cfg:c,ports:P,byId:Object.fromEntries(P.map(p=>[p.id,p])),pitch};_plCache.set(n.style,{key,L});return L;}
@@ -66,8 +68,11 @@ function portLayout(n){const c=portCfg(n);if(!c)return null;const key=[n.w,n.h,c
   if(c.ifs)P.forEach((q,k)=>{const i=c.ifs[k];q.id='if:'+i.id;q.name=i.name||('if'+(k+1));q.iface=i;});
   const L={cfg:c,ports:P,byId:Object.fromEntries(P.map(p=>[p.id,p])),pitch};_plCache.set(n.style,{key,L});return L;}
 const portOf=(n,id)=>{const L=portLayout(n);return L&&L.byId[id]||null;};
-// Port name shown to the user: a custom label from n.portInfo, else the generated name.
+// What a port is called in the diagram: a custom label from n.portInfo, else the generated name. Interfaces are matched
+// by it; people are shown portName, because on site the number counts.
 function portLabel(n,id){const q=portOf(n,id);if(!q)return'';const custom=n.portInfo?.[id]?.label;return custom||q.name;}
+// Port name shown to the user: the number (with its prefix) always first, then the label: "3 (Printer 2F)".
+function portName(n,id){const q=portOf(n,id);if(!q)return'';const own=portLabel(n,id);return own===q.name?own:`${q.name} (${own})`;}
 // Short port name for line ends: "P<n>" unless the port is an interface, an SFP cage or has a
 // naming prefix, in which case its full name.
 function portShort(n,id){const q=portOf(n,id);if(!q)return'';const c=portLayout(n).cfg;return q.iface||q.sfp||c.pfx?q.name:'P'+q.num;}
@@ -78,8 +83,10 @@ const isPassThrough=n=>{const c=portCfg(n);return!!c&&(c.role==='patch'||c.role=
 const _psP0=portSpec;portSpec=function(n,side){const q=/^(p\d+|if:.+)$/.test(String(side))&&portOf(n,side);if(q)return[q.x/n.w,(q.y+q.dir*q.h/2)/n.h,0,q.dir];return _psP0(n,side);};
 const _xpP0=extraPorts;extraPorts=function(n){const L=portLayout(n);return L?(L.cfg.mode==='if'?[..._xpP0(n),...L.ports.map(p=>p.id)]:L.ports.map(p=>p.id)):_xpP0(n);};
 /* edges sitting on a port of this node */
+// The connectors of a node, or more than those: while a page is drawn they are sorted by node once, because every socket asks.
+function cablesOf(n,p){if(!_nets||_nets.p!==p)return p.edges;let by=_nets.ends;if(!by){by=_nets.ends=new Map();const add=(id,e)=>{const l=by.get(id);l?l.push(e):by.set(id,[e]);};for(const e of p.edges){if(e.s.id)add(e.s.id,e);if(e.t.id&&e.t.id!==e.s.id)add(e.t.id,e);}}return by.get(n.id)||[];}
 // Connectors attached to a port (for interface ports, also connectors that name that interface).
-function edgesAt(n,id,p){const iid=String(id).startsWith('if:')?id.slice(3):null;return p.edges.filter(e=>(e.s.id===n.id&&(e.s.port===id||iid&&e.data?.sif===iid))||(e.t.id===n.id&&(e.t.port===id||iid&&e.data?.tif===iid)));}
+function edgesAt(n,id,p){const iid=String(id).startsWith('if:')?id.slice(3):null;return cablesOf(n,p).filter(e=>(e.s.id===n.id&&(e.s.port===id||iid&&e.data?.sif===iid))||(e.t.id===n.id&&(e.t.port===id||iid&&e.data?.tif===iid)));}
 const endOf=(e,n)=>e.s.id===n.id?e.s:e.t, farOf=(e,n)=>e.s.id===n.id?e.t:e.s;
 
 /* ---- trace a run through patch panels and jacks ---- */
@@ -93,14 +100,28 @@ function traceEdge(e0,p=pg()){const edges=[e0],seen=new Set([e0.id]),last=[];
   const left=walk(e0.s).reverse(),right=walk(e0.t);const hops=[...left,...right];
   const a=hops[0],b=hops[hops.length-1];[a,b].forEach((h,i)=>{h.e=last[i].e;h.end=last[i].at===last[i].e.s?'sif':'tif';});   // the cable that arrives there, and with which of its ends
   return{edges,hops,a,b,ends:last};}
-function hopText(h){if(!h||h.loose||!h.n)return'(loose end)';const n=h.n;const nm=n.label||kindName(n);if(h.port&&portOf(n,h.port))return`${nm} · ${portLabel(n,h.port)}`;return nm;}
+function hopText(h){if(!h||h.loose||!h.n)return'(loose end)';const n=h.n;const nm=n.label||kindName(n);if(h.port&&portOf(n,h.port))return`${nm} · ${portName(n,h.port)}`;return nm;}
 function endText(h,e,p){if(!h||!h.n)return'(loose end)';let t=hopText(h);if(!(h.port&&portOf(h.n,h.port))){if(h.e)e=h.e;const which=h.e?h.end:e&&(e.s.id===h.n.id?'sif':'tif');const i=which&&typeof ifById==='function'&&ifById(h.n,e.data?.[which]);if(i)t+=' · '+(i.name||'');}return t;}
-/* tooltips on each port */
-// Tooltip for a port: interface details or the port name, then what is connected to it.
-function portTip(n,q,p){const es=edgesAt(n,q.id,p);const head=q.iface?`${q.name}${q.iface.mode?' · '+q.iface.mode:''}${q.iface.vlan?' · VLAN '+q.iface.vlan:''}${q.iface.ip?' · '+q.iface.ip:''}`:`${q.sfp?'SFP port':'Port'} ${q.num}${n.portInfo?.[q.id]?.label?` (${n.portInfo[q.id].label})`:''}${q.name!==String(q.num)&&!q.sfp?` · ${q.name}`:''}`;
-  if(!es.length)return head+' · free';const tr=traceEdge(es[0],p);const ends=[tr.a,tr.b].filter(h=>!(h.n===n&&h.port===q.id));
-  const other=ends.map(h=>endText(h,null,p));const cables=tr.edges.map(e=>e.label).filter(Boolean);
-  return`${head} → ${other.join(' ↔ ')||'(itself)'}${tr.hops.length>2?` · via ${tr.hops.slice(1,-1).map(hopText).join(' → ')}`:''}${cables.length?` · cable ${cables.join(', ')}`:''}`;}
+/* what is known about one port */
+// The interface of a switch that belongs to a numbered port: the one with the same name.
+const portIface=(n,q)=>{if(q.iface||!n.ifaces||!n.ifaces.length)return q.iface||null;const own=portLabel(n,q.id);return n.ifaces.find(x=>x.name===own||x.name===q.name)||null;};
+// The VLANs of a port can stand in two places: on its interface, and under "Port VLANs and speeds". Everybody who asks gets one answer: that
+// of the interface, or, as long as it says nothing, that of the port. { set, trunk, native, iface }, or null when nothing is known.
+function portSays(n,q){const i=portIface(n,q),set=i&&ifCarries(i),own=hlPortVlans(n,q.id);return set&&set.size?{set,trunk:isTrunkIf(i),native:isTrunkIf(i)?[...parseVlans(i.vlan)][0]||'':'',iface:i}:own&&{set:own.set,trunk:own.trunk,native:own.trunk&&own.native?vid(own.native):'',iface:null};}
+// Both say something, and not the same: { port, iface } as texts, else null.
+function portClash(n,q){const own=hlPortVlans(n,q.id),v=own&&portSays(n,q);if(!v||!v.iface)return null;const nat=own.trunk&&own.native?vid(own.native):'';if(own.trunk===v.trunk&&own.set.size===v.set.size&&[...own.set].every(x=>v.set.has(x))&&(!nat||!v.native||nat===v.native))return null;
+  const t=(k,x)=>vlansText(k.set,k.trunk)+(k.trunk&&x?', native '+x:'');return{port:t(own,nat),iface:t(v,v.native)};}
+const clashText=c=>`The port settings say ${c.port}, the interface says ${c.iface}. The interface counts.`;
+// The VLAN of a port for tags, { text, color }, or null: what is known about the port itself, else what its cable carries.
+function portVlan(n,q,p=pg()){let set=null,trunk=false;const own=portSays(n,q);
+  if(own){set=own.set;trunk=own.trunk;}
+  else{const e=edgesAt(n,q.id,p)[0],k=e&&edgeNet(e,p);if(k&&!k.mismatch){set=k.vlans;trunk=k.trunk;}}
+  return set&&set.size?{text:vlansText(set,trunk),color:trunk?'':vlanColor([...set][0])}:null;}
+const vlanTag=v=>v?`<span class="pvtag" title="${esc(v.text)}"${v.color?` style="border-color:${esc(v.color)}"`:''}>${esc(v.text)}</span>`:'';
+// Everything the hover card says about a port: its name, whether it is free or where its run leads, VLAN and cables.
+function portState(n,q,p=pg()){const es=edgesAt(n,q.id,p),vlan=portVlan(n,q,p),clash=portClash(n,q),own=portName(n,q.id),name=q.iface||q.sfp&&/^\D/.test(own)?own:'Port '+own,more=q.iface&&q.iface.ip||'';
+  if(!es.length)return{name,more,vlan,clash,used:false,to:'',via:'',cables:''};const tr=traceEdge(es[0],p),ends=[tr.a,tr.b].filter(h=>!(h.n===n&&h.port===q.id));
+  return{name,more,vlan,clash,used:true,to:ends.map(h=>endText(h,null,p)).join(' ↔ ')||'itself',via:tr.hops.slice(1,-1).filter(h=>h.n!==n).map(hopText).join(' → '),cables:tr.edges.map(e=>e.label).filter(Boolean).join(', ')};}
 
 /* ---- drawing ---- */
 // The node being drawn, made available to the shapeMarkup / rackMarkup hooks below (they only
@@ -113,19 +134,32 @@ const _nmP0=nodeMarkup;nodeMarkup=function(n,p=pg(),forExport=false){const a=_pm
     if(m&&n.kind!=='rackdev'&&n.kind!=='container'){const L=portLayout(n);if(L&&L.cfg.edge){const md=ifPortsMode(p);if(md==='always'||(md==='selected'&&!forExport&&p===pg()&&(sel.has(n.id)||edgesHasPortOn(n,p))))m=m.replace(/<\/g>$/,`<g class="ifports">${portsSVG(n,L)}</g></g>`);}}
     return m;}finally{_pmNode=a;_pmPage=b;_pmExport=c;}};
 const edgesHasPortOn=(n,p)=>p.edges.some(e=>(e.s.id===n.id&&String(e.s.port).startsWith('if:'))||(e.t.id===n.id&&String(e.t.port).startsWith('if:')));
-// Colour of an in-use port: the VLAN colour of an access interface, the accent for trunks,
-// otherwise the connector's colour (green when it is automatic).
-function portColour(n,q,p,es){if(!es.length)return null;if(q.iface){const i=q.iface;if(i.vlan&&!isTrunkIf(i)&&typeof vlanColor==='function')return vlanColor(String(parseVlans(i.vlan).values().next().value||i.vlan));if(isTrunkIf(i))return'var(--accent)';return'var(--ok)';}const sw=portCfg(n).role==='switch';
-  if(sw&&n.ifaces){const i=n.ifaces.find(x=>x.name===portLabel(n,q.id)||x.name===q.name);if(i&&i.vlan&&!isTrunkIf(i)&&typeof vlanColor==='function')return vlanColor(String(i.vlan));if(i&&isTrunkIf(i))return'var(--accent)';}
+// Colour of a port: that of its VLAN, the accent for a trunk, otherwise for a port in use the connector's colour (green when it is
+// automatic). A free socket on a faceplate shows its VLAN as a tint, unless it is a trunk for all VLANs, which is no decision yet.
+function portColour(n,q,p,es){if(!es.length&&q.iface)return null;const v=portSays(n,q);if(v&&!v.trunk)return vlanColor([...v.set][0]);if(v&&(es.length||v.set.size<4094))return'var(--accent)';if(!es.length)return null;if(q.iface)return'var(--ok)';
   const s=es[0].style.stroke;return s&&s!=='auto'?s:'var(--ok)';}
-// Draw the ports: sockets in use are filled, SFP cages are drawn differently, and each port has a
-// tooltip in the editor.
-function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const p=_pmNode===n?_pmPage:null;let m='';const fsN=Math.min(8,L.pitch*.6);const showNum=!c.rack&&!c.ifs&&L.pitch>=9;
+// The numbers on a faceplate: { fs, out, y(q) }. Wide panels have them beside the sockets (out), dense ones and rack devices
+// inside, as large as the narrowest socket allows; null when nothing readable fits. Interfaces show their name.
+const portText=q=>q.iface?q.name:String(q.num);
+function portNums(n,L){if(L.nums!==undefined)return L.nums;const c=L.cfg;
+  if(!c.rack&&!c.ifs&&L.pitch>=9){const fs=Math.min(8,L.pitch*.6);return L.nums={fs,out:true,y:q=>q.dir<0||c.rows===1?q.y-q.h/2-2:q.y+q.h/2+fs};}
+  let fs=8*Math.max(1,c.rack?rackKK(n):1);for(const q of L.ports)fs=Math.min(fs,(q.h-.8)/.95,(q.w-.8)/(measure(portText(q),10,true,'cond')/10));
+  return L.nums=fs<2?null:{fs,out:false,y:q=>q.y+fs*.35-(q.w>=6&&q.h>=5&&!q.sfp?-q.dir*Math.min(1,q.h*.11):0)};}
+// Numbers inside sockets are part of the drawing at every zoom, because panning and zooming must not redraw it, but they
+// show only where they can be read: PN_AT[i] is the zoom from which numbers with the class "pn<i>" are seen.
+const PN_AT=[.5,.75,1,1.25,1.5,2,2.5,3,4,5,6],PN_PX=6.5;
+const _avP0=applyView;applyView=function(){_avP0.apply(this,arguments);const z=pg().view.z;PN_AT.forEach((v,i)=>svg.classList.toggle('pz'+i,z>=v-1e-6));};
+// Draw the ports: sockets in use are filled, SFP cages are drawn differently. data-port tells the editor which socket is
+// under the pointer (yc_cords.js); the empty title keeps the tooltip of the device away from the card for the port.
+function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const p=_pmNode===n?_pmPage:null;let m='',nums='';const N=portNums(n,L),at=N&&!N.out?PN_AT.findIndex(z=>N.fs*z>=PN_PX):-1;
   for(const q of L.ports){const x=q.x-q.w/2,y=q.y-q.h/2;const es=p?edgesAt(n,q.id,p):[];const fillc=p?portColour(n,q,p,es):null;
-    m+=`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(q.w)}" height="${r1(q.h)}" rx="${q.sfp?.4:.8}" style="fill:${fillc||'var(--d-label-bg)'};fill-opacity:${fillc?.9:.55};stroke:${st};stroke-width:${c.rack?.6:.9}"/>`;
+    m+=`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(q.w)}" height="${r1(q.h)}" rx="${q.sfp?.4:.8}" style="fill:${fillc||'var(--d-label-bg)'};fill-opacity:${!fillc?.55:es.length?.9:.35};stroke:${st};stroke-width:${c.rack?.6:.9}"/>`;
     if(!q.sfp&&q.w>=6&&q.h>=5){const nw=q.w*.42,nh=Math.min(2,q.h*.22);m+=`<rect x="${r1(q.x-nw/2)}" y="${r1(q.dir<0?y+q.h-nh:y)}" width="${r1(nw)}" height="${r1(nh)}" style="fill:${st};stroke:none;opacity:.55"/>`;}
-    if(showNum)m+=`<text x="${r1(q.x)}" y="${r1(q.dir<0||c.rows===1?y-2:y+q.h+fsN)}" style="font:500 ${r1(fsN)}px var(--f-mono);fill:var(--d-muted);stroke:none;text-anchor:middle">${q.num}</text>`;
-    if(p&&!_pmExport)m+=`<rect x="${r1(x-1)}" y="${r1(y-1)}" width="${r1(q.w+2)}" height="${r1(q.h+2)}" style="fill:transparent;stroke:none" data-port="${q.id}"><title>${esc(portTip(n,q,p))}</title></rect>`;}
+    if(N&&N.out)m+=`<text x="${r1(q.x)}" y="${r1(N.y(q))}" style="font:500 ${r1(N.fs)}px var(--f-mono);fill:var(--d-muted);stroke:none;text-anchor:middle">${q.num}</text>`;
+    else if(N)nums+=`<tspan x="${r1(q.x)}" y="${r1(N.y(q))}"${fillc?' style="stroke:var(--d-label-bg)"':''}>${esc(portText(q))}</tspan>`;
+    if(p&&!_pmExport)m+=`<rect x="${r1(x-1)}" y="${r1(y-1)}" width="${r1(q.w+2)}" height="${r1(q.h+2)}" style="fill:transparent;stroke:none" data-port="${q.id}"><title></title></rect>`;}
+  // A picture keeps the numbers that can be read in it at twice its size.
+  if(nums&&(_pmExport?N.fs>=2.5:at>=0))m+=`<text${_pmExport?'':` class="pn pn${at}" pointer-events="none"`} text-anchor="middle" style="font:600 ${r1(N.fs)}px var(--f-cond);fill:var(--d-text);paint-order:stroke;stroke:none;stroke-width:${r1(N.fs*.24)}px;stroke-linejoin:round">${nums}</text>`;
   return m;}
 CUSTOM_SHAPES.add('portpanel');
 // Faceplate for portpanel shapes: body, rack ears, link LED for switches, the name band and the
@@ -144,8 +178,8 @@ const _rkP0=rackMarkup;rackMarkup=function(n){if(n._bare){const c=portCfg(n);ret
 /* port names at the ends of lines */
 const portEndsMode=p=>{const v=(p.settings||{}).portEnds;return v===false||v==='off'?'off':v===true||v==='on'?'on':'auto';};
 // Port names at line ends: 'auto' shows them only where ports are spaced widely enough for the
-// text.
-const endWanted=(n,id,mode)=>{const L=n&&portLayout(n);if(!L||!L.byId[id])return false;return mode==='on'||(mode==='auto'&&L.pitch>=Math.max(28,portShort(n,id).length*6.4));};
+// text, and not on a faceplate: the cable runs right up to the socket there, and the socket has its number.
+const endWanted=(n,id,mode)=>{const L=n&&portLayout(n);if(!L||!L.byId[id])return false;return mode==='on'||(mode==='auto'&&L.cfg.edge&&L.pitch>=Math.max(28,portShort(n,id).length*6.4));};
 function withPorts(e,p){const mode=portEndsMode(p);if(mode==='off')return e;
   const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);const sa=!e.data?.sport&&endWanted(a,e.s.port,mode),tb=!e.data?.tport&&endWanted(b,e.t.port,mode);if(!sa&&!tb)return e;
   const v=Object.assign({},e,{data:Object.assign({},e.data)});if(sa)v.data.sport=portShort(a,e.s.port);if(tb)v.data.tport=portShort(b,e.t.port);return v;}
@@ -155,13 +189,22 @@ const _emP0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=nul
 // A connector on a switch port whose name matches one of the switch's interfaces is treated as
 // using that interface, so it gets the interface's VLANs.
 function portIfEdge(e,p){let v=e;for(const[end,f]of[['s','sif'],['t','tif']]){if(e.data?.[f])continue;const n=nodeById(e[end].id,p);const q=n&&n.ifaces&&portOf(n,e[end].port);if(!q)continue;
-    const i=n.ifaces.find(x=>x.name===portLabel(n,q.id)||x.name===q.name);if(i){if(v===e)v=Object.assign({},e,{data:Object.assign({},e.data)});v.data[f]=i.id;}}return v;}
+    const i=portIface(n,q);if(i){if(v===e)v=Object.assign({},e,{data:Object.assign({},e.data)});v.data[f]=i.id;}}return v;}
+// A cable that is plugged into the port of an interface uses that interface, whether it says so itself or not.
+ifUsedBy=function(n,i,p=pg()){return p.edges.filter(e=>{if(e.s.id!==n.id&&e.t.id!==n.id)return false;const d=portIfEdge(e,p).data||{};return e.s.id===n.id&&d.sif===i.id||e.t.id===n.id&&d.tif===i.id;});};
+// A note for each device whose interfaces and port settings do not agree.
+const _niP0=networkIssues;networkIssues=function(){const out=_niP0();doc.pages.forEach((p,pi)=>{for(const n of p.nodes){if(!n.ifaces||!n.portInfo)continue;const L=portLayout(n),c=L?L.ports.map(q=>({q,c:portClash(n,q)})).filter(x=>x.c):[];if(!c.length)continue;
+    out.push({sev:'info',msg:`${n.label||kindName(n)}: the port settings and the interface name different VLANs on ${c.slice(0,3).map(x=>`${/^\d/.test(x.q.name)?'port ':''}${x.q.name} (${x.c.port}, interface ${x.c.iface})`).join(', ')}${c.length>3?` and ${c.length-3} more port${c.length>4?'s':''}`:''}. The interface counts`,pi,ids:[n.id]});}});return out;};
 // A cable on a patch panel is a piece of a run: what it carries, and whether that fits, is decided by the devices at the
 // two ends of the run (r.run: the same for the whole run).
 const _enP0=edgeNet;function runNet(e,p){const r=_enP0(portIfEdge(e,p),p);if(e.data?.vlan||e.data?.routed)return r;const wire=x=>x.id&&/^p\d/.test(x.port||'')&&isPassThrough(nodeById(x.id,p));if(!wire(e.s)&&!wire(e.t))return r;
   const tr=traceEdge(e,p);if(tr.edges.length<2)return r;const[S,T]=tr.ends.map(({e,at})=>({at,i:e.s===at?e.data?.sif:e.data?.tif}));
   const q=_enP0(portIfEdge(Object.assign({},e,{s:S.at,t:T.at,data:Object.assign({},e.data,{sif:S.i,tif:T.i})}),p),p);return Object.assign(r,{vlans:q.vlans,trunk:q.trunk,mismatch:q.mismatch,text:q.text,run:q});}
-edgeNet=function(e,p=pg()){const m=_nets&&_nets.p===p?_nets.by:null;let r=m&&m.get(e.id);if(!r){r=runNet(e,p);if(m)m.set(e.id,r);}return r;};
+edgeNet=function(e,p=pg()){const m=_nets&&_nets.p===p?_nets.by:null;let r=m&&m.get(e.id);if(!r){r=runNet(e,p);const k=e[WAY]&&e[WAY].net;if(k)Object.assign(r,{vlans:k.vlans,trunk:k.trunk,mismatch:k.mismatch,text:k.text});if(m)m.set(e.id,r);}return r;};
+
+// What a faceplate is: the name it has in the library, or, when its ports were changed, one made in the same way.
+const _knP0=kindName;kindName=function(n){if(!n||n.kind!=='shape'||n.type!=='portpanel')return _knP0(n);const c=portCfg(n),it=LIB.find(i=>i.cat==='ports'&&i.style.role===c.role&&i.style.ports===c.ports&&(i.style.sfp||0)===c.sfp);
+  return it?it.name:`${c.role==='jack'?'Wall jack':PORT_ROLES.find(r=>r[0]===c.role)[1]} · ${c.ports} port${c.ports===1?'':'s'}${c.sfp?` + ${c.sfp} SFP`:''}`;};
 
 /* ---- library ---- */
 // Library: the "Patching & ports" category after Rack.
@@ -192,56 +235,74 @@ function portsSection(n){const p=pg();const L=portLayout(n);const c=L.cfg;const 
       <label class="fld"><span>Ports</span><select data-pp="ports">${[1,2,4,6,8,12,16,24,32,48,64,96].map(v=>`<option${c.ports===v?' selected':''}>${v}</option>`).join('')}${[1,2,4,6,8,12,16,24,32,48,64,96].includes(c.ports)?'':`<option selected>${c.ports}</option>`}</select></label></div>
     <div class="row2"><label class="fld"><span>Rows</span><select data-pp="rows"><option value="1"${c.rows===1?' selected':''}>One</option><option value="2"${c.rows===2?' selected':''}>Two</option></select></label>
       <label class="fld"><span>SFP / uplinks</span><select data-pp="sfp">${[0,1,2,4,6,8].map(v=>`<option${c.sfp===v?' selected':''}>${v}</option>`).join('')}</select></label></div>
-    <div class="row2"><label class="fld"><span>Numbering</span><select data-pp="order"${c.rows===1?' disabled':''}><option value="updown"${c.order==='updown'?' selected':''}>Odd top, even bottom</option><option value="rows"${c.order==='rows'?' selected':''}>Row by row</option></select></label>
-      <label class="fld"><span>First number</span><input type="number" min="0" data-pp="start" value="${c.start}"></label></div>`:'';
-  const names=`<div class="row2"><label class="fld"><span>Port name prefix</span><input data-pp="pfx" class="mono" value="${esc(c.pfx)}" placeholder="e.g. Gi1/0/ or A-"></label>${c.sfp||n.kind==='rackdev'&&PORT_RACK[n.type]?.sfp?`<label class="fld"><span>Uplink prefix</span><input data-pp="sfpPfx" class="mono" value="${esc(c.sfpPfx)}" placeholder="SFP"></label>`:'<span></span>'}</div>`;
-  const rows=L.ports.filter(q=>!portsOnlyUsed||edgesAt(n,q.id,p).length).map(q=>{const es=edgesAt(n,q.id,p);let to='';
+    <label class="row"><span class="lbl">Numbering</span><select data-pp="order"${c.rows===1?' disabled':''}><option value="updown"${c.order==='updown'?' selected':''}>Odd top, even bottom</option><option value="rows"${c.order==='rows'?' selected':''}>Row by row</option></select></label>
+    <label class="row"><span class="lbl">First number</span><input type="number" min="0" data-pp="start" value="${c.start}"></label>`:'';
+  const names=`<div class="row2"><label class="fld"><span>Port name prefix</span><input type="text" data-pp="pfx" class="mono" value="${esc(c.pfx)}" ${eg('Gi1/0/')}></label>${c.sfp||n.kind==='rackdev'&&PORT_RACK[n.type]?.sfp?`<label class="fld"><span>Uplink prefix</span><input type="text" data-pp="sfpPfx" class="mono" value="${esc(c.sfpPfx)}" ${eg('SFP')}></label>`:'<span></span>'}</div>`;
+  const rows=L.ports.filter(q=>!portsOnlyUsed||edgesAt(n,q.id,p).length).map(q=>{const es=edgesAt(n,q.id,p),c2=portClash(n,q),vlan=vlanTag(portVlan(n,q,p))+(c2?`<span class="pvwarn" role="img" title="${esc(clashText(c2))}" aria-label="${esc(clashText(c2))}">!</span>`:'');let to='';
       if(es.length){const tr=traceEdge(es[0],p);const ends=[tr.a,tr.b].filter(h=>!(h.n===n&&h.port===q.id));to=esc(ends.map(h=>endText(h,null,p)).join(' ↔ '))+(tr.hops.length>2&&tr.hops.slice(1,-1).some(h=>h.n!==n)?` <span class="muted">via ${esc(tr.hops.slice(1,-1).filter(h=>h.n!==n).map(hopText).join(' → '))}</span>`:'');}
-      return`<div class="pprow${es.length?' used':''}" data-pport="${q.id}"><span class="ppn mono" title="${esc(q.name)}">${esc(q.sfp?q.name:String(q.num))}</span><input class="pplbl" data-plabel="${q.id}" value="${esc(n.portInfo?.[q.id]?.label||'')}" placeholder="${es.length?'Label':'Label (e.g. Desk 2.05)'}" aria-label="Label for port ${q.num}">
-        <span class="ppto">${es.length?to:'<span class="muted">free</span>'}</span>${es.length?`<button class="btn" data-ptrace="${q.id}" title="Trace this run">Trace</button>`:`<button class="btn" data-pconn="${q.id}" title="Connect this port">Connect…</button>`}</div>`;}).join('');
+      return`<div class="pprow${es.length?' used':''}" data-pport="${q.id}"><span class="ppn mono" title="${esc(q.name)}">${esc(q.sfp?q.name:String(q.num))}</span><input type="text" class="pplbl" data-plabel="${q.id}" value="${esc(n.portInfo?.[q.id]?.label||'')}" ${eg('PC 2')} aria-label="Label for port ${q.num}">
+        <span class="ppto"${es.length?` title="${to.replace(/<[^>]*>/g,'')}"`:''}>${vlan}${es.length?to:'<span class="muted">free</span>'}</span>${es.length?`<button class="btn" data-ptrace="${q.id}" title="Trace this run" aria-label="Trace the run on port ${esc(portName(n,q.id))}">Trace</button>`:`<button class="btn" data-pconn="${q.id}" title="Connect this port" aria-label="Connect… port ${esc(portName(n,q.id))}">Connect…</button>`}</div>`;}).join('');
   return`<div class="sec" id="portSec"><h4>Ports <span class="muted">(${used} of ${L.ports.length} in use)</span></h4>${ctl}${names}
     <label class="chk" style="margin:2px 0"><input type="checkbox" data-pp="onlyused"${portsOnlyUsed?' checked':''}> Only ports in use</label>
     <div class="pplist">${rows||'<p class="muted" style="margin:0">No ports in use yet. Drag a line onto a port, or use Connect….</p>'}</div>
     ${c.role==='switch'?`<button class="btn" data-pp="mkif" style="width:100%;margin-top:6px" title="One interface per port, so each port can carry its own VLAN">Make an interface for each port</button>`:''}
-    <p class="muted" style="margin:6px 0 0;font-size:11.5px">${c.role==='switch'?'Ports take their colour from the VLAN on the matching interface.':'Patch panels and jacks pass a run straight through: a line on the front and one on the back of the same port are one cable run.'}</p></div>`;}
+    <p class="muted" style="margin:6px 0 0;font-size:11.5px">${c.role==='switch'?'A port takes its colour from its VLAN: that of its interface, else the one under Port VLANs and speeds.':'Patch panels and jacks pass a run straight through: a line on the front and one on the back of the same port are one cable run.'}</p></div>`;}
 const _rpP0=renderProps;renderProps=function(){_rpP0.apply(this,arguments);const body=$('#propBody');if(!body)return;const ns=selNodes();
   if(sel.size===1&&ns.length===1&&portLayout(ns[0])&&propTab.node==='data'){const secs=[...body.querySelectorAll('.sec')];const at=$('#ifSec')||secs[0];if(at)at.insertAdjacentHTML('beforebegin',portsSection(ns[0]));else body.insertAdjacentHTML('afterbegin',portsSection(ns[0]));}};
 $('#propBody').addEventListener('change',ev=>{const t=ev.target;const n=selNodes()[0];if(!n||!t.closest('#portSec'))return;ev.stopPropagation();
-  if(t.dataset.plabel){n.portInfo=n.portInfo||{};const v=t.value.trim();if(v)n.portInfo[t.dataset.plabel]=Object.assign(n.portInfo[t.dataset.plabel]||{},{label:v});else{delete n.portInfo[t.dataset.plabel];if(!Object.keys(n.portInfo).length)delete n.portInfo;}commit();requestRender();return;}
+  if(t.dataset.plabel){n.portInfo=n.portInfo||{};const v=t.value.trim();if(v)n.portInfo[t.dataset.plabel]=Object.assign(n.portInfo[t.dataset.plabel]||{},{label:v});else{const o=n.portInfo[t.dataset.plabel];if(o)delete o.label;if(!o||!Object.keys(o).length)delete n.portInfo[t.dataset.plabel];if(!Object.keys(n.portInfo).length)delete n.portInfo;}commit();requestRender();return;}
   const f=t.dataset.pp;if(!f)return;if(f==='onlyused'){portsOnlyUsed=t.checked;renderProps();return;}
   let v=t.value;if(['ports','rows','sfp','start'].includes(f))v=Math.max(0,Math.round(+v||0));if(f==='ports')v=clamp(v,1,96);
   if(f==='ports'||f==='sfp'){const c=portCfg(n);const total=(f==='ports'?v:c.ports)+(f==='sfp'?v:c.sfp);const lost=n.kind==='shape'?pg().edges.filter(e=>[e.s,e.t].some(x=>x.id===n.id&&/^p\d+$/.test(x.port||'')&&+x.port.slice(1)>total)).length:0;
     if(lost)toast(`${lost} line${lost>1?'s':''} sat on ports that no longer exist; they now attach to the side`);}
-  if(f==='rows'&&n.kind==='shape'){n.style.rows=v;n.h=Math.max(n.h,v===2?60:44);}else n.style[f]=v;
-  if(n.kind==='shape'&&(f==='ports'||f==='sfp')){const c=portCfg(n);const cols=Math.ceil(c.ports/c.rows)+(c.sfp?Math.ceil(c.sfp/c.rows)*1.35+.7:0);n.w=Math.max(n.w,Math.round(c.lw+cols*16+12));}
+  const corners=holdCorners([n.id]);if(f==='rows'&&n.kind==='shape'){n.style.rows=v;n.h=Math.max(n.h,v===2?60:44);}else n.style[f]=v;
+  if(n.kind==='shape'&&(f==='ports'||f==='sfp')){const c=portCfg(n);const cols=Math.ceil(c.ports/c.rows)+(c.sfp?Math.ceil(c.sfp/c.rows)*1.35+.7:0);n.w=Math.max(n.w,Math.round(c.lw+cols*16+12));}corners();
   commit();requestRender();renderProps();},true);
 $('#propBody').addEventListener('click',ev=>{const b=ev.target.closest('[data-ptrace],[data-pconn],[data-pp="mkif"]');if(!b)return;const n=selNodes()[0];if(!n)return;ev.stopPropagation();
   if(b.dataset.ptrace){const es=edgesAt(n,b.dataset.ptrace,pg());if(es.length)showTrace(es[0]);return;}
   if(b.dataset.pconn){openPortConnect(n,b.dataset.pconn);return;}
-  if(b.dataset.pp==='mkif'){const L=portLayout(n);let k=0;n.ifaces=n.ifaces||[];for(const q of L.ports){const nm=portLabel(n,q.id);if(n.ifaces.some(i=>i.name===nm||i.name===q.name))continue;ifNew(n,{name:q.name,mode:q.sfp?'trunk':'access',vlans:q.sfp?'1-4094':''});k++;}
-    commit();requestRender();renderProps();toast(k?`Added ${k} interface${k>1?'s':''}; set a VLAN on each to colour its port`:'Every port already has an interface');}},true);
+  if(b.dataset.pp==='mkif'){const L=portLayout(n);let k=0,took=0;n.ifaces=n.ifaces||[];for(const q of L.ports){const nm=portLabel(n,q.id);if(n.ifaces.some(i=>i.name===nm||i.name===q.name))continue;
+      // What is known about the port already goes along: its VLANs as they are written in the port settings.
+      const own=hlPortVlans(n,q.id),set=own&&n.portInfo[q.id],trunk=own?own.trunk:q.sfp;if(own)took++;ifNew(n,{name:q.name,mode:trunk?'trunk':'access',vlan:set&&set.untagged||'',vlans:own?own.trunk?set.tagged:'':q.sfp?'1-4094':''});k++;}
+    commit();requestRender();renderProps();toast(!k?'Every port already has an interface':`Added ${k} interface${k>1?'s':''}`+(took?`. ${took===k?'They have':took+(took>1?' have':' has')} the VLANs from the port settings`:'; set a VLAN on each to colour its port'));}},true);
 // Hovering a used port row flashes its connectors on the canvas.
 $('#propBody').addEventListener('pointerover',ev=>{const r=ev.target.closest&&ev.target.closest('.pprow.used');if(!r)return;const n=selNodes()[0];if(!n)return;const es=edgesAt(n,r.dataset.pport,pg());if(es.length)flashEdges(traceEdge(es[0]).edges);});
 /* connect a port from the inspector */
-// Connect a port from the inspector: choose the other shape (those with free ports first) and,
-// when it has ports, which one (ports in use are disabled except on pass-through panels).
-function openPortConnect(n,pid){const p=pg();const rankC=o=>{const L=portLayout(o);if(!L)return 0;return L.ports.some(q=>!edgesAt(o,q.id,p).length)?2:1;};const others=p.nodes.filter(o=>o!==n&&o.kind!=='container'&&!(o.kind==='shape'&&['text','note'].includes(o.type))).sort((a,b)=>rankC(b)-rankC(a)||(a.label||kindName(a)).localeCompare(b.label||kindName(b)));
+// Can a cable of device n still be plugged in here? A socket of a switch takes one cable. Patch panels and jacks have two
+// sides: a port with the run to a wall jack can still be patched to a switch, but not to a second one.
+function portFree(o,q,n,p=pg()){const es=edgesAt(o,q.id,p);if(!es.length)return true;if(!isPassThrough(o)||es.length>1)return false;const x=nodeById(farOf(es[0],o).id,p),role=m=>portCfg(m)?.role||'';
+  return !!x&&x!==n&&!(role(x)&&role(x)===role(n))&&!(role(n)!=='switch'&&role(x)!=='switch');}
+// The port to offer on o for a cable from port pid of n: the same number when it is free, else the next free one.
+function portFor(n,pid,o,p=pg()){const L=portLayout(o),a=portOf(n,pid);if(!L)return'auto';const at=a&&!a.iface?L.ports.findIndex(q=>!q.iface&&q.num===a.num):-1,k=Math.max(0,at),q=[...L.ports.slice(k),...L.ports.slice(0,k)].find(q=>portFree(o,q,n,p));return q?q.id:'';}
+// "C-004" -> "C-005": the label of the next cable in a row of patch cords.
+const nextLabel=t=>{const m=String(t).match(/^(.*?)(\d{1,15})(\D*)$/);return m?m[1]+String(+m[2]+1).padStart(m[2].length,'0')+m[3]:'';};
+// Connect a port from the inspector: choose the other shape (first the one this device is already patched to, then those
+// with free ports) and, when it has ports, which one. The dialog stays open and offers the next free pair, so a whole
+// row of patch cords is Enter, Enter, Enter; each cable is an undo step of its own.
+function openPortConnect(n,pid){const p=pg(),free=o=>{const L=portLayout(o);return!!L&&L.ports.some(q=>portFree(o,q,n,p));},mates=o=>portLayout(o)?p.edges.filter(e=>e.s.id===n.id&&e.t.id===o.id||e.t.id===n.id&&e.s.id===o.id).length:0;const rankC=o=>!portLayout(o)?0:free(o)?2:1;
+  const others=p.nodes.filter(o=>o!==n&&o.kind!=='container'&&!(o.kind==='shape'&&['text','note'].includes(o.type))).sort((a,b)=>rankC(b)-rankC(a)||mates(b)-mates(a)||(a.label||kindName(a)).localeCompare(b.label||kindName(b)));
   if(!others.length){toast('Add something to connect to first');return;}
-  const portOpts=o=>{const L=portLayout(o);if(!L)return'<option value="auto">Nearest side</option>';return L.ports.map(q=>{const u=edgesAt(o,q.id,p).length;return`<option value="${q.id}"${u&&!isPassThrough(o)?' disabled':''}>${esc(portLabel(o,q.id))}${u?' (in use)':''}</option>`;}).join('');};
-  const d=openDialog(`Connect ${portLabel(n,pid)} on ${n.label||kindName(n)}`,`<label class="fld"><span>To</span><select id="pcTo">${others.map(o=>`<option value="${o.id}">${esc(o.label||kindName(o))}${portLayout(o)?` · ${portLayout(o).ports.length} ports`:''}</option>`).join('')}</select></label>
-    <label class="fld"><span>Port</span><select id="pcPort">${portOpts(others[0])}</select></label><label class="fld"><span>Cable label (optional)</span><input id="pcLbl" class="mono" placeholder="e.g. C-105"></label>
-    <p class="muted" style="margin:0">Or <button class="btn" id="pcPick" style="display:inline-flex">pick on the canvas</button></p>`,`<button class="btn" data-x>Cancel</button><button class="btn primary" id="pcGo">Connect</button>`,'sm');
-  const firstFree=o=>{const L=portLayout(o);if(!L)return'auto';const q=L.ports.find(q=>!edgesAt(o,q.id,p).length);return q?q.id:L.ports[0].id;};
-  const sTo=d.querySelector('#pcTo'),sP=d.querySelector('#pcPort');sP.value=firstFree(others[0]);
-  sTo.onchange=()=>{const o=nodeById(sTo.value);sP.innerHTML=portOpts(o);sP.value=firstFree(o);};
-  d.querySelector('#pcGo').onclick=()=>{const o=nodeById(sTo.value);if(!o)return;const e=makeEdge({id:n.id,port:pid},{id:o.id,port:sP.value||'auto'});const l=d.querySelector('#pcLbl').value.trim();if(l)e.label=l;p.edges.push(e);commit();closeDialog();requestRender();renderProps();toast(`Connected ${portLabel(n,pid)} → ${o.label||kindName(o)}${portOf(o,sP.value)?' · '+portLabel(o,sP.value):''}`);};
-  d.querySelector('#pcPick').onclick=()=>{closeDialog();portPick={nodeId:n.id,port:pid};sel.clear();selChanged();toast(`Click a device (or one of its ports) to connect ${portLabel(n,pid)} · Esc cancels`);};}
+  const name=o=>o.label||kindName(o),title=()=>`Connect ${portName(n,pid)} on ${name(n)}`;
+  const portOpts=o=>{const L=portLayout(o);if(!L)return'<option value="auto">Nearest side</option>';return L.ports.map(q=>{const u=edgesAt(o,q.id,p).length,open=portFree(o,q,n,p);return`<option value="${q.id}"${u&&!isPassThrough(o)?' disabled':''}>${esc(portName(o,q.id))}${u?open?' (one side in use)':' (in use)':''}</option>`;}).join('');};
+  const d=openDialog(title(),`<p id="pcMsg" role="status" style="margin:0" hidden></p><label class="fld"><span>To</span><select id="pcTo">${others.map(o=>`<option value="${o.id}">${esc(name(o))}${portLayout(o)?` · ${portLayout(o).ports.length} ports`:''}</option>`).join('')}</select></label>
+    <label class="fld"><span>Port</span><select id="pcPort"></select></label><label class="fld"><span>Cable label (optional)</span><input type="text" id="pcLbl" class="mono" placeholder="e.g. C-105"></label>
+    <p class="muted" style="margin:0">Or <button class="btn" id="pcPick" style="display:inline-flex">pick on the canvas</button></p>`,`<button class="btn" data-x id="pcEnd">Cancel</button><button class="btn primary" id="pcGo">Connect</button>`,'sm');
+  const sTo=d.querySelector('#pcTo'),sP=d.querySelector('#pcPort'),lbl=d.querySelector('#pcLbl'),go=d.querySelector('#pcGo');
+  const fill=()=>{const o=nodeById(sTo.value);sP.innerHTML=portOpts(o);const at=portFor(n,pid,o,p);if(at)sP.value=at;else sP.selectedIndex=[...sP.options].findIndex(x=>!x.disabled);go.disabled=sP.selectedIndex<0;};
+  fill();sTo.onchange=fill;
+  go.onclick=()=>{const o=nodeById(sTo.value);if(!o||!nodeById(n.id)||!sP.value)return;const e=makeEdge({id:n.id,port:pid},{id:o.id,port:sP.value});const l=lbl.value.trim();if(l)e.label=l;drawnLine(e);commit();requestRender();renderProps();
+    const done=`Connected ${portName(n,pid)} → ${name(o)}${portOf(o,sP.value)?' · '+portName(o,sP.value):''}`,L=portLayout(n).ports,k=L.findIndex(q=>q.id===pid),next=[...L.slice(k+1),...L.slice(0,k)].find(q=>portFree(n,q,o,p));
+    if(!next||!portLayout(o)||!portFor(n,next.id,o,p)){closeDialog();toast(done+(portLayout(o)?'. No free pair of ports is left':''));return;}
+    pid=next.id;fill();lbl.value=l?nextLabel(l):'';const t=title(),dlg=d.querySelector('.dlg');dlg.querySelector('header h3').textContent=t;dlg.setAttribute('aria-label',t);d.querySelector('#pcEnd').textContent='Done';
+    const msg=d.querySelector('#pcMsg');msg.hidden=false;msg.textContent=`${done}. Next: ${portName(n,pid)} → ${portName(o,sP.value)}`;if(document.activeElement===lbl)lbl.select();else go.focus();};
+  lbl.addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();go.click();}});
+  d.querySelector('#pcPick').onclick=()=>{closeDialog();portPick={nodeId:n.id,port:pid};sel.clear();selChanged();toast(`Click a device (or one of its ports) to connect ${portName(n,pid)} · Esc cancels`);};}
 // Alternative: "pick on canvas". The next click on a shape connects to the port nearest the click.
 let portPick=null;
 svg.addEventListener('pointerdown',ev=>{if(!portPick)return;ev.stopPropagation();ev.preventDefault();const h=ev.target.closest('[data-nid]');const src=nodeById(portPick.nodeId);const t=h&&nodeById(h.dataset.nid);
   if(t&&src&&t!==src){const w=toWorld(ev.clientX,ev.clientY);const L=portLayout(t);let port='auto';
     if(L){let best=null,bd=1e9;for(const q of L.ports){const pp=portPos(t,q.id);const d=Math.hypot(pp.x-w.x,pp.y-w.y)+(edgesAt(t,q.id,pg()).length&&!isPassThrough(t)?1e4:0);if(d<bd){bd=d;best=q.id;}}port=best||'auto';}
-    const e=makeEdge({id:src.id,port:portPick.port},{id:t.id,port});pg().edges.push(e);commit();requestRender();renderProps();toast(`Connected ${portLabel(src,portPick.port)} → ${t.label||kindName(t)}${L?' · '+portLabel(t,port):''}`);}
+    const e=drawnLine(makeEdge({id:src.id,port:portPick.port},{id:t.id,port}));commit();requestRender();selectOnly([src.id]);lineIsLast(e);toast(`Connected ${portName(src,portPick.port)} → ${t.label||kindName(t)}${L?' · '+portName(t,port):''}`);}
   else toast('Cancelled');portPick=null;},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&portPick){portPick=null;toast('Cancelled');}});
 document.addEventListener('pointerdown',e=>{if(portPick&&!svg.contains(e.target)){portPick=null;toast('Cancelled');}},true);
@@ -249,7 +310,7 @@ document.addEventListener('pointerdown',e=>{if(portPick&&!svg.contains(e.target)
 // Trace card: the hops of a cable run with pass-through points marked; the run's connectors are
 // highlighted on the canvas while the card is open.
 const traceEl=document.createElement('div');traceEl.id='traceCard';traceEl.hidden=true;traceEl.setAttribute('role','status');stage.appendChild(traceEl);traceEl.addEventListener('pointerdown',e=>e.stopPropagation());
-let _flashT=0;function flashEdges(es){const ids=new Set(es.map(e=>e.id));$$('#gEdges [data-eid]').forEach(g=>g.classList.toggle('trflash',ids.has(g.dataset.eid)));clearTimeout(_flashT);_flashT=setTimeout(()=>$$('#gEdges .trflash').forEach(g=>g.classList.remove('trflash')),1400);}
+let _flashT=0;function flashEdges(es){const ids=new Set(es.map(e=>e.id));$$('#gEdges [data-eid],#gFront [data-eid]').forEach(g=>g.classList.toggle('trflash',ids.has(g.dataset.eid)));clearTimeout(_flashT);_flashT=setTimeout(()=>$$('#vp .trflash').forEach(g=>g.classList.remove('trflash')),1400);}
 let traceSet=new Set();function closeTrace(){traceEl.hidden=true;if(traceSet.size){traceSet=new Set();requestRender();}}
 function showTrace(e){const p=pg();const tr=traceEdge(e,p);traceSet=new Set(tr.edges.map(x=>x.id));requestRender();
   const hops=tr.hops.map((h,i)=>`<li${h.through?' class="thru"':''}>${h.n?`<button data-trn="${h.n.id}">${esc(i===0||i===tr.hops.length-1?endText(h,i===0?tr.edges[0]:tr.edges[tr.edges.length-1],p):hopText(h))}</button>`:'<span class="muted">(loose end)</span>'}${h.through?'<small>pass-through</small>':''}</li>`).join('');
@@ -264,34 +325,41 @@ const _emTr0=edgeMarkup;edgeMarkup=function(e,p=pg(),forExport=false,z=1,hops=nu
 // Context menu: trace a cable path, or jump to a shape's ports.
 const _ocP0=openCtx;openCtx=function(x,y,hit){const sm=showMenu;showMenu=function(items,...r){showMenu=sm;const es=selEdges(),ns=selNodes();const extra=[];
   if(es.length===1&&!ns.length)extra.push({l:'Trace cable path',a:()=>showTrace(es[0])});
-  if(ns.length===1&&portLayout(ns[0]))extra.push({l:'Ports & connections…',a:()=>{openPanel('props');propTab.node='data';renderProps();setTimeout(()=>$('#portSec')?.scrollIntoView({block:'start'}),30);}});
+  if(ns.length===1&&portLayout(ns[0]))extra.push({l:'Ports & connections…',a:()=>showSection('Ports','Interface ports')});
   if(extra.length)items=[...extra,'-',...items];return sm(items,...r);};try{return _ocP0(x,y,hit);}finally{showMenu=sm;}};
 /* ---- report: cable & port map ---- */
 // Cable & port map rows: one per cable run that touches at least one port, with both ends, the
-// pass-through points between them, cable labels, the number of segments and the VLANs carried.
-function cableRows(scope='page'){const out=[];for(const p of scope==='all'?doc.pages:[pg()]){const done=new Set();
+// pass-through points between them, cable labels, the number of segments and the VLANs carried. Device, port number and
+// port label of both ends are there once more on their own (fromDev … toLabel). scope: 'page', 'all' or page numbers.
+function endParts(h,p){const q=h&&h.n&&portOf(h.n,h.port);if(!q){const t=endText(h,null,p),nm=h&&h.n?h.n.label||kindName(h.n):t;return[nm,t.startsWith(nm+' · ')?t.slice(nm.length+3):'',''];}const own=portLabel(h.n,h.port);return[h.n.label||kindName(h.n),q.name,own===q.name?'':own];}
+function cableRows(scope='page'){const out=[];for(const p of Array.isArray(scope)?scope.map(i=>doc.pages[i]):scope==='all'?doc.pages:[pg()]){const done=new Set();
     for(const e of p.edges){if(done.has(e.id))continue;const a=nodeById(e.s.id,p),b=nodeById(e.t.id,p);if(!(a&&portOf(a,e.s.port))&&!(b&&portOf(b,e.t.port)))continue;
       const tr=traceEdge(e,p);tr.edges.forEach(x=>done.add(x.id));const k=edgeNet(tr.edges[0],p);
-      out.push({page:p.name,from:endText(tr.a,null,p),via:tr.hops.slice(1,-1).map(hopText).join(' → '),to:endText(tr.b,null,p),cables:tr.edges.map(x=>x.label).filter(Boolean).join(', '),segs:tr.edges.length,vlan:k&&k.text||'',eid:e.id,pid:p.id});}}
+      out.push(Object.assign({page:p.name,from:endText(tr.a,null,p),via:tr.hops.slice(1,-1).map(hopText).join(' → '),to:endText(tr.b,null,p),cables:tr.edges.map(x=>x.label).filter(Boolean).join(', '),segs:tr.edges.length,vlan:k&&k.text||'',eid:e.id,pid:p.id},Object.fromEntries([['from',tr.a],['to',tr.b]].flatMap(([k,h])=>endParts(h,p).map((v,i)=>[k+['Dev','Port','Label'][i],v])))));}}
   return out;}
-let cableScope='page';
-function openCableMap(){const rows=cableRows(cableScope);const cols=[['from','From'],['via','Via'],['to','To'],['cables','Cables'],['vlan','VLAN'],['segs','Segments']];if(cableScope==='all')cols.unshift(['page','Page']);
-  const d=openDialog('Cable & port map',`<div class="thbar"><div class="seg" role="group" aria-label="Scope"><button data-cms="page" aria-pressed="${cableScope==='page'}">This page</button><button data-cms="all" aria-pressed="${cableScope==='all'}">All pages</button></div><span class="muted" style="flex:1">${rows.length} run${rows.length===1?'':'s'} that touch a port</span></div>
-    ${rows.length?`<div class="tbl-wrap"><table><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr data-cmr="${i}" tabindex="0">${cols.map(c=>`<td${c[0]==='vlan'||c[0]==='cables'?' class="mono"':''}>${esc(String(r[c[0]]??''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p class="muted">No lines end on a patch panel, switch or jack port yet. Add one from the “Patching & ports” library section and drag lines onto its ports.</p>'}`,
-    `<button class="btn" id="cmCsv"${rows.length?'':' disabled'}>Download CSV</button><span style="flex:1"></span><button class="btn primary" data-x>Close</button>`);
-  d.addEventListener('click',e=>{const s=e.target.closest('[data-cms]');if(s){cableScope=s.dataset.cms;openCableMap();return;}
-    const r=e.target.closest('[data-cmr]');if(r){const row=rows[+r.dataset.cmr];const pi=doc.pages.findIndex(p=>p.id===row.pid);closeDialog();if(pi!==doc.active)switchPage(pi);const ed=edgeById(row.eid);if(ed)showTrace(ed);return;}
-    if(e.target.closest('#cmCsv')){const q=csvq;const csv=[cols.map(c=>c[1]).join(','),...rows.map(r=>cols.map(c=>q(String(r[c[0]]??''))).join(','))].join('\n');
+// The columns with the parts of both ends come after the old ones, so a spreadsheet made for older files still fits.
+const CABLE_PARTS=[['fromDev','From device'],['fromPort','From port'],['fromLabel','From label'],['toDev','To device'],['toPort','To port'],['toLabel','To label']];
+// They must not be taken for an inventory (a column "… device" or "… label") when such a file is opened here.
+const _ccP0=csvColumns;csvColumns=function(H,rows){const h=H.map(x=>String(x).trim().toLowerCase());return h.includes('from')&&h.includes('to')?_ccP0(H.map(x=>/^\s*(from|to) (device|port|label)\s*$/i.test(x)?'':x),rows):_ccP0.apply(this,arguments);};
+function openCableMap(){const S=pagesOf(repPages()),rows=cableRows(S.pages),cols=[['from','From'],['via','Via'],['to','To'],['cables','Cables'],['vlan','VLAN'],['segs','Segments'],...(S.pages.length>1?[['page','Page']]:[])];
+  const d=openDialog('Cable & port map',`${scopeBar()}<p class="muted" style="margin:0">${rows.length} run${rows.length===1?'':'s'} that touch${rows.length===1?'es':''} a port</p>
+    ${rows.length?`<div class="tbl-wrap stick1"><table><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr class="click" data-row="${i}">${cols.map(c=>`<td${c[0]==='vlan'||c[0]==='cables'?' class="mono"':''}>${esc(String(r[c[0]]??''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p class="muted">No lines end on a patch panel, switch or jack port yet. Add one from the “Patching & ports” library section and drag lines onto its ports.</p>'}`,
+    `${rawList()}<button class="btn" id="cmCsv"${rows.length?'':' disabled'}>Download CSV</button>${listButtons}<button class="btn" data-x>Close</button>`,'wide');
+  onScope(d,openCableMap);onList(d,'cabling',cols,rows);
+  onRows(d,i=>{const row=rows[i];const pi=doc.pages.findIndex(p=>p.id===row.pid);closeDialog();if(pi!==doc.active)switchPage(pi);const ed=edgeById(row.eid);if(ed)showTrace(ed);});
+  d.addEventListener('click',e=>{if(e.target.closest('#cmCsv')){const q=csvq;const all=[...cols,...CABLE_PARTS],csv=[all.map(c=>c[1]).join(','),...rows.map(r=>all.map(c=>q(String(r[c[0]]??''))).join(','))].join('\n');
       const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=(doc.title||'diagram').replace(/[^\w.-]+/g,'_')+'-cable-map.csv';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}});}
 (function(){const rp=MENUS[5][1];MENUS[5][1]=()=>{const a=rp();a.push({l:'Cable & port map…',a:openCableMap});return a;};})();
 (function(){const vw=MENUS[2][1];MENUS[2][1]=()=>{const a=vw();const set=m=>()=>{pg().settings.portEnds=m;commit();requestRender();};a.push('-',{h:'Port names at line ends'},{l:'Auto (where there is room)',ck:()=>portEndsMode(pg())==='auto',a:set('auto')},{l:'Always',ck:()=>portEndsMode(pg())==='on',a:set('on')},{l:'Never',ck:()=>portEndsMode(pg())==='off',a:set('off')});return a;};})();
 const ppCSS=document.createElement('style');ppCSS.textContent=`.pplist{display:grid;gap:3px;max-height:340px;overflow:auto;margin-top:4px;padding-right:2px}
-.pprow{display:grid;grid-template-columns:34px minmax(60px,1fr) minmax(0,1.4fr) auto;gap:5px;align-items:center;font-size:12px;padding:2px 0;border-bottom:1px dashed var(--line)}.pprow .ppn{color:var(--ink-3);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pprow.used .ppn{color:var(--ok);font-weight:600}.pprow .pplbl{min-width:0;height:26px;font-size:12px}.pprow .ppto{min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.pprow .btn{height:26px;padding:0 8px;font-size:11.5px}
+.pprow{display:grid;grid-template-columns:28px minmax(0,1fr) minmax(0,1.15fr) 72px;gap:5px;align-items:center;font-size:12px;padding:2px 0;border-bottom:1px dashed var(--line)}.pprow .ppn{color:var(--ink-3);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pprow.used .ppn{color:var(--ok);font-weight:600}.pprow .pplbl{min-width:0;height:26px;font-size:12px;padding:0 5px}.pprow .ppto{min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}#propBody .pprow .btn{min-height:26px;padding:0 4px;font-size:11.5px}@media (pointer:coarse){#propBody .pprow .btn{min-height:38px}}
 #traceCard{position:absolute;z-index:6;right:12px;top:12px;width:min(320px,calc(100% - 24px));background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:8px 10px;font-size:12.5px}#traceCard[hidden]{display:none}
 #traceCard header{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#traceCard header .muted{flex:1;font-size:11.5px}#traceCard ol{margin:6px 0 0;padding-left:20px;display:grid;gap:2px}#traceCard li button{border:0;background:none;color:var(--accent-text,var(--accent));padding:2px 0;text-align:left;cursor:pointer;font-size:12.5px}
 #traceCard li small{color:var(--ink-3);margin-left:6px}#traceCard li.thru::marker{color:var(--ink-3)}
-#gEdges .trflash path:not([pointer-events="stroke"]){animation:trf .35s ease-in-out 4 alternate}@keyframes trf{to{stroke-width:6px;opacity:.55}}`;document.head.appendChild(ppCSS);
+#vp .trflash path:not([pointer-events="stroke"]){animation:trf .35s ease-in-out 4 alternate}@keyframes trf{to{stroke-width:6px;opacity:.55}}#gFront .trflash path:not([pointer-events="stroke"]){animation-name:trs}@keyframes trs{to{opacity:.25}}
+.pvtag{display:inline-block;box-sizing:border-box;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;padding:0 6px;margin-right:5px;border:1.5px solid var(--line-2);border-radius:9px;font:500 10.5px/15px var(--f-mono);white-space:nowrap;color:var(--ink);background:var(--canvas)}.pvwarn{display:inline-block;width:15px;margin-right:5px;border-radius:50%;background:var(--danger);color:#fff;font:700 11px/15px var(--f-ui);text-align:center;vertical-align:bottom}
+#gNodes .pn{display:none}${PN_AT.map((v,i)=>`#svg.pz${i} #gNodes .pn${i}`).join()}{display:inline}`;document.head.appendChild(ppCSS);
 /* ---- template: structured cabling ---- */
 // Template: structured cabling from an access switch through a patch panel to wall jacks.
 TEMPLATES.push({id:'cabling',name:'Structured cabling (switch → patch panel → wall jacks)',desc:'An access switch patched to a 24-port panel, horizontal runs to wall plates on the office floor, and the devices on each jack. Every line lands on a real port; trace any run end to end.',build(){
@@ -310,11 +378,11 @@ TEMPLATES.push({id:'cabling',name:'Structured cabling (switch → patch panel �
   const cord={style:{stroke:'#8b5cf6',sw:1.5},route:'curved'},run={style:{stroke:'#3b74e0',sw:2}};
   const sP=[1,2,3,4,5,6];const ppToJack=[[1,0,'p1'],[2,0,'p2'],[3,1,'p1'],[4,1,'p2'],[5,2,'p1'],[6,3,'p1']];
   sP.forEach(k=>link(sw,pp,Object.assign({sp:'p'+k,tp:'p'+k,label:''},cord)));
-  ppToJack.forEach(([k,j,jp])=>{const e=link(pp,J[j],Object.assign({sp:'p'+k,tp:jp,label:'H-2'+String(k).padStart(2,'0')},run));e.labelPos=.9;});
+  ppToJack.forEach(([k,j,jp])=>link(pp,J[j],Object.assign({sp:'p'+k,tp:jp,label:'H-2'+String(k).padStart(2,'0')},run)));
   link(J[0],pc,{sp:'p1',tp:'w'});link(J[0],ph,{sp:'p2',tp:'w'});link(J[1],pc2,{sp:'p1',tp:'w'});link(J[2],ap,{sp:'p1',tp:'w'});link(J[3],pr,{sp:'p1',tp:'w'});
   link(sw,core,{sp:'p25',tp:'s',label:'uplink',style:{sw:3}});
   add('s_note_basic',340,480,'Purple = patch cords in the rack, blue = horizontal runs (labelled H-2xx). Right-click a line → Trace cable path, or open Reports → Cable & port map. Switch ports are coloured by the VLAN on each interface.',{w:520,h:110});
-  return p;}});
+  routeAround(p);return p;}});
 TPL_CATS.find(x=>x[0]==='net')[2].push('cabling');
 /* ---- interface ports: keep the line's interface and the port it sits on in step ---- */
 const _ifSeen=new WeakMap();

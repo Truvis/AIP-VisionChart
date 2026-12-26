@@ -25,9 +25,9 @@ const SRV={ready:false,signedIn:false,password:true,timer:0,retry:0,sent:new Map
 // Store the link of one diagram. Other tabs keep theirs in the same place, so only this key is changed.
 function linksSave(key){let m={};try{m=JSON.parse(LS.get('patchbay.srv')||'{}')||{};}catch(_){}delete m[key];if(LINKS[key])m[key]=LINKS[key];const old=Object.keys(m);for(const k of old.slice(0,Math.max(0,old.length-40)))delete m[k];LS.set('patchbay.srv',JSON.stringify(m));}
 const srvLink=()=>doc.uid?LINKS[doc.uid]:undefined;
-// The document as it is sent. View (pan and zoom) and the session id stay out, so scrolling around is
-// not a change, and two saves of the same content are recognised as equal.
-const srvBody=()=>JSON.stringify(doc,(k,v)=>k==='view'||k==='uid'?undefined:v);
+// The document as it is sent. View (pan and zoom), the session id and the mark of the untouched examples stay out, so
+// scrolling around is not a change, and two saves of the same content are recognised as equal.
+const srvBody=()=>JSON.stringify(doc,function(k,v){return k==='view'||k==='uid'||k==='demo'&&this===doc?undefined:v;});
 // Checksum of a body, to tell whether anything changed since a revision. Not for security.
 function srvHash(s){let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677);}return(a>>>0).toString(36)+(b>>>0).toString(36)+s.length.toString(36);}
 class SrvError extends Error{constructor(status,data){super(data&&data.error||(status?`the server answered ${status}`:'the server cannot be reached'));this.status=status;this.data=data||{};}}
@@ -49,8 +49,9 @@ function srvSignIn(check=true){return new Promise(res=>{const d=openDialog('Sign
 
 /* ---------- saving ---------- */
 // The document restored at start-up has no session id yet. Give it one, and give the same one to its
-// undo steps, so undoing an edit does not look like switching to another diagram.
-function srvUid(){if(doc.uid)return;doc.uid=uid();for(const e of[...hist.undo,...hist.redo])if(e&&e.h){const o=JSON.parse(e.h);if(!o.uid){o.uid=doc.uid;e.h=JSON.stringify(o);}}hist.cur=hsnap(hist.cur);scheduleSave();}   // stored here too, or a reload would lose the link
+// undo steps, so undoing an edit does not look like switching to another diagram. Steps beyond another diagram
+// belong to a third one: with the same id its content would be saved over this one.
+function srvUid(){if(doc.uid)return;doc.uid=uid();for(const L of[hist.undo,hist.redo])for(let i=L.length-1;i>=0;i--){const e=L[i];if(!e||!e.h)continue;const o=JSON.parse(e.h);if(o.uid)break;o.uid=doc.uid;e.h=JSON.stringify(o);}hist.cur=hsnap(hist.cur);scheduleSave();}   // stored here too, or a reload would lose the link
 // Save now. auto: autosave (silent, merged in history). note: name of the version. Resolves to true when the
 // server has the content.
 const QUEUE=[];   // QUEUE[0] is on its way
@@ -97,7 +98,7 @@ const _slV0=saveLocal;saveLocal=function(){const r=_slV0.apply(this,arguments);i
 // Someone else saved in between. Each way out keeps both versions somewhere.
 function srvConflict(key,cur,note=''){if(SRV.asking||doc.uid!==key)return;SRV.asking=true;srvStatus('Changed by someone else');whenFree(()=>{if(doc.uid!==key){SRV.asking=false;srvStatus();return;}const v=cur.versions&&cur.versions[0];
   const d=openDialog('Changed by someone else',`<p style="margin:0;line-height:1.5">“${esc(cur.title)}” was saved from another browser${v?` at ${esc(new Date(v.time).toLocaleString())}`:''} (version ${cur.rev}) while you were working on an older version.</p>
-   <ul class="srvchoice"><li><b>Load theirs</b> shows their version. Yours stays in Undo.</li><li><b>Save mine as a copy</b> puts yours on the server as a separate diagram.</li><li><b>Replace theirs</b> saves yours as the newest version. Theirs stays in the version history.</li></ul>`,
+   <ul class="srvchoice"><li><b>Load theirs</b> shows their version. Yours is kept under File › Saved copies.</li><li><b>Save mine as a copy</b> puts yours on the server as a separate diagram.</li><li><b>Replace theirs</b> saves yours as the newest version. Theirs stays in the version history.</li></ul>`,
    `<button class="btn" id="cfTheirs">Load theirs</button><button class="btn" id="cfOver">Replace theirs</button><button class="btn primary" id="cfCopy">Save mine as a copy</button>`,'sm');
   const done=()=>{SRV.asking=false;closeDialog();};
   d.querySelector('#cfTheirs').onclick=()=>{done();srvOpen(cur.id,0,false);};
@@ -109,7 +110,7 @@ function srvConflict(key,cur,note=''){if(SRV.asking||doc.uid!==key)return;SRV.as
 let _srvOpening=false;
 // Every opened document is a new session with its own link; only srvOpen attaches it to the server. A
 // link inside a file is ignored: it could point at a diagram that has moved on since.
-const _odV0=openDoc;openDoc=function(d){if(d&&typeof d==='object'&&Array.isArray(d.pages)&&!_srvOpening){if(srvLink())srvSave(true);   // edits of the last two seconds, before the diagram changes
+const _odV0=openDoc;openDoc=function(d){finishText();if(d&&typeof d==='object'&&Array.isArray(d.pages)&&!_srvOpening){if(srvLink())srvSave(true);   // edits of the last two seconds, before the diagram changes
     d.uid=uid();}const r=_odV0.apply(this,arguments);srvStatus();return r;};
 // Undo and redo can lead to another diagram too. The one left behind is not saved then: on the way back it was
 // undone step by step, and that must not replace the work the server has.
@@ -117,8 +118,8 @@ const srvAround=f=>function(){const was=doc.uid;const r=f.apply(this,arguments);
 // keep: first save what is open (not after a conflict, where the user has just decided against it).
 async function srvOpen(id,rev,keep=true){try{if(keep&&srvLink()&&!await srvSave(true)&&SRV.asking)return false;const r=await srvApi('GET','/diagrams/'+id+(rev?'/versions/'+rev:''));const d=r.data;if(!d||d.app!=='patchbay')throw new Error('that is not a diagram');
     let cur=+(r.etag||'').replace(/\D/g,'');if(rev)cur=(await srvApi('GET','/diagrams/'+id+'/versions')).data.rev;
-    d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave(d.uid);_srvOpening=true;try{if(openDoc(d)===false){delete LINKS[d.uid];linksSave(d.uid);return false;}}finally{_srvOpening=false;}
-    if(!rev){const b=srvBody();SRV.sent.set(d.uid,b);LINKS[d.uid].h=srvHash(b);linksSave(d.uid);}srvStatus();toast(rev?`Version ${rev} is back as the current diagram. Undo returns to the newer one.`:'Opened '+doc.title,rev?5000:2200);if(rev)srvSave(false,`Restored version ${rev}`);return true;}
+    d.uid=uid();LINKS[d.uid]={id,rev:cur};linksSave(d.uid);const kept=keepAside();_srvOpening=true;try{if(openDoc(d)===false){delete LINKS[d.uid];linksSave(d.uid);return false;}}finally{_srvOpening=false;}roomForDrawing();
+    if(!rev){const b=srvBody();SRV.sent.set(d.uid,b);LINKS[d.uid].h=srvHash(b);linksSave(d.uid);}srvStatus();const title=doc.title;kept.then(n=>toast(rev?`Version ${rev} is back as the current diagram. Undo returns to the newer one.`:'Opened '+title+keptText(n),rev?5000:n===''?2200:6000));if(rev)srvSave(false,`Restored version ${rev}`);return true;}
   catch(e){toast('Could not open it: '+e.message,5000);return false;}}
 
 // At start-up and after signing in: is there something newer on the server than what this browser kept?
@@ -134,8 +135,8 @@ async function srvCheck(){const key=doc.uid,l=srvLink();if(!l||!SRV.signedIn)ret
 const srvSize=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
 // Diagrams on the server: open, delete (to the trash), restore, search, backup.
 async function openServer(trash=false){if(!SRV.signedIn&&!await srvSignIn())return;let list;try{list=(await srvApi('GET',trash?'/trash':'/diagrams')).data;}catch(e){toast('Could not read the list: '+e.message,5000);return;}
-  const here=srvLink()?.id;const row=x=>{const v=x.versions&&x.versions[0]||{};return`<tr data-t="${esc(x.title.toLowerCase())}"><td><b>${esc(x.title)}</b>${x.id===here?' <span class="muted">(open)</span>':''}</td><td class="mono">${esc(new Date(trash?x.deleted:x.updated).toLocaleString())}</td><td class="mono">${v.pages||''}</td><td class="mono">${v.items??''}</td><td class="mono">${x.rev}</td><td style="text-align:right;white-space:nowrap">${trash?`<button class="btn" data-srv="restore" data-id="${esc(x.id)}">Restore</button> <button class="btn danger" data-srv="purge" data-id="${esc(x.id)}">Delete for good</button>`:`<button class="btn primary" data-srv="open" data-id="${esc(x.id)}">Open</button> <button class="btn" data-srv="hist" data-id="${esc(x.id)}">History</button> <button class="btn danger" data-srv="del" data-id="${esc(x.id)}">Delete</button>`}</td></tr>`;};
-  const d=openDialog(trash?'Trash on the server':'Diagrams on the server',`<input type="text" id="srvQ" placeholder="Filter by title" aria-label="Filter by title"${list.length>8?'':' hidden'}><div class="tbl-wrap"><table><thead><tr><th>Title</th><th>${trash?'Deleted':'Changed'}</th><th>Pages</th><th>Items</th><th>Version</th><th></th></tr></thead><tbody>${list.map(row).join('')||`<tr><td colspan="6" class="muted">${trash?'The trash is empty.':'Nothing here yet. Ctrl+S saves the open diagram.'}</td></tr>`}</tbody></table></div>`,
+  const here=srvLink()?.id;const row=x=>{const v=x.versions&&x.versions[0]||{};return`<tr${trash?'':' class="click"'} data-t="${esc(x.title.toLowerCase())}"><td><b>${esc(x.title)}</b>${x.id===here?' <span class="muted">(open)</span>':''}</td><td class="mono">${esc(new Date(trash?x.deleted:x.updated).toLocaleString())}</td>${v.pages?pagesCell(v.pages):'<td></td>'}<td class="mono">${v.items??''}<span class="rowl"> items</span></td><td class="mono"><span class="rowl">version </span>${x.rev}</td><td>${trash?`<button class="btn" data-srv="restore" data-id="${esc(x.id)}">Restore</button> <button class="btn danger" data-srv="purge" data-id="${esc(x.id)}">Delete for good</button>`:`<button class="btn primary" data-tap data-srv="open" data-id="${esc(x.id)}">Open</button> <button class="btn" data-srv="hist" data-id="${esc(x.id)}">History</button> <button class="btn danger" data-srv="del" data-id="${esc(x.id)}">Delete</button>`}</td></tr>`;};
+  const d=openDialog(trash?'Trash on the server':'Diagrams on the server',`<input type="text" id="srvQ" placeholder="Filter by title" aria-label="Filter by title"${list.length>8?'':' hidden'}><div class="tbl-wrap rows"><table><thead><tr><th>Title</th><th>${trash?'Deleted':'Changed'}</th><th>Pages</th><th>Items</th><th>Version</th><th></th></tr></thead><tbody>${list.map(row).join('')||`<tr><td colspan="6" class="muted">${trash?'The trash is empty.':'Nothing here yet. Ctrl+S saves the open diagram.'}</td></tr>`}</tbody></table></div>`,
     `${trash?'<button class="btn" data-srv="back">Back to diagrams</button>':'<button class="btn" data-srv="trash">Trash</button><button class="btn" data-srv="backup">Download backup (.zip)</button>'}${SRV.password?'<button class="btn" data-srv="out">Sign out</button>':''}<span style="flex:1"></span><button class="btn" data-x>Close</button>${trash?'':'<button class="btn primary" data-srv="save">Save this diagram</button>'}`,'lg');
   const q=d.querySelector('#srvQ');q.addEventListener('keydown',e=>{if(e.key!=='Escape')e.stopPropagation();});q.oninput=()=>d.querySelectorAll('tr[data-t]').forEach(r=>r.hidden=!r.dataset.t.includes(q.value.trim().toLowerCase()));
   d.addEventListener('click',async e=>{const b=e.target.closest('[data-srv]');if(!b)return;const id=b.dataset.id,name=list.find(x=>x.id===id)?.title||'';b.disabled=true;
