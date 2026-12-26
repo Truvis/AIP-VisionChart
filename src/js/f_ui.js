@@ -135,7 +135,7 @@ $('#menubar').addEventListener('keydown',e=>{const b=e.target.closest('.mbtn');i
 $('#btnMenu').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect();const items=MENUS.flatMap(([n,f])=>[{h:n},...f().filter(i=>i!=='-'&&!i.h)]);showMenu(items,r.left,r.bottom+4);});
 // Insert a library item at the free place nearest to the centre of the view; text and sticky notes open straight into
 // label editing.
-function insertAtCenter(id){const it=LIB.find(i=>i.id===id);const n=insertFree(it);if(n&&(id==='s_text_basic'||id==='s_note_basic'))setTimeout(()=>editLabel(n),30);}
+function insertAtCenter(id){const it=LIB.find(i=>i.id===id);const n=insertFree(it);if(n&&(id==='s_text_basic'||id==='s_note_basic'))nameNew(n);}
 
 /* context menu */
 // Context menu (right-click, or long-press on touch) in three variants: connectors, shapes, or

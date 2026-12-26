@@ -19,7 +19,7 @@
   to get into the page is refused by the browser. Styles need 'unsafe-inline' because the drawing
   uses style attributes. The server build (build.py with target server) changes connect-src to 'self'.
 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-8SWKQWI005iDxkZR4MwXSK1dL90n9bJQlhEITtAzG6U='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sZnsB2NZXYrdUrFVE62rvZZdJYePdossbeaJ1luolqs='; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- Title, description and social-card metadata (text only; no external images are referenced). -->
 <title>VisionChart · offline diagrams for networks, racks, circuits and security</title>
 <meta name="description" content="VisionChart is a free, offline, single-file diagram editor for networks, homelabs, racks, structured cabling, circuits, cloud architecture and threat models. VLAN-aware, touch-friendly, with no sign-up and no network calls.">
@@ -2712,8 +2712,8 @@ svg.addEventListener('pointerup',e=>{
     case'draw':{const b=ui.drawBox&&ui.drawBox.w>8&&ui.drawBox.h>8?ui.drawBox:null;ui.drawBox=null;
       const item=tool==='zone'?LIB.find(i=>i.id==='z_zone'):LIB.find(i=>i.id===(tool==='ellipse'?'s_ellipse_basic':'s_rect_basic'));
       const n=makeNode(item,w.x,w.y);if(b){n.x=b.x;n.y=b.y;n.w=b.w;n.h=b.h;}else{const s=snapP(n.x,n.y);n.x=s.x;n.y=s.y;}
-      addNodes([n]);changed=true;setTool('select');if(tool!=='zone')setTimeout(()=>editLabel(n),30);break;}
-    case'place':{if(o.moved)break;const item=LIB.find(i=>i.id===(tool==='note'?'s_note_basic':'s_text_basic'));const n=makeNode(item,w.x,w.y);const s=snapP(n.x,n.y);n.x=s.x;n.y=s.y;addNodes([n]);changed=true;setTool('select');setTimeout(()=>editLabel(n),30);break;}
+      addNodes([n]);changed=true;setTool('select');if(tool!=='zone')nameNew(n);break;}
+    case'place':{if(o.moved)break;const item=LIB.find(i=>i.id===(tool==='note'?'s_note_basic':'s_text_basic'));const n=makeNode(item,w.x,w.y);const s=snapP(n.x,n.y);n.x=s.x;n.y=s.y;addNodes([n]);changed=true;setTool('select');nameNew(n);break;}
     case'connect':{const t=ui.target,tp=ui.targetPort;ui.preview=null;ui.target=null;ui.targetPort=null;
       if(!o.moved){if(tool==='connect')changed=tapConnect(o.from,o.viaPort&&o.ptype==='mouse',e);else if(o.viaPort)cloneDir(o.from.id,o.from.port);if(changed&&o.ptype==='touch')setTool('select');break;}
       // One line per tap on the tool: with a finger the next swipe is meant to move the view again.
@@ -2776,6 +2776,9 @@ function snapRackDevices(ids){const racks=pg().nodes.filter(n=>n.kind==='contain
 // positioned over the item and sized to the current zoom.
 const ed_=document.createElement('textarea');ed_.id='editor';ed_.hidden=true;ed_.setAttribute('aria-label','Edit label');stage.appendChild(ed_);
 // Open the in-place editor for a node, an edge label or one table cell.
+// The text field of a shape that was just made opens a moment later. When the browser is busy much may happen until then: whoever has begun
+// to type, pressed Escape, undone it or gone elsewhere is not interrupted.
+const nameNew=n=>setTimeout(()=>{if(!ui.editing&&sel.size===1&&sel.has(n.id)&&nodeById(n.id)&&!document.querySelector('.scrim'))editLabel(nodeById(n.id));},30);
 function editLabel(o,isEdge,cell){
   if(!o)return;if(!editable(o)){sayLocked(o);return;}const v=pg().view,r=stage.getBoundingClientRect(),sr=svg.getBoundingClientRect();ui.editing={id:o.id,isEdge:!!isEdge,orig:cell?o.cells[cell[0]][cell[1]]:o.label,at:performance.now(),cell};
   let x,y,w,h,fs;
@@ -3159,7 +3162,7 @@ $('#menubar').addEventListener('keydown',e=>{const b=e.target.closest('.mbtn');i
 $('#btnMenu').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect();const items=MENUS.flatMap(([n,f])=>[{h:n},...f().filter(i=>i!=='-'&&!i.h)]);showMenu(items,r.left,r.bottom+4);});
 // Insert a library item at the free place nearest to the centre of the view; text and sticky notes open straight into
 // label editing.
-function insertAtCenter(id){const it=LIB.find(i=>i.id===id);const n=insertFree(it);if(n&&(id==='s_text_basic'||id==='s_note_basic'))setTimeout(()=>editLabel(n),30);}
+function insertAtCenter(id){const it=LIB.find(i=>i.id===id);const n=insertFree(it);if(n&&(id==='s_text_basic'||id==='s_note_basic'))nameNew(n);}
 
 /* context menu */
 // Context menu (right-click, or long-press on touch) in three variants: connectors, shapes, or
@@ -4432,7 +4435,7 @@ const _ir0=invRows;invRows=()=>_ir0().filter(r=>{const n=r._p.nodes.find(x=>x.id
 // Draw a new zone around the selected shapes (with room for the zone's header) and start editing
 // its name.
 function wrapInZone(){const ns=selNodes().filter(n=>n.kind!=='container');if(!ns.length)return toast('Select shapes to wrap');const b=unionBox(ns.map(labelBox));const z=makeNode(LIB.find(i=>i.id==='z_zone'),0,0);
-  Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:'Zone'});addNodes([z]);commit();selectOnly([z.id]);setTimeout(()=>editLabel(z),30);}
+  Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:'Zone'});addNodes([z]);commit();selectOnly([z.id]);nameNew(z);}
 // Resize each selected zone to fit the shapes whose centres lie inside it. Containers at least as
 // large as the zone are ignored, so a zone never grows to wrap its own parent.
 function fitZone(){const zs=selNodes().filter(n=>n.kind==='container'&&n.type!=='rack');if(!zs.length)return toast('Select a zone');const corners=holdCorners(zs.map(z=>z.id));for(const z of zs){const zb=nodeBox(z);const kids=pg().nodes.filter(n=>n!==z&&!(n.kind==='container'&&nodeBox(n).w*nodeBox(n).h>=zb.w*zb.h)&&inside({...center(n),w:0,h:0},zb));

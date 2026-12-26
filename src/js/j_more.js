@@ -59,7 +59,7 @@ const _ir0=invRows;invRows=()=>_ir0().filter(r=>{const n=r._p.nodes.find(x=>x.id
 // Draw a new zone around the selected shapes (with room for the zone's header) and start editing
 // its name.
 function wrapInZone(){const ns=selNodes().filter(n=>n.kind!=='container');if(!ns.length)return toast('Select shapes to wrap');const b=unionBox(ns.map(labelBox));const z=makeNode(LIB.find(i=>i.id==='z_zone'),0,0);
-  Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:'Zone'});addNodes([z]);commit();selectOnly([z.id]);setTimeout(()=>editLabel(z),30);}
+  Object.assign(z,{x:Math.round(b.x-30),y:Math.round(b.y-46),w:Math.round(b.w+60),h:Math.round(b.h+76),label:'Zone'});addNodes([z]);commit();selectOnly([z.id]);nameNew(z);}
 // Resize each selected zone to fit the shapes whose centres lie inside it. Containers at least as
 // large as the zone are ignored, so a zone never grows to wrap its own parent.
 function fitZone(){const zs=selNodes().filter(n=>n.kind==='container'&&n.type!=='rack');if(!zs.length)return toast('Select a zone');const corners=holdCorners(zs.map(z=>z.id));for(const z of zs){const zb=nodeBox(z);const kids=pg().nodes.filter(n=>n!==z&&!(n.kind==='container'&&nodeBox(n).w*nodeBox(n).h>=zb.w*zb.h)&&inside({...center(n),w:0,h:0},zb));

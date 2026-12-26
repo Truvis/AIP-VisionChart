@@ -22,8 +22,9 @@ const move = async ([x, y], steps = 6) => { await page.mouse.move(x, y, { steps 
 const drag = async (from, to, during) => { await move(from); await page.mouse.down(); await move([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]); await move(to); const seen = during && await during(); await page.mouse.up(); await drawn(); return seen; };
 // So long ago that the next press is not the second one of a double click.
 const rested = (p = page) => p.waitForFunction(() => performance.now() - lastTap.t > 400).then(() => drawn(p));
-// Two presses with a frame between them, as from a hand, until the text is open: on a busy machine the second one may come too late to count.
-const twice = async (press, between = async () => {}, p = page) => { for (let i = 0; i < 6; i++) { await p.evaluate(() => selectOnly([])); await rested(p); await press(); await drawn(p); await between(); await press(); await drawn(p); await drawn(p); if (await p.evaluate(() => !!ui.editing && !document.querySelector('#editor').hidden)) return true; } return false; };
+// Two presses with a frame between them, as from a hand, until the text is open. What the test itself does between them does not count as time
+// of the hand; on a busy machine the second one may come too late all the same.
+const twice = async (press, between = async () => {}, p = page) => { for (let i = 0; i < 6; i++) { await p.evaluate(() => selectOnly([])); await rested(p); await press(); await drawn(p); await between(); await p.evaluate(() => { if (lastTap.t) lastTap.t = performance.now(); }); await press(); await drawn(p); await drawn(p); if (await p.evaluate(() => !!ui.editing && !document.querySelector('#editor').hidden)) return true; } return false; };
 const click = async q => { await page.mouse.click(...q); await drawn(); };
 const by = (q, dx, dy) => [q[0] + dx, q[1] + dy];
 const lines = () => page.evaluate(() => { const L = x => x.id ? nodeById(x.id)?.label : `${x.x},${x.y}`; return pg().edges.map(e => ({ from: L(e.s), sp: e.s.port, to: L(e.t), tp: e.t.port, label: e.label, pts: e.pts, auto: e.auto != null, pos: e.labelPos, way: edgeGeom(e).pts.map(q => [Math.round(q.x), Math.round(q.y)]), through: through(e) })); });

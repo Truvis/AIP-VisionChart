@@ -31,3 +31,14 @@ test('a drawing that nobody has moved stays in view when a panel comes or goes; 
 test('a page opened for the first time is shown whole; later it stands as it was left', async () => {
   const a = await start({ context: { viewport: { width: 1280, height: 800 } } }), p = a.page; await p.setInputFiles('#fileAny', path.join(__dirname, '..', '..', 'examples', 'homelab-example.yaml')); await p.click('#hlyGo'); await p.waitForFunction(() => doc.pages.length === 3); await inView(p);
   const i = await p.evaluate(() => doc.pages.findIndex(q => /guests/.test(q.name))); await p.evaluate(i => switchPage(i), i); await inView(p); const v = await p.evaluate(() => { Object.assign(pg().view, { x: 80, y: 60, z: 1 }); requestRender(); return [80, 60, 1]; }); await p.evaluate(() => switchPage(0)); await p.evaluate(i => switchPage(i), i); await p.waitForFunction(() => !rq); assert.deepEqual(await p.evaluate(() => [pg().view.x, pg().view.y, pg().view.z]), v); await a.close(); });
+
+test('a slow browser: the text field of a new shape does not open over what came in between', async () => {
+  const a = await start(), p = a.page; await p.click('[data-st=blank]'); await p.waitForSelector('#start', { state: 'hidden' });
+  // The moment until the field opens takes half a second.
+  await p.evaluate(() => { const s = window.setTimeout; window.setTimeout = (f, t, ...x) => s(f, t === 30 ? 500 : t, ...x); });
+  const box = async y => { await p.keyboard.press('r'); await p.mouse.move(500, y); await p.mouse.down(); await p.mouse.move(640, y + 80, { steps: 5 }); await p.mouse.up(); }, n = () => p.evaluate(() => pg().nodes.map(n => n.label));
+  await box(200); await p.keyboard.press('Escape'); await p.waitForTimeout(700); assert.equal(await p.evaluate(() => ui.editing), null); assert.equal((await n()).length, 1); await p.keyboard.press('Control+z'); assert.deepEqual(await n(), []);
+  await box(200); await p.keyboard.type('Web 01'); await p.waitForTimeout(700); assert.equal(await p.inputValue('#editor'), 'Web 01'); await p.keyboard.press('Enter'); assert.deepEqual(await n(), ['Web 01']);
+  await box(400); await p.keyboard.press('Control+z'); await p.waitForTimeout(700); assert.equal(await p.evaluate(() => ui.editing), null); assert.deepEqual(await n(), ['Web 01']);
+  // Without any of that it opens as ever.
+  await box(400); await p.waitForSelector('#editor:not([hidden])'); await p.keyboard.type('DB 01'); await p.keyboard.press('Enter'); assert.deepEqual(await n(), ['Web 01', 'DB 01']); await a.close(); });

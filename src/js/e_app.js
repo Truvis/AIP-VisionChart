@@ -623,8 +623,8 @@ svg.addEventListener('pointerup',e=>{
     case'draw':{const b=ui.drawBox&&ui.drawBox.w>8&&ui.drawBox.h>8?ui.drawBox:null;ui.drawBox=null;
       const item=tool==='zone'?LIB.find(i=>i.id==='z_zone'):LIB.find(i=>i.id===(tool==='ellipse'?'s_ellipse_basic':'s_rect_basic'));
       const n=makeNode(item,w.x,w.y);if(b){n.x=b.x;n.y=b.y;n.w=b.w;n.h=b.h;}else{const s=snapP(n.x,n.y);n.x=s.x;n.y=s.y;}
-      addNodes([n]);changed=true;setTool('select');if(tool!=='zone')setTimeout(()=>editLabel(n),30);break;}
-    case'place':{if(o.moved)break;const item=LIB.find(i=>i.id===(tool==='note'?'s_note_basic':'s_text_basic'));const n=makeNode(item,w.x,w.y);const s=snapP(n.x,n.y);n.x=s.x;n.y=s.y;addNodes([n]);changed=true;setTool('select');setTimeout(()=>editLabel(n),30);break;}
+      addNodes([n]);changed=true;setTool('select');if(tool!=='zone')nameNew(n);break;}
+    case'place':{if(o.moved)break;const item=LIB.find(i=>i.id===(tool==='note'?'s_note_basic':'s_text_basic'));const n=makeNode(item,w.x,w.y);const s=snapP(n.x,n.y);n.x=s.x;n.y=s.y;addNodes([n]);changed=true;setTool('select');nameNew(n);break;}
     case'connect':{const t=ui.target,tp=ui.targetPort;ui.preview=null;ui.target=null;ui.targetPort=null;
       if(!o.moved){if(tool==='connect')changed=tapConnect(o.from,o.viaPort&&o.ptype==='mouse',e);else if(o.viaPort)cloneDir(o.from.id,o.from.port);if(changed&&o.ptype==='touch')setTool('select');break;}
       // One line per tap on the tool: with a finger the next swipe is meant to move the view again.
@@ -687,6 +687,9 @@ function snapRackDevices(ids){const racks=pg().nodes.filter(n=>n.kind==='contain
 // positioned over the item and sized to the current zoom.
 const ed_=document.createElement('textarea');ed_.id='editor';ed_.hidden=true;ed_.setAttribute('aria-label','Edit label');stage.appendChild(ed_);
 // Open the in-place editor for a node, an edge label or one table cell.
+// The text field of a shape that was just made opens a moment later. When the browser is busy much may happen until then: whoever has begun
+// to type, pressed Escape, undone it or gone elsewhere is not interrupted.
+const nameNew=n=>setTimeout(()=>{if(!ui.editing&&sel.size===1&&sel.has(n.id)&&nodeById(n.id)&&!document.querySelector('.scrim'))editLabel(nodeById(n.id));},30);
 function editLabel(o,isEdge,cell){
   if(!o)return;if(!editable(o)){sayLocked(o);return;}const v=pg().view,r=stage.getBoundingClientRect(),sr=svg.getBoundingClientRect();ui.editing={id:o.id,isEdge:!!isEdge,orig:cell?o.cells[cell[0]][cell[1]]:o.label,at:performance.now(),cell};
   let x,y,w,h,fs;
