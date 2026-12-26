@@ -380,15 +380,16 @@ function forPanel(f){const at=propAt.doc===doc?doc.pages.findIndex(p=>p.id===pro
 for(const t of['input','change'])document.addEventListener(t,e=>{const el=e.target;if(!el.closest||!el.closest('#propBody,#ctxPop')||panelFits())return;e.stopImmediatePropagation();forPanel(()=>el.dispatchEvent(new Event(t,{bubbles:true})));},true);
 // Outside the panel only the value is stored: the browser moves the focus itself, with a finger not before the end of the tap, because
 // then the keyboard on the screen goes away and everything moves.
-window.addEventListener('pointerdown',e=>{if(!e.button)pressed=e.target;const a=openField();if(a&&!a.closest(FIELDS).contains(e.target))storeField(a);},true);
+window.addEventListener('pointerdown',e=>{pressNo++;if(!e.button)pressed=e.target;const a=openField();if(a&&!a.closest(FIELDS).contains(e.target))storeField(a);},true);
 window.addEventListener('drop',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'))finishText();},true);
 // A click only counts when the button that was pressed is still there when it is let go. Text that is finished by the press can redraw
 // that button (the tab of a page that was just renamed, a legend entry), so such parts are drawn when the press is over.
-let pressed=null;const waiting=new Map();
+let pressed=null,pressNo=0;const waiting=new Map();
 function afterPress(where,f){if(pressed&&pressed.isConnected&&pressed.closest&&pressed.closest(where))waiting.set(where,f);else f();}
 function pressOver(){pressed=null;const L=[...waiting.values()];waiting.clear();L.forEach(f=>f());}
 window.addEventListener('mousedown',e=>{if(!e.button)pressed=e.target;},true);for(const t of['click','contextmenu','keydown'])window.addEventListener(t,pressOver,true);
-for(const t of['pointerup','pointercancel'])window.addEventListener(t,()=>setTimeout(pressOver,0),true);
+// On a busy machine the timer of one press may come in the middle of the next one: that one goes on.
+for(const t of['pointerup','pointercancel'])window.addEventListener(t,()=>{const n=pressNo;setTimeout(()=>{if(n===pressNo)pressOver();},0);},true);
 function renderProps(){
   const other=!propSel||propSel.size!==sel.size||[...sel].some(id=>!propSel.has(id));if(!panelFits())leaveField();propSel=new Set(sel);propAt={doc,page:pg().id};
   const body=$('#propBody'),tabs=$('#propTabs');const ns=selNodes(),es=selEdges();let mode=ns.length?'node':es.length?'edge':'page';
@@ -635,7 +636,8 @@ function openDoc(d,keepHist){if(!d||d.app!=='patchbay'||!Array.isArray(d.pages)|
   // Shown first and stored after that: commit() starts the autosave, and a document that cannot be shown must not
   // replace the one that can. Returns false when nothing was opened.
   finishText();const before=doc;doc=d;sel.clear();try{refreshAll();}catch(err){console.warn(err);doc=before;refreshAll();toast('That diagram cannot be shown, so it was not opened. Yours is unchanged.',7000);return false;}
-  commit();requestRender();requestAnimationFrame(()=>fit());return true;}
+  // The view is set first in the next frame, so that this frame draws it, and not one more after it.
+  requestAnimationFrame(()=>fit());commit();requestRender();return true;}
 function refreshAll(){renderPages();render();renderProps();updateUndo();}
 // File > Open: read a .json chosen by the user.
 $('#fileJson').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const fr=new FileReader();fr.onload=()=>{try{replaceDoc(JSON.parse(fr.result),'Opened '+f.name);}catch(_){toast('Couldn’t read that file. Choose a .json exported from VisionChart.');}};fr.readAsText(f);});

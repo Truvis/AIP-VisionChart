@@ -131,10 +131,10 @@ function hlRole(n){const d=n.data||{};if(d.role&&HL_ROLE_SET.has(d.role))return 
 const HL_HOSTISH=new Set(['hypervisor','server','nas']);
 const hlIsGuestRole=r=>r==='vm'||r==='container';
 /* ---------- canvas: optional line width = link speed, and VLANs from switch-port settings ---------- */
-// Optional: draw each link with a width from its speed (page setting speedWidth). The style is
-// swapped for the call and restored in finally, so the document is not modified.
+// Optional: draw each link with a width from its speed (page setting speedWidth). A copy is drawn: the ways of the cables may be worked out
+// in the middle of it, and they go by the width in the document.
 const _emH0=edgeMarkup;edgeMarkup=function(e,p){const P=p||pg();const sp=e&&e.data&&e.data.speed;
-  if(sp&&P&&P.settings&&P.settings.speedWidth&&HL_SPEED_CANVAS[sp]){const o=e.style.sw;e.style.sw=HL_SPEED_CANVAS[sp];try{return _emH0.apply(this,arguments);}finally{e.style.sw=o;}}return _emH0.apply(this,arguments);};
+  if(sp&&P&&P.settings&&P.settings.speedWidth&&HL_SPEED_CANVAS[sp])return _emH0.call(this,Object.assign({},e,{style:Object.assign({},e.style,{sw:HL_SPEED_CANVAS[sp]})}),...[].slice.call(arguments,1));return _emH0.apply(this,arguments);};
 // VLANs set on a port (portInfo), a numbered one or that of an interface: untagged plus tagged.
 function hlPortVlans(n,port){if(!n||!port||!/^(p\d+|if:.+)$/.test(port))return null;const pi=n.portInfo&&n.portInfo[port];if(!pi)return null;const s=new Set();
   parseVlans(pi.untagged).forEach(v=>s.add(v));const tg=parseVlans(pi.tagged||'');tg.forEach(v=>s.add(v));if(!s.size)return null;return{set:s,trunk:tg.size>0,native:pi.untagged||''};}

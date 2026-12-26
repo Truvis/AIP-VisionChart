@@ -46,7 +46,7 @@ function portCfg(n){if(!n)return null;const s=n.style||{};
     return{mode:'if',ifs,role:'device',ports:ifs.length,rows:face&&ifs.length>8?2:1,sfp:0,order:'rows',place:face?rackPlace(n):'',top:face?rackBand(n):0,lw:face?(rackPlace(n)==='left'?rackLeftW(n):26*kk):0,x1:face?Math.max((rackPlace(n)==='left'?rackLeftW(n):26*kk)+12,n.w*(rackKind(n.type)||['srv1u','srv2u','srv4u','nas2u','ups2u','fw1u','pdu1u'].includes(n.type)?.44:.9)):0,pfx:'',sfpPfx:'',start:1,rack:face,edge:!face};}
   return null;}
 const physIfaces=n=>(n&&Array.isArray(n.ifaces)?n.ifaces:[]).filter(i=>i&&!i.parent);
-const _plCache=new WeakMap();
+let _plCache=new WeakMap();window.forgetAll=(was=>()=>{was();_plCache=new WeakMap();})(window.forgetAll);
 // Port rectangles for a node: position, size, row, number, display name and whether it is an SFP
 // cage, plus byId for lookups and the pitch (spacing). Cached per style object and keyed on every
 // input that affects the geometry, so layouts are recomputed only when something changes.
@@ -151,8 +151,13 @@ const PN_AT=[.5,.75,1,1.25,1.5,2,2.5,3,4,5,6],PN_PX=6.5;
 const _avP0=applyView;applyView=function(){_avP0.apply(this,arguments);const z=pg().view.z;PN_AT.forEach((v,i)=>svg.classList.toggle('pz'+i,z>=v-1e-6));};
 // Draw the ports: sockets in use are filled, SFP cages are drawn differently. data-port tells the editor which socket is
 // under the pointer (yc_cords.js); the empty title keeps the tooltip of the device away from the card for the port.
-function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const p=_pmNode===n?_pmPage:null;let m='',nums='';const N=portNums(n,L),at=N&&!N.out?PN_AT.findIndex(z=>N.fs*z>=PN_PX):-1;
-  for(const q of L.ports){const x=q.x-q.w/2,y=q.y-q.h/2;const es=p?edgesAt(n,q.id,p):[];const fillc=p?portColour(n,q,p,es):null;
+// The cables at all ports of a device are sorted once, not looked for again at every port. What comes out depends only on the layout, which is
+// a new one whenever a size, number or name changes, and on what stands in key (colours, and which sockets are in use). So the layout
+// carries it (pic, one for the canvas and one for pictures), and an unchanged face is not put together again.
+function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const p=_pmNode===n?_pmPage:null;let m='',nums='';const N=portNums(n,L),at=N&&!N.out?PN_AT.findIndex(z=>N.fs*z>=PN_PX):-1,by=new Map(),put=(id,e)=>{const l=by.get(id);if(!l)by.set(id,[e]);else if(l[l.length-1]!==e)l.push(e);};
+  if(p)for(const e of cablesOf(n,p))for(const[k,f]of[['s','sif'],['t','tif']])if(e[k].id===n.id){put(e[k].port,e);if(e.data?.[f])put('if:'+e.data[f],e);}
+  const cabled=L.ports.map(q=>by.get(q.id)||[]),fills=L.ports.map((q,i)=>p?portColour(n,q,p,cabled[i]):null),kind=_pmExport?'pic':'canvas',key=[st,!!p,...fills.map((f,i)=>(f||'')+(cabled[i].length?' *':''))].join('\n'),was=(L.pic||(L.pic={}))[kind];if(was&&was.key===key)return was.m;
+  for(const[i,q]of L.ports.entries()){const x=q.x-q.w/2,y=q.y-q.h/2,es=cabled[i],fillc=fills[i];
     m+=`<rect x="${r1(x)}" y="${r1(y)}" width="${r1(q.w)}" height="${r1(q.h)}" rx="${q.sfp?.4:.8}" style="fill:${fillc||'var(--d-label-bg)'};fill-opacity:${!fillc?.55:es.length?.9:.35};stroke:${st};stroke-width:${c.rack?.6:.9}"/>`;
     if(!q.sfp&&q.w>=6&&q.h>=5){const nw=q.w*.42,nh=Math.min(2,q.h*.22);m+=`<rect x="${r1(q.x-nw/2)}" y="${r1(q.dir<0?y+q.h-nh:y)}" width="${r1(nw)}" height="${r1(nh)}" style="fill:${st};stroke:none;opacity:.55"/>`;}
     if(N&&N.out)m+=`<text x="${r1(q.x)}" y="${r1(N.y(q))}" style="font:500 ${r1(N.fs)}px var(--f-mono);fill:var(--d-muted);stroke:none;text-anchor:middle">${q.num}</text>`;
@@ -160,7 +165,7 @@ function portsSVG(n,L,body){const c=L.cfg,st=col(n.style.stroke,'stroke');const 
     if(p&&!_pmExport)m+=`<rect x="${r1(x-1)}" y="${r1(y-1)}" width="${r1(q.w+2)}" height="${r1(q.h+2)}" style="fill:transparent;stroke:none" data-port="${q.id}"><title></title></rect>`;}
   // A picture keeps the numbers that can be read in it at twice its size.
   if(nums&&(_pmExport?N.fs>=2.5:at>=0))m+=`<text${_pmExport?'':` class="pn pn${at}" pointer-events="none"`} text-anchor="middle" style="font:600 ${r1(N.fs)}px var(--f-cond);fill:var(--d-text);paint-order:stroke;stroke:none;stroke-width:${r1(N.fs*.24)}px;stroke-linejoin:round">${nums}</text>`;
-  return m;}
+  L.pic[kind]={key,m};return m;}
 CUSTOM_SHAPES.add('portpanel');
 // Faceplate for portpanel shapes: body, rack ears, link LED for switches, the name band and the
 // ports.

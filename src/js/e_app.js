@@ -28,11 +28,11 @@ const svg=$('#svg'),vpG=$('#vp'),gCont=$('#gContainers'),gEdges=$('#gEdges'),gNo
 gOv.setAttribute('pointer-events','none');
 // Coalesce redraw requests into one animation frame (many model edits, one render). A request for the
 // whole page wins over requests for single items, which win over a view change.
-let rq=0,rqAll=false,rqIds=null;
-const rqFlush=()=>{rq=0;const all=rqAll,ids=rqIds;rqAll=false;rqIds=null;if(all)render();else if(ids)renderSome(ids);else renderView();};
+let rq=0,rqAll=false,rqIds=null,rqMoved=true;
+const rqFlush=()=>{rq=0;const all=rqAll,ids=rqIds,moved=rqMoved;rqAll=false;rqIds=null;rqMoved=true;if(all)render();else if(ids)renderSome(ids,moved);else renderView();};
 // requestRender(): the whole page. requestRender(ids), with an array or Set: only these items and the
-// connectors attached to them, for the frames of a drag.
-const requestRender=ids=>{if(Array.isArray(ids)||ids instanceof Set){if(!rqAll){rqIds=rqIds||new Set();for(const i of ids)rqIds.add(i);}}else rqAll=true;if(!rq)rq=requestAnimationFrame(rqFlush);};
+// connectors attached to them, for the frames of a drag. moved: they were moved and nothing else about the diagram has changed.
+const requestRender=(ids,moved)=>{if(Array.isArray(ids)||ids instanceof Set){if(!moved)rqMoved=false;if(!rqAll){rqIds=rqIds||new Set();for(const i of ids)rqIds.add(i);}}else rqAll=true;if(!rq)rq=requestAnimationFrame(rqFlush);};
 // Pan and zoom: nothing on the page changed, only the viewport moves.
 const requestView=()=>{if(!rq)rq=requestAnimationFrame(rqFlush);};
 let rqo=0;const requestOverlay=()=>{if(!rqo)rqo=requestAnimationFrame(()=>{rqo=0;renderOverlay();});};
@@ -51,40 +51,77 @@ function updateGrid(){
   else if(s.grid==='iso'){const W=g*2,H=g;pat=`<pattern id="gridPat" patternUnits="userSpaceOnUse" width="${W}" height="${H}" ${tf}><path d="M0 0L${W} ${H}M0 ${H}L${W} 0M-${W} 0L${W} ${H*2}" style="fill:none;stroke:var(--grid-major);stroke-width:${sw}"/></pattern>`;}
   $('#defs').innerHTML=pat;$('#gridRect').style.display=s.grid==='none'?'none':'';
 }
-// The elements on the canvas, per layer: item id -> { h: its markup, el: its element }. Parsing SVG and
-// laying out its text is by far the slowest part of a redraw, so an element is kept for as long as its
-// markup stays the same.
+// The elements on the canvas, per layer: item id -> { h: its markup, el: its element, look: what a connector was drawn from,
+// to: how far the element has been shifted since }. Parsing SVG and laying out its text is by far the slowest part of a
+// redraw, so an element is kept for as long as its markup stays the same.
 const drawn={cont:new Map(),edges:new Map(),nodes:new Map(),front:new Map()};
 const parseG=document.createElementNS('http://www.w3.org/2000/svg','g');
 // Turn a list of markup strings into elements (one string = one root element; '' = nothing drawn).
 function parseItems(list){parseG.innerHTML=list.map(x=>x[1]).join('');const want=list.reduce((a,x)=>a+(x[1]?1:0),0);
   if(parseG.children.length!==want)parseG.innerHTML=list.map(x=>x[1]?`<g>${x[1]}</g>`:'').join('');   // a wrapper returned several roots
   const els=[...parseG.children];let i=0;return list.map(x=>x[1]?els[i++]:null);}
-// Make layer group g show exactly items ([id, markup] in drawing order): new and changed items are
+// The place in the markup of a shape, as [from, to]: transform="translate(…)", the first one there is.
+const PLACED_AT=' transform="',placeIn=h=>{const i=h.indexOf(PLACED_AT);return i<0?null:[i+PLACED_AT.length,h.indexOf('"',i+PLACED_AT.length)];};
+// A shape that has only been moved keeps its element, too: everything in it is drawn from its own corner. Returns false when more
+// than its place is different.
+function moveEl(o,h){const a=placeIn(o.h),b=a&&placeIn(h);if(!b||a[0]!==b[0]||o.h.length-a[1]!==h.length-b[1]||o.h.slice(0,a[0])!==h.slice(0,b[0])||o.h.slice(a[1])!==h.slice(b[1]))return false;
+  let el=o.el;for(let i=h.indexOf('<',1);el&&i>0&&i<b[0];i=h.indexOf('<',i+1))el=el.firstElementChild;   // inside the group that fades it
+  if(!el||el.getAttribute('transform')!==o.h.slice(...a))return false;el.setAttribute('transform',h.slice(...b));o.h=h;return true;}
+// Shift the element of a connector for the frames of a drag. Its markup stays that of the place where it was drawn.
+function shiftEl(o,to){const x=to?Math.round(to[0]*1000)/1000:0,y=to?Math.round(to[1]*1000)/1000:0,t=x||y?`translate(${x} ${y})`:'';if(t===(o.to||''))return;o.to=t;if(!o.el)return;if(t)o.el.setAttribute('transform',t);else o.el.removeAttribute('transform');}
+// Is this item on the canvas already, or does its element only have to be moved?
+const stays=(o,it)=>{if(!o||o.h!==it[1]&&!(o.el&&it[1]&&!it[2]&&moveEl(o,it[1])))return false;shiftEl(o,it[3]);o.look=it[2];return true;};   // also when there is none any more: an old one would fit again as soon as all is back where it was
+// Make layer group g show exactly items ([id, markup, look, shift] in drawing order): new and changed items are
 // parsed in one go, the others keep their element.
-function patchLayer(g,map,items){const next=new Map(),fresh=[];
-  for(const it of items){let k=it[0];while(next.has(k))k+='~';const old=map.get(k);if(old&&old.h===it[1])next.set(k,old);else{next.set(k,null);fresh.push([k,it[1]]);}}
+function patchLayer(g,map,items){const next=new Map(),fresh=[];let same=items.length===map.size;const was=same&&map.keys();
+  for(const it of items){let k=it[0];while(next.has(k)){k+='~';_twins=true;}if(same&&was.next().value!==k)same=false;const old=map.get(k);if(stays(old,it))next.set(k,old);else{next.set(k,null);fresh.push([k,it[1],it[2]]);}}
+  if(same&&!fresh.length)return;   // the same elements in the same order
   for(const[k,o]of map)if(o.el&&!next.get(k)&&!next.has(k))o.el.remove();
-  if(fresh.length){const els=parseItems(fresh);fresh.forEach(([k,h],i)=>{const old=map.get(k),el=els[i];if(old&&old.el){if(el)old.el.replaceWith(el);else old.el.remove();}next.set(k,{h,el});});}
+  if(fresh.length){const els=parseItems(fresh);fresh.forEach(([k,h,look],i)=>{const old=map.get(k),el=els[i];if(old&&old.el){if(el)old.el.replaceWith(el);else old.el.remove();}next.set(k,{h,el,look});});}
   let at=g.firstChild;for(const o of next.values()){if(!o.el)continue;if(o.el===at)at=at.nextSibling;else g.insertBefore(o.el,at);}
   map.clear();for(const[k,o]of next)map.set(k,o);}
 // Full redraw of the active page, then everything that depends on it (overlay, minimap, status
 // bar, and renderExtras from later modules when defined).
-function render(){_canvas=null;canvasRect();
-  docRev++;const p=pg();if(_cables.doc!==doc||!_cables.pages.has(p.id))noteCables(p);applyView();const sp=sceneItems(p,false,p.view.z);patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);patchLayer(gFront,drawn.front,sp.front);
+function render(){const kept=_kept;_kept=null;_canvas=null;canvasRect();
+  docRev++;const p=pg();if(_cables.doc!==doc||!_cables.pages.has(p.id))noteCables(p);applyView();const rest=restOf(p),sp=sceneItems(p,false,p.view.z,kept);_twins=false;patchLayer(gCont,drawn.cont,sp.cont);patchLayer(gEdges,drawn.edges,sp.edges);patchLayer(gNodes,drawn.nodes,sp.nodes);patchLayer(gFront,drawn.front,sp.front);standAt(p,null,rest);
   _mmDirty=true;_mmFresh=false;for(const f of[renderOverlay,renderMinimap,updateStatus,typeof renderExtras==='function'?renderExtras:null])try{if(f)f();}catch(err){console.warn(err);}   // the drawing itself stays usable
 }
+/* While shapes are dragged nothing about the diagram changes but where they are. What moves as a whole keeps its elements then:
+   making, reading and laying out its markup in every frame made dragging a full rack slow. A shape is drawn from its own corner, so
+   only its place changes. The markup of a connector holds places on the page, so its element is shifted until the full redraw at the
+   end of the drag, but only when everything it is drawn from (_look in d_core.js) lies as it did, just elsewhere.
+   One more thing depends on where a shape is: a zone gives it a VLAN, and with it colours, texts and whether it is hidden, also to
+   connectors far away from it. When a shape comes into a zone or leaves one, all is drawn anew. */
+// _twins: two items have the same id, so what is known about one may belong to the other.
+let _kept=null,_stand=null,_twins=false;
+// Where all shapes stood when the canvas was drawn. ids: only these items (and their connectors) are up to date; null: the page is.
+// rest: tags, settings and layers before the drawing. The list of VLANs is completed when somebody asks for it, without a redraw or in the middle of one.
+function standAt(p,ids,rest){_stand={p,ids,rest,nodes:p.nodes.slice(),at:p.nodes.map(n=>[n.x,n.y])};}
+const restOf=p=>JSON.stringify([doc.tagGroups,p.settings,p.layers]);
+// Have these items only moved since then, with every shape in the same zones as before and the rest as it was?
+function onlyMoved(p,ids,was,rest){const L=p.nodes;if(!was||was.p!==p||was.nodes.length!==L.length||was.ids&&[...ids].some(i=>!was.ids.has(i))||was.rest!==rest)return false;const Z=[];for(let i=0;i<L.length;i++){if(was.nodes[i]!==L[i])return false;if(L[i].kind==='container')Z.push([i,nodeBox(L[i])]);}if(!Z.length)return true;
+  const moved=L.map((n,i)=>n.x!==was.at[i][0]||n.y!==was.at[i][1]);for(let i=0;i<L.length;i++)for(const[j,b]of Z){if(i===j||!moved[i]&&!moved[j])continue;const n=L[i],z=L[j],c=center(n),q={x:c.x,y:c.y,w:0,h:0},r={x:q.x-n.x+was.at[i][0],y:q.y-n.y+was.at[i][1],w:0,h:0},a={x:b.x-z.x+was.at[j][0],y:b.y-z.y+was.at[j][1],w:b.w,h:b.h};if(inside(q,b)!==inside(r,a))return false;}
+  return true;}
+// How far the places in one list lie from those in another, [dx, dy], or null when it is not the same for all of them.
+function shiftOf(P,Q){if(P.length!==Q.length)return null;const dx=P[0]-Q[0],dy=P[1]-Q[1];for(let i=0;i<P.length;i+=2)if(!(Math.abs(P[i]-Q[i]-dx)<1e-6&&Math.abs(P[i+1]-Q[i+1]-dy)<1e-6))return null;return[dx,dy];}
+// The items of page p as they are on the canvas, for sceneItems() and renderSome(): each function returns [id, markup, look, shift], or null
+// when the item has to be drawn.
+function keptItems(p){const part=(map,k,e,front)=>{const o=map.get(k),l=o&&o.look;if(!l)return null;const g=drawnGeom(e,p),now=lookOf(g,front?cutsAt(e,p):null,l.label?labelSpot(e,p,g):null),by=now.rest===l.rest?shiftOf(now.at,l.at):null;return by&&[k,o.h,l,by];};
+  return{shape(n){const o=(n.kind==='container'?drawn.cont:drawn.nodes).get(n.id),at=o&&!badgeRow(n,p)&&placeIn(o.h);if(!at)return null;const i=o.h.indexOf(')',at[0]);return i<at[1]?[n.id,o.h.slice(0,at[0])+`translate(${r1(n.x)} ${r1(n.y)}`+o.h.slice(i)]:null;},
+    line:e=>part(drawn.edges,e.id,e),under:e=>part(drawn.edges,e.id+' under',e,true),
+    cord(e){const b=part(drawn.front,e.id+' text',e,true),a=b&&part(drawn.front,e.id,e,true);return a&&[a,b];}};}
 // Redraw only the given items and the connectors attached to them. Used while dragging; what depends
 // on the rest of the page (VLAN colours from the zone a shape is over, legend, overview map) catches
 // up with the full redraw when the drag ends. Line jumps depend on every connector, so pages that
-// show them are redrawn in full.
-function renderSome(ids){const p=pg();if(p.settings.jumps||ids.size>p.nodes.length/2){render();return;}applyView();_ends.p=null;const cont=[],nodes=[],edges=[],front=[];
-  for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p)){(n.kind==='container'?cont:nodes).push([id,itemMarkup(n,p,false)]);if(drawn.front.has(id+' name'))front.push([id+' name',faceName(n,p)?.markup||'']);}}
+// show them are redrawn in full, and so is a page of which more than half moves, for the ways and labels that this changes. moved: see requestRender().
+function renderSome(ids,moved){const p=pg(),was=_stand,rest=restOf(p),kept=moved&&!_twins&&!p.settings.jumps&&onlyMoved(p,ids,was,rest)?keptItems(p):null;_stand=null;
+  if(p.settings.jumps||ids.size>p.nodes.length/2){_kept=kept;render();return;}applyView();_ends.p=null;endsAt('',p);const cont=[],nodes=[],edges=[],front=[],z=p.view.z;try{
+  for(const id of ids){const n=nodeById(id,p);if(n&&visible(n,p)){(n.kind==='container'?cont:nodes).push(kept&&kept.shape(n)||[id,itemMarkup(n,p,false)]);if(drawn.front.has(id+' name'))front.push([id+' name',faceName(n,p)?.markup||'']);}}
   for(const e of p.edges)if((ids.has(e.id)||(e.s.id&&ids.has(e.s.id))||(e.t.id&&ids.has(e.t.id)))&&visible(e,p)){const top=inFront(e,p);if((top?drawn.edges:drawn.front).has(e.id)){render();return;}   // it has just been plugged in or out: another layer
-      const sunk=top&&sunkWay(e,p);if(drawn.edges.has(e.id+' under')!==sunk){render();return;}if(sunk)edges.push(frontItem(e,'under',p,false,p.view.z));   // the same when a shape begins to cover it
-      if(top)front.push(frontItem(e,'line',p,false,p.view.z),frontItem(e,'text',p,false,p.view.z));else edges.push([e.id,itemMarkup(e,p,false,p.view.z)]);}
-  for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes],[drawn.front,front]]){const ch=list.filter(([k,h])=>map.has(k)&&map.get(k).h!==h);if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i]});});}
-  renderOverlay();}
+      const sunk=top&&sunkWay(e,p);if(drawn.edges.has(e.id+' under')!==sunk){render();return;}   // the same when a shape begins to cover it
+      if(top)front.push(...kept&&kept.cord(e)||frontPair(e,p,false,z,null));else{_look=null;edges.push(kept&&kept.line(e)||[e.id,itemMarkup(e,p,false,z),_look]);}if(sunk)edges.push(kept&&kept.under(e)||frontItem(e,'under',p,false,z,null));}}finally{_ends.p=null;}
+  for(const[map,list]of[[drawn.cont,cont],[drawn.edges,edges],[drawn.nodes,nodes],[drawn.front,front]]){const ch=list.filter(it=>map.has(it[0])&&!stays(map.get(it[0]),it));if(!ch.length)continue;const els=parseItems(ch);ch.forEach(([k,h,look],i)=>{const o=map.get(k);if(o.el&&els[i])o.el.replaceWith(els[i]);else{requestRender();return;}map.set(k,{h,el:els[i],look});});}
+  if(moved)standAt(p,ids,rest);renderOverlay();}
 // Where the canvas is and whether the overview map is on screen. Asking the browser right after the content has
 // moved makes it lay out the whole page first (40 ms per frame with 1000 shapes in WebKit), so the answer is
 // kept until something can have changed it.
@@ -112,6 +149,9 @@ const HTAG='\uE000vc'+Math.random().toString(36).slice(2,8)+':',HBIG=new Map(),H
 // JSON.stringify replacer for history entries: drops view state and swaps any string over 32 KB
 // (images as data: URLs) for a token, keeping the real string once in HBIG / HREF.
 function hrep(k,v){if(k==='view')return undefined;if(typeof v==='string'&&v.length>32768){let id=HBIG.get(v);if(id===undefined){id=HTAG+(hbigN++);HBIG.set(v,id);HREF.set(id,v);}return id;}return v;}
+// One shape, or connector, as a string. JSON.stringify alone is many times faster than with a function that is asked about every value, and
+// writes the same as long as nothing is in it that hrep would change: a string that long, or something called "view".
+const hjson=x=>{if(x&&typeof x.src==='string'&&x.src.length>32768)return JSON.stringify(x,hrep);const t=JSON.stringify(x);return t&&(t.length>32768||t.includes('"view":'))?JSON.stringify(x,hrep):t;};
 // JSON.parse reviver: turns a token back into the stored big string.
 const hrev=(k,v)=>typeof v==='string'&&v.charCodeAt(0)===0xE000&&v.startsWith(HTAG)?(HREF.get(v)??v):v;
 // Build a history entry for the current document, reusing every string that is unchanged since
@@ -123,7 +163,7 @@ function hsnap(prev){prev=prev&&typeof prev==='object'?prev:null;const keep=(s,o
   // Per page: the page JSON without its nodes and edges, then one JSON string per node and per edge
   // (id list plus string list), each reused from the previous entry when identical.
   const P=doc.pages.map(p=>{const o=pp.get(p.id);const ph=JSON.stringify(p,function(k,v){return this===p&&(k==='nodes'||k==='edges')?[]:hrep(k,v);});
-    const part=(arr,oi,os)=>{const m=new Map();if(oi)for(let i=0;i<oi.length;i++)m.set(oi[i],os[i]);const ids=[],strs=[];for(const x of arr||[]){const t=JSON.stringify(x,hrep);ids.push(x&&x.id);strs.push(keep(t,m.get(x&&x.id)));}return[ids,strs];};
+    const part=(arr,oi,os)=>{const m=new Map();if(oi)for(let i=0;i<oi.length;i++)m.set(oi[i],os[i]);const ids=[],strs=[];for(const x of arr||[]){const t=hjson(x);ids.push(x&&x.id);strs.push(keep(t,m.get(x&&x.id)));}return[ids,strs];};
     const[Ni,N]=part(p.nodes,o&&o.Ni,o&&o.N),[Ei,E]=part(p.edges,o&&o.Ei,o&&o.E);return{id:p.id,h:keep(ph,o&&o.h),Ni,N,Ei,E};});
   return{h:keep(dh,prev&&prev.h),P,a:doc.active};}
 // True when two history entries describe the same document (used to skip no-op commits).
@@ -355,7 +395,7 @@ function renderOverlay(){
 }
 
 /* ---------- minimap ---------- */
-let mmBox=null,_mmDirty=true,_mmFresh=false,_mmBounds=null,_mmNodes='';
+let mmBox=null,_mmDirty=true,_mmFresh=false,_mmBounds=null,_mmNodes=[];
 // Narrow or low: panels that lie on the drawing keep out of its way there.
 const smallWindow=()=>innerWidth<=760||innerHeight<=800;
 const mapBounds=()=>{if(!_mmFresh){_mmFresh=true;_mmBounds=pageBounds(pg());}return _mmBounds;};
@@ -367,13 +407,16 @@ function mapIdle(){if(!smallWindow())return false;const b=mapBounds(),v=pg().vie
 // while the minimap is hidden.
 function renderMinimap(){const mm=$('#mm'),frame=$('#minimap');if(mm&&!frame.hidden){const idle=mapIdle();if(idle!==frame.classList.contains('idle')){frame.classList.toggle('idle',idle);_canvas=null;}}
   if(!mm||!canvasRect().map)return;const p=pg();if(!mm.firstChild)mm.innerHTML='<g></g><g></g>';
-  if(_mmDirty){_mmDirty=false;let m='';for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
-      m+=`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`);}
-    if(m!==_mmNodes){_mmNodes=m;mm.firstChild.innerHTML=m;}}
+  if(_mmDirty){_mmDirty=false;const M=[];for(const n of p.nodes){if(!visible(n,p))continue;const bb=nodeBox(n);const c=n.kind==='container'?(n.style.color||'#64748b'):n.kind==='icon'?n.style.color:n.kind==='iso'?n.style.fill:'var(--d-stroke)';
+      M.push(`<rect x="${r1(bb.x)}" y="${r1(bb.y)}" width="${r1(bb.w)}" height="${r1(bb.h)}" `+(n.kind==='container'?`vector-effect="non-scaling-stroke" style="fill:${c};fill-opacity:.08;stroke:${c};stroke-width:1"/>`:`style="fill:${c};fill-opacity:.7"/>`));}
+    mapBoxes(mm.firstChild,M);}
   const b=mapBounds();const r=canvasRect();const v=p.view;
   const vb={x:-v.x/v.z,y:-v.y/v.z,w:r.width/v.z,h:r.height/v.z};const all=unionBox([b||vb,vb]);const pad=40;mmBox={x:all.x-pad,y:all.y-pad,w:all.w+pad*2,h:all.h+pad*2};
   mm.setAttribute('viewBox',`${r1(mmBox.x)} ${r1(mmBox.y)} ${r1(mmBox.w)} ${r1(mmBox.h)}`);mm.setAttribute('preserveAspectRatio','xMidYMid meet');
   mm.lastChild.innerHTML=`<rect x="${r1(vb.x)}" y="${r1(vb.y)}" width="${r1(vb.w)}" height="${r1(vb.h)}" vector-effect="non-scaling-stroke" style="fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5"/>`;}
+// Mostly one shape has moved or none: only its box is drawn again.
+function mapBoxes(g,M){const was=_mmNodes,now=M.length===was.length&&g.children.length===M.length?M.flatMap((m,i)=>m===was[i]?[]:[i]):null;_mmNodes=M;if(!now||now.length>M.length/2){g.innerHTML=M.join('');return;}
+  if(!now.length)return;parseG.innerHTML=now.map(i=>M[i]).join('');const at=now.map(i=>g.children[i]);[...parseG.children].forEach((e,k)=>at[k].replaceWith(e));}
 // Click or drag in the minimap to move the view there.
 (function(){const el=$('#minimap');let dragging=false;const go=ev=>{if(!mmBox)return;const r=el.getBoundingClientRect();const s=Math.max(mmBox.w/r.width,mmBox.h/r.height);const ox=(r.width-mmBox.w/s)/2,oy=(r.height-mmBox.h/s)/2;
   const wx=mmBox.x+(ev.clientX-r.left-ox)*s,wy=mmBox.y+(ev.clientY-r.top-oy)*s;const sr=svg.getBoundingClientRect(),v=pg().view;v.x=sr.width/2-wx*v.z;v.y=sr.height/2-wy*v.z;requestView();};
@@ -560,7 +603,7 @@ function dragTo(e,w){
       for(const id of op.ids){const n=nodeById(id);n.x=op.orig[id].x+dx;n.y=op.orig[id].y+dy;}
       for(const id in op.eorig){const ed=edgeById(id),o=op.eorig[id];ed.pts=o.pts.map(q=>({x:q.x+dx,y:q.y+dy}));if(!ed.s.id)ed.s={x:o.s.x+dx,y:o.s.y+dy};if(!ed.t.id)ed.t={x:o.t.x+dx,y:o.t.y+dy};}
       for(const[ed,pts,f]of op.ecorner)ed.pts=f(pts,dx,dy);
-      requestRender([...op.ids,...Object.keys(op.eorig)]);break;}
+      requestRender([...op.ids,...Object.keys(op.eorig)],true);break;}
     case'edgemove':{const dx=Math.round(w.x-op.w0.x),dy=Math.round(w.y-op.w0.y);const ed=edgeById(op.eid);ed.s={x:op.orig.s.x+dx,y:op.orig.s.y+dy};ed.t={x:op.orig.t.x+dx,y:op.orig.t.y+dy};ed.pts=op.orig.pts.map(q=>({x:q.x+dx,y:q.y+dy}));requestRender([ed.id]);break;}
     case'resize':{const n=nodeById(op.id),o=op.o;const c={x:o.x+o.w/2,y:o.y+o.h/2};const q=rotPt(w,c,-o.rot);let lx=q.x-c.x,ly=q.y-c.y;
       let x1=-o.w/2,y1=-o.h/2,x2=o.w/2,y2=o.h/2;const h=op.h;

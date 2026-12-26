@@ -119,8 +119,9 @@ function openNote(){const s=showSection('Details'),t=s&&s.querySelector('[data-k
 function propsLater(){if(propsDirty)return;propsDirty=true;queueMicrotask(()=>{if(propsDirty){propsDirty=false;renderProps();}});}
 const _cmZp0=commit;commit=function(){if(document.getElementById('tagSec'))try{syncVlans();}catch(_){}const r=_cmZp0.apply(this,arguments);propsLater();return r;};
 // Position, size, angle and the tick box for the details change before anything is recorded: they follow with every frame.
-const LIVE_FIELDS=['x','y','w','h','rot','data.show'].map(k=>`#propBody [data-s="n"][data-k="${k}"]`).join();
-function followFields(){const L=sel.size?$$(LIVE_FIELDS):[];if(!L.length)return;const ns=selNodes();for(const el of L){if(el.type==='checkbox'){el.checked=detailsShown(ns);continue;}const v=common(ns,el.dataset.k);if(v!==undefined)putValue(el,String(v));}}
+// They are looked for in the panel alone, because the canvas has thousands of parts.
+const LIVE_FIELDS=['x','y','w','h','rot','data.show'].map(k=>`[data-s="n"][data-k="${k}"]`).join();
+function followFields(){const box=sel.size&&$('#propBody'),L=box?[...box.querySelectorAll(LIVE_FIELDS)]:[];if(!L.length)return;const ns=selNodes();for(const el of L){if(el.type==='checkbox'){el.checked=detailsShown(ns);continue;}const v=common(ns,el.dataset.k);if(v!==undefined)putValue(el,String(v));}}
 const _rndZp0=render;render=function(){const r=_rndZp0.apply(this,arguments);followFields();return r;};
 const _rndsZp0=renderSome;renderSome=function(){const r=_rndsZp0.apply(this,arguments);followFields();return r;};
 // A field that is left without a change of the diagram ("abc" as a width) goes back to the real value.

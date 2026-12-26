@@ -54,54 +54,87 @@ function cordLabels(p){if(_spots.p===p&&_spots.rev===docRev)return _spots.by;con
 let _moving=null;
 // Boxes sorted into squares, so that a new one is compared only with those around it.
 function boxBag(size=64){const M=new Map(),c=v=>Math.floor(v/size);return{add(b){for(let i=c(b.x),I=c(b.x+b.w);i<=I;i++)for(let j=c(b.y),J=c(b.y+b.h);j<=J;j++){const k=i*65536+j,l=M.get(k);if(l)l.push(b);else M.set(k,[b]);}},
-    some(b,m,f){for(let i=c(b.x-m),I=c(b.x+b.w+m);i<=I;i++)for(let j=c(b.y-m),J=c(b.y+b.h+m);j<=J;j++){const l=M.get(i*65536+j);if(l)for(const o of l)if(f(o))return true;}return false;}};}
+    some(b,m,f){for(let i=c(b.x-m),I=c(b.x+b.w+m);i<=I;i++)for(let j=c(b.y-m),J=c(b.y+b.h+m);j<=J;j++){const l=M.get(i*65536+j);if(l)for(const o of l)if(f(o))return true;}return false;},
+    // Does one of them touch b, or come closer than g? With blanks, blanking panels do not count.
+    hit(b,g,blanks){for(let i=c(b.x-g),I=c(b.x+b.w+g);i<=I;i++)for(let j=c(b.y-g),J=c(b.y+b.h+g);j<=J;j++){const l=M.get(i*65536+j);if(l)for(let k=0;k<l.length;k++)if(boxesHit(b,l[k],g)&&!(blanks&&l[k].blank))return true;}return false;},
+    // How many of them touch b?
+    count(b){const S=new Set();for(let i=c(b.x),I=c(b.x+b.w);i<=I;i++)for(let j=c(b.y),J=c(b.y+b.h);j<=J;j++){const l=M.get(i*65536+j);if(l)for(const o of l)if(boxesHit(b,o,0))S.add(o);}return S.size;}};}
 // Do two boxes touch, or come closer than g?
 const boxesHit=(a,b,g=1.5)=>a.x<b.x+b.w+g&&a.x+a.w+g>b.x&&a.y<b.y+b.h+g&&a.y+a.h+g>b.y;
 // Numbers and texts as one short key. Two sums, so that different lists do not get the same key by chance.
-function sumOf(){let a=17,b=5381;const i=v=>{a=Math.imul(a^v,16777619);a^=a>>>15;b=Math.imul(b+v|0,48271)^(b>>>13);},n=v=>i(Math.round(v*50)|0),o={n,add:f=>{i(f.a);i(f.b);},box:(q,x,y)=>{n(q.x-x);n(q.y-y);n(q.w);n(q.h);return o;},t:s=>{s=String(s);n(s.length);for(let k=0;k<s.length;k++)i(s.charCodeAt(k));return o;},get sum(){return{a,b};},get key(){return a+' '+b;}};return o;}
-// The form of a way, wherever it lies.
-const formOf=g=>{if(!g.form){const s=sumOf(),q=g.pts[0];for(const o of g.pts){s.n(o.x-q.x);s.n(o.y-q.y);}g.form=s.sum;}return g.form;};
+function sumOf(){const S=new Int32Array([17,5381]),i=v=>{const a=Math.imul(S[0]^v,16777619),b=S[1];S[0]=a^a>>>15;S[1]=Math.imul(b+v|0,48271)^(b>>>13);},n=v=>{i(Math.round(v*50)|0);return o;},o={n,add:f=>{i(f.a);i(f.b);return o;},box:(q,x,y)=>{n(q.x-x);n(q.y-y);n(q.w);n(q.h);return o;},t:s=>{s=String(s);n(s.length);for(let k=0;k<s.length;k++)i(s.charCodeAt(k));return o;},get sum(){return{a:S[0],b:S[1]};},get key(){return S[0]+' '+S[1];}};return o;}
+// Boxes as columns, each with a point (x, y) and two numbers (f, g) that say what it is: every bundle goes through all of them.
+// p and q say the same by the exact place (partOf); in the frames of a drag nobody asks for them.
+const pile=()=>({x1:[],y1:[],x2:[],y2:[],x:[],y:[],f:[],g:[],of:[],p:[],q:[]}),onPile=(L,x1,y1,x2,y2,x,y,f,g)=>{L.x1.push(x1);L.y1.push(y1);L.x2.push(x2);L.y2.push(y2);L.x.push(x);L.y.push(y);L.f.push(f);L.g.push(g);L.of.push(null);},
+  boxOnPile=(L,b)=>{if(!_moving){const e=exactly(b.x,b.y,b.w,b.h,b.blank?1:0);L.p.push(e[0]);L.q.push(e[1]);}onPile(L,b.x,b.y,b.x+b.w,b.y+b.h,b.x,b.y,(Math.round(b.w*50)|0)*2+(b.blank?1:0),Math.round(b.h*50)|0);};
+// Numbers as two sums, to the last digit.
+const _bits=new Float64Array(1),_words=new Int32Array(_bits.buffer);
+function exactly(...N){let a=17,b=5381;for(const v of N){_bits[0]=v;for(const w of[_words[0],_words[1]]){a=Math.imul(a^w,16777619);a^=a>>>15;b=Math.imul(b+w|0,48271)^(b>>>13);}}return[a,b];}
+// What of a pile reaches into R, without what belongs to G, in its order and as seen from (x, y): added to the sum s.
+function sumNear(s,L,R,G,x,y){let a=17,b=5381,n=0;const{x1,y1,x2,y2,of}=L;for(let i=0;i<x1.length;i++){if(x1[i]>R.x2||x2[i]<R.x1||y1[i]>R.y2||y2[i]<R.y1||of[i]===G)continue;const p=Math.imul(Math.round((L.x[i]-x)*50),-1640531535)^L.f[i],q=Math.imul(Math.round((L.y[i]-y)*50),-2048144789)^L.g[i];
+    a=Math.imul(a^p,16777619);a^=a>>>15;a=Math.imul(a^q,16777619);a^=a>>>15;b=Math.imul(b+q|0,48271)^(b>>>13);b=Math.imul(b+p|0,48271)^(b>>>13);n++;}s.add({a,b}).n(n);}
+// The form of a way, wherever it lies. no: every way has a number of its own.
+let _forms=0;
+const formOf=g=>{if(!g.form){const s=sumOf(),q=g.pts[0];for(const o of g.pts){s.n(o.x-q.x);s.n(o.y-q.y);}g.form=s.sum;g.form.no=++_forms;}return g.form;};
 // Places that were found before: a bundle whose surroundings are the same as then gets the same places again, wherever on
 // the page it is now. That is what makes typing a label, or dragging a rack, on a page with hundreds of cables quick.
 const _found=new Map();
+// A bundle has many others around it, and with every letter that is typed into one label the surroundings of all of them change. Most of
+// them would find the same places again. So the last search of each bundle is kept with all that it depended on: the cables themselves (own), and what
+// lies in the area in which it has looked (asked): shapes, labels and cables (all). While that is the same, so is what it found.
+const _searched=new Map();
+const noBox=()=>({x1:1e9,y1:1e9,x2:-1e9,y2:-1e9}),widen=(B,b)=>{if(b.x<B.x1)B.x1=b.x;if(b.y<B.y1)B.y1=b.y;if(b.x+b.w>B.x2)B.x2=b.x+b.w;if(b.y+b.h>B.y2)B.y2=b.y+b.h;};
+// What of a pile lies in this area, or up to 4 px beside it, in its order and by its exact place, as one sum.
+function partOf(L,B){let a=17,b=5381,n=0;for(let i=0;i<L.x1.length;i++)if(L.x1[i]<B.x2+4&&L.x2[i]>B.x1-4&&L.y1[i]<B.y2+4&&L.y2[i]>B.y1-4){a=Math.imul(a^L.p[i],16777619);a^=a>>>15;b=Math.imul(b+L.q[i]|0,48271)^(b>>>13);n++;}return[a,b,n];}
 const flagLine=(e,p)=>{const d=shownData(e,p);return flagText([...String(e.label||'').split('\n'),d.proto,d.attack].filter(Boolean).join(' · '));};
-const findSpots=holding(function(p,by){const P=planOf(p),L=[],ways=[],moves=e=>!_moving||_moving.ids.has(e.id)||_moving.ids.has(e.s.id)||_moving.ids.has(e.t.id),box=(x,y,w,h)=>({x:x-w/2,y:y-h/2,w,h});
+const findSpots=holding(function(p,by){if(!p.edges.some(isPlugged))return by;const P=planOf(p),L=[],ways=[],lines=pile(),around=pile(),taken=pile(),moves=e=>!_moving||_moving.ids.has(e.id)||_moving.ids.has(e.s.id)||_moving.ids.has(e.t.id),box=(x,y,w,h)=>({x:x-w/2,y:y-h/2,w,h});
   const lies=(o,k)=>{const q=pointAt(o.g,o.e.labelPos??.5);return{x:q.x,y:q.y,k:k===1?undefined:k,at:box(q.x,q.y,o.z.w*k,o.z.h*k)};},settle=(o,s)=>{let v=s;if(o.hand){v=lies(o,s.flag?s.flag.fs/(o.e.style.fs||11):s.k||1);v.as=s;}v.for=o.W.g;v.z=o.z;by.set(o.e.id,v);};
   for(const e of p.edges){if(!isPlugged(e)||e[WAY]||!moves(e))continue;const was=by.get(e.id);by.delete(e.id);if(!P.ways.has(e.id)||tagHidden(e,p))continue;const W=wayOf(e,p),z=cableLabel(e,p),o={e,z,g:W.g.pts,W,a:W.a,b:W.b,hand:e.labelPos!=null&&e.labelPos!==e.labelAuto};
     // While only its text is pulled along, or something else about the cable changes, its place stays reserved.
-    if(z&&was&&was.for===W.g&&was.z.w===z.w&&was.z.h===z.h){settle(o,was.as||was);continue;}ways.push(Object.assign(wayBox(o.g),{W,id:e.id}));if(z)L.push(o);}
+    if(z&&was&&was.for===W.g&&was.z.w===z.w&&was.z.h===z.h){settle(o,was.as||was);continue;}const b=boxOfWay(W.g),f=formOf(W.g),q=o.g[0];o.at=ways.length;ways.push(o);lines.p.push(f.no);lines.q.push(f.no);onPile(lines,b.x1,b.y1,b.x2,b.y2,q.x,q.y,f.a,f.b);if(z)L.push(o);}
   if(!L.length)return by;const tiny=o=>Math.max(.25,Math.min(1,(o.a||o.b).q.h*1.1/o.z.h));
   if(L.length>SPOTS_MAX){for(const o of L)by.set(o.e.id,lies(o,tiny(o)));return by;}
   const groups=new Map();for(const o of L){const k=o.e.s.id&&o.e.t.id?pairOf(o.e):o.e.id;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o);}
   // What a label must not lie on: devices, names, title bars, the rails of a rack.
-  const solid=[],near=boxBag(),put=boxBag(),taken=[];for(const n of p.nodes){if(!isShown(n,p))continue;if(n.kind==='container'){solid.push(...titleBoxes(n));if(isRack(n)){const k=20*rackK(n);solid.push({x:n.x,y:n.y,w:k,h:n.h},{x:n.x+n.w-k,y:n.y,w:k,h:n.h});}continue;}
+  const solid=[],near=boxBag(),put=boxBag();for(const n of p.nodes){if(!isShown(n,p))continue;if(n.kind==='container'){solid.push(...titleBoxes(n));if(isRack(n)){const k=20*rackK(n);solid.push({x:n.x,y:n.y,w:k,h:n.h},{x:n.x+n.w-k,y:n.y,w:k,h:n.h});}continue;}
     const b=nodeBox(n),l=labelBox(n);b.blank=n.kind==='rackdev'&&/^(blank|cable)/.test(n.type);solid.push(b);if(n.kind==='rackdev'&&l.w>b.w+1)solid.push({x:b.x+b.w,y:b.y,w:l.x+l.w-b.x-b.w,h:b.h});else if(n.type==='portpanel'&&l.h>b.h+1)solid.push({x:l.x,y:b.y+b.h,w:l.w,h:l.h-b.h});const m=nameBox(n);if(m)solid.push(m);}
-  solid.forEach(near.add);const take=b=>{put.add(b);taken.push(b);};for(const s of by.values())take(s.at);
+  for(const b of solid){near.add(b);boxOnPile(around,b);}const take=b=>{put.add(b);boxOnPile(taken,b);};for(const s of by.values())take(s.at);
   // Every piece of a cable in front: a label beside the devices must not look as if it belonged to another cable.
-  let bits=null;const alone=(b,ids)=>{if(!bits){bits=boxBag(120);for(const{W,id}of ways){const Q=W.g.pts;for(let i=1;i<Q.length;i++)bits.add({x:Math.min(Q[i-1].x,Q[i].x),y:Math.min(Q[i-1].y,Q[i].y),w:Math.abs(Q[i].x-Q[i-1].x),h:Math.abs(Q[i].y-Q[i-1].y),a:Q[i-1],b:Q[i],id});}}const c=[{x:b.x-2,y:b.y-2,w:b.w+4,h:b.h+4}];return!bits.some(b,2,q=>!ids.has(q.id)&&shapesHit([q.a,q.b],c));};
-  const open=(b,own=[],blanks)=>!near.some(b,1,o=>!(blanks&&o.blank)&&boxesHit(b,o,1))&&!put.some(b,1.5,o=>boxesHit(b,o))&&!own.some(o=>boxesHit(b,o)),place=spotFinder({open,alone,put,box,p,tiny});
-  for(const G of groups.values()){const{key,x,y}=surroundings(G,{ways,solid,taken,P,p});let R=_found.get(key);if(!R){R=place(G);_found.set(key,{S:R.S.map(s=>shifted(s,-x,-y)),own:R.own.map(b=>({x:b.x-x,y:b.y-y,w:b.w,h:b.h}))});if(_found.size>3000)for(const k of _found.keys()){_found.delete(k);if(_found.size<2000)break;}}
+  let bits=null;const pieces=()=>{const B=boxBag(120);for(const o of ways){const Q=o.g;for(let i=1;i<Q.length;i++){const a=Q[i-1],b=Q[i],x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);B.add({x,y,w:Math.abs(b.x-a.x),h:Math.abs(b.y-a.y),x2:Math.max(a.x,b.x),y2:Math.max(a.y,b.y),o});}}return B;},
+    alone=(b,me)=>{if(!bits)bits=pieces();widen(asked.lines,b);const x1=b.x-2,y1=b.y-2,x2=x1+(b.w+4)-1,y2=y1+(b.h+4)-1;return!bits.some(b,2,q=>q.o!==me&&q.x2>x1+1&&q.x<x2&&q.y2>y1+1&&q.y<y2);};
+  const open=(b,own,blanks)=>{widen(asked.boxes,b);return!near.hit(b,1,blanks)&&!put.hit(b,1.5)&&!(own&&own.some(o=>boxesHit(b,o)));},count=b=>{widen(asked.boxes,b);return put.count(b);},place=spotFinder({open,alone,count,box,p,tiny});
+  let asked={boxes:noBox(),lines:noBox()};const racks=p.nodes.filter(isRack).flatMap(r=>[r.id,r.x,r.y,r.w,r.h,r.rot,r.style.rk]),search=(k,G)=>{if(_moving)return place(G);const own=[...racks];for(const o of G){own.push(o.W.g,o.z.w,o.z.h,o.text=flagLine(o.e,p));for(const f of[o.a,o.b])if(f)own.push(f.L,f.q,f.n.id,f.n.x,f.n.y,f.n.w,f.n.h,f.n.rot);}
+    const all=A=>[...partOf(around,A.boxes),...partOf(taken,A.boxes),...partOf(lines,A.lines)],m=_searched.get(k);if(m&&sameList(m.own,own)&&sameList(m.all,all(m.asked)))return m.R;
+    asked={boxes:noBox(),lines:noBox()};const R=place(G);_searched.set(k,{own,asked,all:all(asked),R});return R;};
+  for(const[k,G]of groups){const{key,x,y}=surroundings(G,{lines,around,taken,P});let R=_found.get(key);if(!R){R=search(k,G);_found.set(key,{S:R.S.map(s=>shifted(s,-x,-y)),own:R.own.map(b=>({x:b.x-x,y:b.y-y,w:b.w,h:b.h}))});if(_found.size>3000)for(const k of _found.keys()){_found.delete(k);if(_found.size<2000)break;}}
     else R={S:R.S.map(s=>shifted(s,x,y)),own:R.own.map(b=>({x:b.x+x,y:b.y+y,w:b.w,h:b.h}))};
     R.own.forEach(take);G.forEach((o,i)=>settle(o,R.S[i]));}
-  return by;});
+  if(!_moving)for(const k of _searched.keys())if(!groups.has(k))_searched.delete(k);return by;});
 const shifted=(s,x,y)=>{const o=Object.assign({},s,{x:s.x+x,y:s.y+y,at:{x:s.at.x+x,y:s.at.y+y,w:s.at.w,h:s.at.h}});if(s.lead)o.lead=s.lead.map(q=>({x:q.x+x,y:q.y+y}));if(s.flag)o.flag=Object.assign({},s.flag,{x:s.flag.x+x,y:s.flag.y+y});return o;};
 // Everything the places of a bundle depend on, as a key: its cables, sockets and texts, and what lies as near as its labels
 // could go. All of it as seen from the bundle (x, y).
-function surroundings(G,{ways,solid,taken,P,p}){const f0=G[0].a||G[0].b,x=f0.n.x,y=f0.n.y,s=sumOf(),me=new Set(G.map(o=>o.e.id)),R=wayBox(G.flatMap(o=>[o.a,o.b].filter(Boolean).flatMap(f=>{const b=nodeBox(f.n);return[{x:b.x,y:b.y},{x:b.x+b.w,y:b.y+b.h}];})));
-  for(const w of ways)if(me.has(w.id)){R.x1=Math.min(R.x1,w.x1);R.y1=Math.min(R.y1,w.y1);R.x2=Math.max(R.x2,w.x2);R.y2=Math.max(R.y2,w.y2);}
-  for(const r of P.racks)if(G.some(o=>[o.a,o.b].some(f=>f&&f.n.x>=r.x1&&f.n.x<=r.x2&&f.n.y>=r.y1&&f.n.y<=r.y2))){R.x1=Math.min(R.x1,r.x1);R.x2=Math.max(R.x2,r.x2);s.box({x:r.x1,y:r.y1,w:r.x2-r.x1,h:r.y2-r.y1},x,y);}
-  const mx=Math.max(...G.map(o=>o.z.w))+16,h=Math.max(...G.map(o=>o.z.h)),my=Math.max(135+h,(h+3)*(Math.min(G.length,9)/2+3))+10,far=b=>b.x>R.x2+mx||b.x+b.w<R.x1-mx||b.y>R.y2+my||b.y+b.h<R.y1-my;
+function surroundings(G,{lines,around,taken,P}){const f0=G[0].a||G[0].b,x=f0.n.x,y=f0.n.y,s=sumOf(),R={x1:1e9,y1:1e9,x2:-1e9,y2:-1e9},grow=(x1,y1,x2,y2)=>{R.x1=Math.min(R.x1,x1);R.y1=Math.min(R.y1,y1);R.x2=Math.max(R.x2,x2);R.y2=Math.max(R.y2,y2);};
+  for(const o of G){lines.of[o.at]=G;grow(lines.x1[o.at],lines.y1[o.at],lines.x2[o.at],lines.y2[o.at]);for(const f of[o.a,o.b])if(f){const b=nodeBox(f.n);grow(b.x,b.y,b.x+b.w,b.y+b.h);}}
+  for(const r of P.racks)if(G.some(o=>[o.a,o.b].some(f=>f&&f.n.x>=r.x1&&f.n.x<=r.x2&&f.n.y>=r.y1&&f.n.y<=r.y2))){grow(r.x1,R.y1,r.x2,R.y2);s.box({x:r.x1,y:r.y1,w:r.x2-r.x1,h:r.y2-r.y1},x,y);}
+  const mx=Math.max(...G.map(o=>o.z.w))+16,h=Math.max(...G.map(o=>o.z.h)),my=Math.max(135+h,(h+3)*(Math.min(G.length,9)/2+3))+10;
   for(const o of G){s.n(o.z.w);s.n(o.z.h);s.t(o.e.label||'');s.add(formOf(o.W.g));s.n(o.g[0].x-x);s.n(o.g[0].y-y);for(const f of[o.a,o.b])if(f){const n=f.n;s.box(n,x,y);s.n(n.rot||0);s.n(n.kind==='rackdev'?1:0);s.box(f.q,0,0);s.n(f.q.dir);s.n(f.L.pitch);s.n(f.L.cfg.top||0);s.n(o.a&&o.b&&o.a.n.id>o.b.n.id?1:0);}else s.n(-1);}
-  s.t('ways');for(const w of ways)if(!me.has(w.id)&&!(w.x1>R.x2+mx||w.x2<R.x1-mx||w.y1>R.y2+my||w.y2<R.y1-my)){const q=w.W.g.pts[0];s.add(formOf(w.W.g));s.n(q.x-x);s.n(q.y-y);}
-  s.t('solid');for(const b of solid)if(!far(b)){s.box(b,x,y);s.n(b.blank?1:0);}s.t('taken');for(const b of taken)if(!far(b))s.box(b,x,y);return{key:s.key,x,y};}
+  grow(R.x1-mx,R.y1-my,R.x2+mx,R.y2+my);for(const L of[lines,around,taken])sumNear(s,L,R,G,x,y);return{key:s.key,x,y};}
+const stepsOf=[];   // where to look on a cable, by the number of steps
 // The search itself: for the cables of one bundle, { S: their places in the same order, own: all boxes that are taken now }.
-function spotFinder({open,alone,put,box,p,tiny}){
+function spotFinder({open,alone,count,box,p,tiny}){
   // On the cable.
   const lengths=o=>{if(!o.sum){o.sum=[0];for(let i=1;i<o.g.length;i++)o.sum.push(o.sum[i-1]+Math.hypot(o.g[i].x-o.g[i-1].x,o.g[i].y-o.g[i-1].y));}return o.sum;},pointOn=(o,t)=>{const S=lengths(o),want=S[S.length-1]*t;let i=1;while(i<S.length-1&&S[i]<want)i++;const l=S[i]-S[i-1];return l?onLine(o.g[i-1],o.g[i],(want-S[i-1])/l):o.g[i];};
-  const steps=o=>{if(o.steps)return o.steps;const S=lengths(o),m=clamp(Math.round(S[S.length-1]/12),10,60);return o.steps=[.5,...Array.from({length:m-1},(_,i)=>(i+1)/m).sort((a,b)=>Math.abs(a-.5)-Math.abs(b-.5))].map(t=>Object.assign({t},pointOn(o,t)));};
-  const onCable=(o,own,k=1,any)=>{let best=null,low=Infinity;for(const q of steps(o)){const b=box(q.x,q.y,o.z.w*k,o.z.h*k);if(!any&&open(b,own))return{x:q.x,y:q.y,k:k===1?undefined:k,own:[b]};if(any){let v=Math.abs(q.t-.5)*.1;const S=new Set();put.some(b,0,c=>{if(boxesHit(b,c,0))S.add(c);return false;});v+=S.size+own.filter(c=>boxesHit(b,c,0)).length;if(v<low){low=v;best={x:q.x,y:q.y,k,own:[b]};}}}return best;};
+  // From the middle outwards. Most labels find room there, so the other places are looked up only when it comes to them.
+  const steps=o=>{if(!o.steps){const S=lengths(o),m=clamp(Math.round(S[S.length-1]/12),10,60);o.steps=stepsOf[m]||(stepsOf[m]=[.5,...Array.from({length:m-1},(_,i)=>(i+1)/m).sort((a,b)=>Math.abs(a-.5)-Math.abs(b-.5))]);o.on=[];}return o.steps;};
+  const placeOn=(o,i,k)=>{const q=o.on[i]||(o.on[i]=Object.assign({t:o.steps[i]},pointOn(o,o.steps[i])));return{q,b:box(q.x,q.y,o.z.w*k,o.z.h*k)};};
+  // Several ways of placing a bundle ask for the same places again. Which of them are free of everything but the bundle itself (own) stays the same,
+  // so they are kept, as far as anybody has asked.
+  const onCable=(o,own,k=1)=>{const T=steps(o),F=o.free||(o.free=new Map());let f=F.get(k);if(!f)F.set(k,f={L:[],next:0});for(let j=0;;j++){while(j===f.L.length){if(f.next===T.length)return null;const s=placeOn(o,f.next++,k);if(open(s.b))f.L.push(s);}
+      const{q,b}=f.L[j];if(!own.some(c=>boxesHit(b,c)))return{x:q.x,y:q.y,k:k===1?undefined:k,own:[b]};}};
+  // Where the fewest others are.
+  const leastBad=(o,own,k)=>{let best=null,low=Infinity;steps(o).forEach((t,i)=>{const{q,b}=placeOn(o,i,k),v=Math.abs(t-.5)*.1+(count(b)+own.filter(c=>boxesHit(b,c,0)).length);if(v<low){low=v;best={x:q.x,y:q.y,k,own:[b]};}});return best;};
   // Above or below the device, over or under its own socket: { x, y, lead }.
-  const beside=(o,own)=>{let best=null,low=Infinity;const{w,h}=o.z,me=new Set([o.e.id]);
+  const beside=(o,own)=>{let best=null,low=Infinity;const{w,h}=o.z,me=o;
     for(const f of[o.a,o.b])if(f&&!f.n.rot)for(const s of[1,-1]){const way=wayOut(f,s),g=way[way.length-1],edge=s<0?f.n.y:f.n.y+f.n.h,toward=o.g.some(q=>(q.y-edge)*s>3);
         for(let d=4;d<110;d+=5){const y=edge+s*(d+h/2),line={x:g.x-.4,y:Math.min(edge+s,y),w:.8,h:Math.abs(y-edge)-1};if(!open(line,own)||!alone(line,me))break;let done=false;
           for(const dx of[0,.3,-.3,.45,-.45]){const b=box(g.x+dx*w,y,w,h);if(!open(b,own)||!alone(b,me))continue;const v=d+(way.length>2?5:0)+(toward?12:0)+Math.abs(dx)*4;if(v<low){low=v;best={x:g.x+dx*w,y,lead:[...way,{x:g.x,y:y-s*h/2}],own:[b,line]};}done=true;break;}if(done)break;}}
@@ -109,35 +142,40 @@ function spotFinder({open,alone,put,box,p,tiny}){
   // Beside the rack that both devices are in: the lines leave through the seam between the two, each at a height of its own.
   // More than eight would be too close together.
   const side=G=>{const n=G.length,r=n<9&&G[0].a&&G[0].b&&rackOf(G[0].a.n,p);if(!r||G.some(o=>!o.a||!o.b||rackOf(o.a.n,p)!==r||rackOf(o.b.n,p)!==r))return null;const[U,V]=[G[0].a.n,G[0].b.n].sort((a,b)=>a.y-b.y),mid=(U.y+U.h+V.y)/2,gap=Math.min(2,7/n)*rackK(r),h=Math.max(...G.map(o=>o.z.h))+3;
-    const at=(P,y)=>{for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];if((a.y-y)*(b.y-y)<=0&&Math.abs(a.y-b.y)>.01)return onLine(a,b,(y-a.y)/(b.y-a.y));}return pointAt(P,.5);},order=G.slice().sort((a,b)=>pointAt(a.g,.5).x-pointAt(b.g,.5).x);
-    for(const d of[-1,1])for(const k of[0,1,-1,2,-2,3,-3]){const edge=d<0?r.x-5:r.x+r.w+5,own=[],out=[];order.forEach((o,i)=>{const w=o.z.w,x=edge+d*(5+w/2),y=mid+(i-(n-1)/2+k)*h,l=mid+(i-(n-1)/2)*gap,q=at(o.g,l);own.push(box(x,y,w,o.z.h));out.push({x,y,lead:[q,{x:edge,y:l},{x:x-d*w/2,y}]});});
-      if(own.every(b=>open(b)&&alone(b,new Set())))return{out:G.map(o=>out[order.indexOf(o)]),own:G.map(o=>own[order.indexOf(o)])};}return null;};
+    const at=(P,y)=>{for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];if((a.y-y)*(b.y-y)<=0&&Math.abs(a.y-b.y)>.01)return onLine(a,b,(y-a.y)/(b.y-a.y));}return pointAt(P,.5);},mids=new Map(G.map(o=>[o,pointAt(o.g,.5).x])),order=G.slice().sort((a,b)=>mids.get(a)-mids.get(b)),level=i=>mid+(i-(n-1)/2)*gap,from=order.map((o,i)=>at(o.g,level(i)));
+    for(const d of[-1,1])for(const k of[0,1,-1,2,-2,3,-3]){const edge=d<0?r.x-5:r.x+r.w+5,own=[],out=[];order.forEach((o,i)=>{const w=o.z.w,x=edge+d*(5+w/2),y=mid+(i-(n-1)/2+k)*h,l=level(i),q=from[i];own.push(box(x,y,w,o.z.h));out.push({x,y,lead:[q,{x:edge,y:l},{x:x-d*w/2,y}]});});
+      if(own.every(b=>open(b)&&alone(b)))return{out:G.map(o=>out[order.indexOf(o)]),own:G.map(o=>own[order.indexOf(o)])};}return null;};
   // A row of flags at the sockets of one device: all of them or none.
-  const flags=(G,blanks)=>{const none=new Set();for(const k of['a','b'])for(const s of[1,-1]){const at=G.map(o=>{const f=o[k]&&o.a&&o.b&&o.a.n.id>o.b.n.id?o[k==='a'?'b':'a']:o[k];return f&&!f.n.rot?{o,f,way:wayOut(f,s)}:null;});if(at.some(x=>!x))continue;
+  const flags=(G,blanks)=>{for(const k of['a','b'])for(const s of[1,-1]){const at=G.map(o=>{const f=o[k]&&o.a&&o.b&&o.a.n.id>o.b.n.id?o[k==='a'?'b':'a']:o[k];return f&&!f.n.rot?{o,f,way:wayOut(f,s)}:null;});if(at.some(x=>!x))continue;
       const xs=at.map(x=>x.way[x.way.length-1].x).sort((a,b)=>a-b),gap=xs.reduce((m,x,i)=>i?Math.min(m,x-xs[i-1]):m,99),fs=Math.min(7,Math.floor(gap/1.12*10)/10);if(fs<2.6)continue;
-      const own=[],out=at.map(({o,f,way})=>{const g=way[way.length-1],edge=s<0?f.n.y:f.n.y+f.n.h,len=measure(flagLine(o.e,p),fs,true)+1,y=edge+s*3;own.push({x:g.x-fs*.5,y:s<0?y-len:y,w:fs,h:len});return{x:g.x,y:y+s*len/2,lead:[...way,{x:g.x,y:edge+s*2.2}],lw:.5,flag:{x:g.x,y,s,fs}};});
-      if(own.every(b=>open({x:b.x+1,y:b.y,w:Math.max(1,b.w-2),h:b.h},[],blanks)&&alone({x:b.x+2,y:b.y,w:Math.max(.5,b.w-4),h:b.h},none)))return{out,own};}return null;};
+      const own=[],out=at.map(({o,f,way})=>{const g=way[way.length-1],edge=s<0?f.n.y:f.n.y+f.n.h,len=measure(o.text||(o.text=flagLine(o.e,p)),fs,true)+1,y=edge+s*3;own.push({x:g.x-fs*.5,y:s<0?y-len:y,w:fs,h:len});return{x:g.x,y:y+s*len/2,lead:[...way,{x:g.x,y:edge+s*2.2}],lw:.5,flag:{x:g.x,y,s,fs}};});
+      if(own.every(b=>open({x:b.x+1,y:b.y,w:Math.max(1,b.w-2),h:b.h},null,blanks)&&alone({x:b.x+2,y:b.y,w:Math.max(.5,b.w-4),h:b.h})))return{out,own};}return null;};
   const done=(S,own)=>({S:S.map(s=>{const o=Object.assign({at:s.own[0]},s);delete o.own;return o;}),own:own||S.flatMap(s=>s.own)});
-  // The same way for all labels of a bundle, or none.
-  const whole=(G,one)=>{const own=[],all=[];for(const o of G){const s=one(o,own);if(!s)return null;all.push(s);own.push(...s.own);}return done(all,own);};
+  // The same way for all labels of a bundle, or none. so: here is left how far it went.
+  const whole=(G,one,so={})=>{const own=so.own=[],all=so.all=[];for(const o of G){const s=one(o,own);if(!s)return null;all.push(s);own.push(...s.own);}return done(all,own);};
   const small=(G,K)=>{if(G.length>1)for(const k of K){const r=whole(G,(o,own)=>onCable(o,own,k));if(r)return r;}return null;};
-  return G=>{const r=whole(G,(o,own)=>onCable(o,own))||small(G,[.8,.65])||whole(G,(o,own)=>onCable(o,own)||beside(o,own));if(r)return r;
+  return G=>{const so={},r=whole(G,(o,own)=>onCable(o,own))||small(G,[.8,.65])||whole(G,(o,own)=>onCable(o,own)||beside(o,own),so);if(r)return r;
     const F=G.length>1&&flags(G)||side(G)||flags(G,true);if(F)return done(F.out.map((s,i)=>Object.assign(s,{own:[F.own[i]]})));const q=small(G,[.5]);if(q)return q;
-    const all=[],own=[];for(const o of G){const s=onCable(o,own)||beside(o,own)||onCable(o,own,tiny(o),true);all.push(s);own.push(...s.own);}return done(all,own);};}
+    const{all,own}=so,from=all.length;G.slice(from).forEach((o,i)=>{const s=i&&(onCable(o,own)||beside(o,own))||leastBad(o,own,tiny(o));all.push(s);own.push(...s.own);});return done(all,own);};}
+// Everything that is remembered between two redraws, thrown away: the next one starts from nothing. For the tests, which compare the two.
+{const _faC0=window.forgetAll;window.forgetAll=function(){if(_faC0)_faC0();_plan=null;_spots={};_found.clear();_searched.clear();};}
 // The automatic place of a label when that is not on its cable, or null.
 function labelHome(e,p=pg()){const s=inFront(e,p)&&cordLabels(p).get(e.id),h=s&&(s.as||s);return h&&h.lead?{x:h.at.x+h.at.w/2,y:h.at.y+h.at.h/2}:null;}
 labelSpot=function(e,p,g){return e[WAY]?e[WAY].spot:inFront(e,p)&&cordLabels(p).get(e.id)||pointAt(g.pts,e.labelPos??.5);};
+cordSpot=(e,p)=>{const s=!e[WAY]&&isPlugged(e)&&cordLabels(p).get(e.id);return s?s.at:null;};
 // The places are worked out once per drawing.
 const whileDrawing=f=>holding(function(){const was=_sockets;_spots={};_sockets=new Map();try{return f.apply(this,arguments);}finally{_sockets=was;}});
 const _sciC0=whileDrawing(sceneItems),_rnsC0=whileDrawing(renderSome);sceneItems=function(){_moving=null;return _sciC0.apply(this,arguments);};
 renderSome=function(ids){_moving={ids:new Set(ids),by:_spots.p===pg()?_spots.by:[]};try{return _rnsC0.apply(this,arguments);}finally{_moving=null;}};
+// What a page takes up, and the size of a picture, ask for the sockets of every cable: they are looked up once, too.
+const withSockets=f=>holding(function(){const was=_sockets;_sockets=was||new Map();try{return f.apply(this,arguments);}finally{_sockets=was;}}),_pxC0=pictureBox;pictureBox=withSockets(_pxC0);
 // Labels beside the devices belong to the picture.
-const _pbC0=pageBounds;pageBounds=holding(function(p){const b=_pbC0(p),o=[];if(b)for(const s of cordLabels(p).values())if(s.lead)o.push(s.at);return o.length?unionBox([b,...o]):b;});
+const _pbC0=pageBounds;pageBounds=withSockets(function(p){const b=_pbC0.apply(this,arguments),o=[];if(b)for(const s of cordLabels(p).values())if(s.lead)o.push(s.at);return o.length?unionBox([b,...o]):b;});
 
 // A control without effect would be a riddle: the choice of arrow tips rests while only cords are selected.
 const _ciC1=ctxItems;ctxItems=function(){const it=_ciC1.apply(this,arguments),es=selEdges();return es.length&&!selNodes().length&&es.every(e=>isCord(e))?it.filter(x=>x.id!=='astart'&&x.id!=='aend'):it;};
 const _rpC1=renderProps;renderProps=function(){_rpC1.apply(this,arguments);const es=selEdges(),p=pg(),end=$('#propBody [data-k="style.end"]');if(!end||!es.length||selNodes().length||!es.every(e=>isCord(e,p)))return;
-  $$('#propBody [data-k="style.start"],#propBody [data-k="style.end"]').forEach(x=>{x.disabled=true;});const row=end.closest('.row2');if(row)row.insertAdjacentHTML('afterend','<p class="muted" style="margin:0">A cable between two ports has no arrow tips.</p>');};
+  $('#propBody').querySelectorAll('[data-k="style.start"],[data-k="style.end"]').forEach(x=>{x.disabled=true;});const row=end.closest('.row2');if(row)row.insertAdjacentHTML('afterend','<p class="muted" style="margin:0">A cable between two ports has no arrow tips.</p>');};
 
 /* ============================== PORTS UNDER THE POINTER ============================== */
 // A new cable between two sockets is a cord: it hangs in a curve and has no arrow tips. Its interfaces are those of its
